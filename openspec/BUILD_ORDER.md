@@ -12,16 +12,16 @@ This is the build order of the active OpenSpec changes under `openspec/changes/`
 
 No change in groups 1 to 4 may depend on a company change of group 5. A company change only plugs in later, through extension points that have safe defaults.
 
-Status "started" means at least one implementation task is ticked. A change whose only ticked tasks record facts that were already true, or record owner decisions, counts as not started, and the table says so. Task counts are the `- [x]` (done) and `- [ ]` (open) lines of each `tasks.md`, last counted on 2026-10-09 for all 51 changes, after the tasks of owner answers 98 and 99 of 2026-10-08 and of owner answers 100 to 106 of 2026-10-09 were added (answer 105.2 added `add-observability` task 18.1, and answer 103.5 added the missing host settings task 2.8 of `add-openclaw-plugin-host`). Answer 106 added no task. A status note that says "recounted 2026-10-08" gives the date of its own status text, and the two count columns are those of 2026-10-09.
+Status "started" means at least one implementation task is ticked. A change whose only ticked tasks record facts that were already true, or record owner decisions, counts as not started, and the table says so. Task counts are the `- [x]` (done) and `- [ ]` (open) lines of each `tasks.md`, last counted on 2026-11-11 for all 51 changes, after the tasks of owner answers 98 and 99 of 2026-10-08 and of owner answers 100 to 106 of 2026-10-09 were added (answer 105.2 added `add-observability` task 18.1, and answer 103.5 added the missing host settings task 2.8 of `add-openclaw-plugin-host`). Answer 106 added no task. A status note that says "recounted 2026-10-08" gives the date of its own status text, and the two count columns are those of 2026-11-11.
 
 ### Group 1: finish started work
 
 | Position | Change | What it delivers | Status | Tasks done | Tasks open |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `add-observability` | Metrics, logs and traces for every service, with Prometheus, Loki, Tempo and Grafana dashboards. | archived 2026-11-03, every task done (recounted 2026-11-06) | 114 | 0 |
-| 2 | `add-github-actions-pipeline` | A CI pipeline with build, test and coverage gates and a manual release workflow. | started (recounted 2026-10-08) | 41 | 20 |
-| 3 | `add-web-search-scraping-e2e` | End-to-end tests for web search and page extraction of ascend-web-hunter. | started, one rework task open by owner decision 90 of 2026-10-08 (recounted 2026-10-08) | 44 | 1 |
-| 4 | `fix-linux-docker-host-access` | Everything in the existing setup that breaks on Linux Docker Engine is fixed, the rule is written for developers, and four findings of its audit are fixed. No test and no live run (owner answer 84.2 of 2026-10-08). | not started (added 2026-10-08, recounted 2026-10-08 after owner answer 84) | 0 | 25 |
+| 2 | `add-github-actions-pipeline` | A CI pipeline with build, test and coverage gates and a manual release workflow. | archived 2026-11-11, every task done (recounted 2026-11-11) | 61 | 0 |
+| 3 | `add-web-search-scraping-e2e` | End-to-end tests for web search and page extraction of ascend-web-hunter. | every task done, stays active as the living suite and is never archived (recounted 2026-11-11) | 45 | 0 |
+| 4 | `fix-linux-docker-host-access` | Everything in the existing setup that breaks on Linux Docker Engine is fixed, the rule is written for developers, and four findings of its audit are fixed. No test and no live run (owner answer 84.2 of 2026-10-08). | archived 2026-11-11, every task done (recounted 2026-11-11) | 25 | 0 |
 
 ### Group 2: web-hunter
 
