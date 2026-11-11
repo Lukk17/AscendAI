@@ -290,8 +290,8 @@ adds to them later.
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `OBJECT_STORE_S3_ENDPOINT` | `http://localhost:9070` | Address of the S3-compatible store as this service reaches it. The image route also sends the GET of an OCR result to this address. Added by `enhance-web-search-crawl-at-scale`. |
-| `OBJECT_STORE_S3_PUBLIC_ENDPOINT` | `http://localhost:9070` | The address ascend-ocr signs its result addresses with. The image route fetches an OCR result only when its scheme, host and port equal those of this address. The GET itself goes to the same path and query on `OBJECT_STORE_S3_ENDPOINT`, with this address's host and port in the `Host` header because the signature covers that header, and it follows no redirect. A mismatch or an empty value is the routing error `result_failed`. |
+| `OBJECT_STORE_S3_ENDPOINT` | `http://localhost:4566` | Address of the S3-compatible store as this service reaches it. The image route also sends the GET of an OCR result to this address. Added by `enhance-web-search-crawl-at-scale`. |
+| `OBJECT_STORE_S3_PUBLIC_ENDPOINT` | `http://localhost:4566` | The address ascend-ocr signs its result addresses with. The image route fetches an OCR result only when its scheme, host and port equal those of this address. The GET itself goes to the same path and query on `OBJECT_STORE_S3_ENDPOINT`, with this address's host and port in the `Host` header because the signature covers that header, and it follows no redirect. A mismatch or an empty value is the routing error `result_failed`. |
 | `OBJECT_STORE_S3_ACCESS_KEY` | empty | Access key of the S3-compatible store. `compose.ascend-web-hunter.yaml` sets the local Floci key `admin` when unset, the standalone bundle sets none. Added by `enhance-web-search-crawl-at-scale`. |
 | `OBJECT_STORE_S3_SECRET_KEY` | empty | Secret key of the S3-compatible store. `compose.ascend-web-hunter.yaml` sets the local Floci key `password` when unset, the standalone bundle sets none. Added by `enhance-web-search-crawl-at-scale`. |
 

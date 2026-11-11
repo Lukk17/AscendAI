@@ -71,10 +71,10 @@ pixels the phone saved. With the ICC profile gone, a viewer shows the pixel valu
 
 Test 6 (the MCP `ocr_submit` call) takes a `file_uri` argument rather than a multipart upload or a container-visible
 path. It uses no bind mount. The runner uploads the fixture from the host during the spec's Reset state, with a plain
-`PUT` against the object store's S3 endpoint on port 9070, into the `e2e-fixtures` bucket under the key
+`PUT` against the object store's S3 endpoint on port 4566, into the `e2e-fixtures` bucket under the key
 `argent-saga-chronicles-page1.png`. The bucket is created by the same step and is never deleted by the spec.
 
-Test 6's Bruno request then passes `file_uri="http://host.docker.internal:9070/e2e-fixtures/argent-saga-chronicles-page1.png"`.
+Test 6's Bruno request then passes `file_uri="http://host.docker.internal:4566/e2e-fixtures/argent-saga-chronicles-page1.png"`.
 ascend-ocr's MCP tool follows that URL back out to the host-published object store and pulls the bytes itself over
 HTTP, so the fixture never has to be visible on the container filesystem. This requires the ascend-ocr container's
 `ALLOWED_PRIVATE_HOSTS` to include `host.docker.internal`, since the MCP SSRF guard blocks RFC1918 destinations by

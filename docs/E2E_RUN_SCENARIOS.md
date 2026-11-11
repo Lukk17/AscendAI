@@ -87,7 +87,7 @@ already holds that name). Every `docker exec redis ...` command a web-hunter spe
 - Compose: `ascend-ai` project up (full stack, scraping stack included). `ascend-scrapper` project not running
   standalone (it cannot be, its containers are already part of `ascend-ai`).
 - Local-dev prerequisites: PostgreSQL `:5432` (database `ascend_ai`, user `postgres`, password `local`), Redis
-  `:6379`, Qdrant `:6333`, and S3-compatible object storage (Floci) `:9070` / `:9071`, all up before `docker compose up`.
+  `:6379`, Qdrant `:6333`, and S3-compatible object storage (Floci) `:4566`, all up before `docker compose up`.
 - LM Studio: off. No spec needs it. Memory specs 2, 3, 5, and 6 embed through the `openai` provider, which every insert and search request under [docs/api/request/AscendAI/memory/testing](api/request/AscendAI/memory/testing) pins, so `MEM0_DEFAULT_PROVIDER=lmstudio` never applies to them.
 - Human at keyboard: not needed. `ascend-web-hunter` specs 11 and 22 (the only human-gated specs in the repository)
   do not run in this scenario.
@@ -455,7 +455,7 @@ Rules shared by every service suite:
 ### ascend-agent service suite
 
 - Compose: the `ascend-ai` project up in full, as [apps/ascend-agent/e2e/README.md](../apps/ascend-agent/e2e/README.md) "Prerequisites before any test" requires. The specs reach `ascend-agent` on `:9917`, `ascend-memory` on `:7020`, `ascend-weather-mcp` on `:9998` (spec 1), `docling-serve` on `:5001` (specs 3, 5, 6, 7) and `unstructured-api` on `:9080` (spec 5).
-- External prerequisites: PostgreSQL `:5432` (database `ascend_ai`), Redis `:6379`, Qdrant `:6333` and the object store `:9070`. Every spec resets and cleans rows in `postgres` and keys in `redis` through `docker exec`.
+- External prerequisites: PostgreSQL `:5432` (database `ascend_ai`), Redis `:6379`, Qdrant `:6333` and the object store `:4566`. Every spec resets and cleans rows in `postgres` and keys in `redis` through `docker exec`.
 - LM Studio: not needed. Every `lmstudio` row in the Bruno requests under [docs/api/request/AscendAI/ascend-agent/testing](api/request/AscendAI/ascend-agent/testing) is disabled.
 - Human at keyboard: not needed.
 - Credentials in `.env`, read from the enabled rows of those Bruno requests: `OPENAI_API_KEY` (the `openai` embedding provider every prompt sends, plus the chat provider in specs 2 and 8), `MINIMAX_API_KEY` (chat provider in specs 1, 3, 4 and 5), `ASCEND_ANTHROPIC_API_KEY` (chat provider in specs 6, 7, 9, 10 and 11).
@@ -491,7 +491,7 @@ Resets: every spec carries its own Reset state and Post-run cleanup sections, sc
 ### ascend-audio-scribe service suite
 
 - Compose: the `ascend-ai` project with only `ascend-audio-scribe` up. Its compose service reserves an NVIDIA GPU device.
-- External prerequisites: the object store `:9070` for spec 5 only, which uploads its fixture to the `e2e-fixtures` bucket. PostgreSQL, Redis and Qdrant are not used.
+- External prerequisites: the object store `:4566` for spec 5 only, which uploads its fixture to the `e2e-fixtures` bucket. PostgreSQL, Redis and Qdrant are not used.
 - LM Studio: not needed.
 - Human at keyboard: not needed.
 - Credentials in `.env`: `OPENAI_API_KEY` (specs 2 and 5), `HF_TOKEN` (spec 3). Specs 2, 3 and 5 also need outbound HTTPS to the provider.
@@ -550,7 +550,7 @@ Resets: each writing spec wipes its own user ids in Reset state and again in Pos
 ### ascend-ocr service suite
 
 - Compose: the `ascend-ai` project with only `ascend-ocr` up.
-- External prerequisites: the object store `:9070`, because every successful reading writes its Markdown to the `ocr-results` bucket and spec 6 fetches its fixture from the `e2e-fixtures` bucket. PostgreSQL, Redis and Qdrant are not used.
+- External prerequisites: the object store `:4566`, because every successful reading writes its Markdown to the `ocr-results` bucket and spec 6 fetches its fixture from the `e2e-fixtures` bucket. PostgreSQL, Redis and Qdrant are not used.
 - Extra container: spec 11 starts its own throwaway `ascend-ocr-jail` container from the `ascend-ai-ascend-ocr:latest` image, outside compose, on `127.0.0.1:7023` with `MCP_FILE_URI_ROOT` set, and removes it before it returns. Port 7023 must be free.
 - LM Studio: not needed.
 - Human at keyboard: not needed.
@@ -626,7 +626,7 @@ Resets: specs 1 through 6 need none. Spec 7's own Reset state restarts the `asce
 ### ascend-web-hunter service suite
 
 - Compose: either project. On the scraping project alone (`ascend-scrapper`), this service suite is [Scenario 5](#scenario-5-human-captcha-scraping-compose-only) with specs 11 and 22 or [Scenario 6](#scenario-6-automated-scraping-compose-only) without them, and their preconditions apply unchanged, including the bundled `ascend-scrapper-redis` when the host has no Redis. When the `ascend-ai` project is already up, run the same specs against the three containers it includes (`searxng`, `ascend-web-hunter`, `ngrok-ascend-web-hunter`) with no project switch. Never have both projects up, per [Compose projects and the shared container names](#compose-projects-and-the-shared-container-names).
-- External prerequisites: Redis `:6379` on the host, or the bundled Redis on the scraping project. PostgreSQL and Qdrant are not used. The object store `:9070` on the host is used by spec 16 for the crawl result objects.
+- External prerequisites: Redis `:6379` on the host, or the bundled Redis on the scraping project. PostgreSQL and Qdrant are not used. The object store `:4566` on the host is used by spec 16 for the crawl result objects.
 - LM Studio: not applicable.
 - Human at keyboard: only for specs 11 and 22. Leave both out when nobody is at the keyboard. Spec 22 also needs the human's own LinkedIn account, ideally a second account.
 - Credentials in `.env`: `SEARXNG_SECRET` (mandatory), `NGROK_AUTHTOKEN`. `VNC_PASSWORD` is optional in this dev stack and worth setting before a human opens the tunnel for spec 11 or 22. Set it for spec 22 in every case, because the human types a real password into that window.
@@ -699,7 +699,7 @@ docker rm -f e2e-fake-site
 ### Platform suite
 
 - Compose: the `ascend-ai` project up in full (the specs assert stack-wide behaviour: Prometheus targets, Loki entries, actuator exposure, Tempo traces and dashboard queries). The `ascend-scrapper` project not running standalone.
-- External prerequisites: PostgreSQL `:5432` (database `ascend_ai`), Redis `:6379`, Qdrant `:6333` and the object store `:9070`, all up before `docker compose up`, as in [Scenario 1](#scenario-1-automated-full-stack-lm-studio-off). Every spec reaches Prometheus on `:7077` and Grafana on `:7078` from the host, and Loki on `:3100` and Tempo on `:3200` from inside the compose network.
+- External prerequisites: PostgreSQL `:5432` (database `ascend_ai`), Redis `:6379`, Qdrant `:6333` and the object store `:4566`, all up before `docker compose up`, as in [Scenario 1](#scenario-1-automated-full-stack-lm-studio-off). Every spec reaches Prometheus on `:7077` and Grafana on `:7078` from the host, and Loki on `:3100` and Tempo on `:3200` from inside the compose network.
 - LM Studio: not needed. The metrics-and-targets spec's canary insert embeds through the hosted `openai` provider, the AI-traffic spec sends its prompts to the hosted `openai` and `anthropic` providers, and the other specs call no model.
 - Human at keyboard: not needed.
 - Credentials in `.env`, read from the enabled rows of the Bruno requests the specs run: `OPENAI_API_KEY` and `ASCEND_ANTHROPIC_API_KEY` (the chat providers of the AI-traffic spec), and `OPENAI_API_KEY` read again by the memory service for the canary insert of the metrics-and-targets spec, `SEARXNG_SECRET` (mandatory, the stack refuses to start without it).

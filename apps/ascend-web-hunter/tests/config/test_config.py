@@ -861,8 +861,8 @@ _CRAWL_DEFAULTS: dict[str, Any] = {
     "CRAWL_ROBOTS_TIMEOUT_SECONDS": 30.0,
     "CRAWL_SITEMAP_TIMEOUT_SECONDS": 60.0,
     "CRAWL_MAX_DELAY_SECONDS": 60.0,
-    "OBJECT_STORE_S3_ENDPOINT": "http://localhost:9070",
-    "OBJECT_STORE_S3_PUBLIC_ENDPOINT": "http://localhost:9070",
+    "OBJECT_STORE_S3_ENDPOINT": "http://localhost:4566",
+    "OBJECT_STORE_S3_PUBLIC_ENDPOINT": "http://localhost:4566",
     "OBJECT_STORE_S3_ACCESS_KEY": "",
     "OBJECT_STORE_S3_SECRET_KEY": "",
 }
@@ -896,8 +896,8 @@ _CRAWL_VALID_OVERRIDES: dict[str, str] = {
     "CRAWL_ROBOTS_TIMEOUT_SECONDS": "5.5",
     "CRAWL_SITEMAP_TIMEOUT_SECONDS": "30",
     "CRAWL_MAX_DELAY_SECONDS": "90",
-    "OBJECT_STORE_S3_ENDPOINT": "http://host.docker.internal:9070",
-    "OBJECT_STORE_S3_PUBLIC_ENDPOINT": "http://203.0.113.5:9070",
+    "OBJECT_STORE_S3_ENDPOINT": "http://host.docker.internal:4566",
+    "OBJECT_STORE_S3_PUBLIC_ENDPOINT": "http://203.0.113.5:4566",
     "OBJECT_STORE_S3_ACCESS_KEY": "test-key",
     "OBJECT_STORE_S3_SECRET_KEY": "test-secret",
 }

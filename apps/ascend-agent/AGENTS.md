@@ -113,7 +113,7 @@ Defaults match `application.yaml`. Any other model the provider accepts works at
 - PostgreSQL (port 5432, database `ascend_ai`) - external prerequisite
 - Redis (port 6379) for chat history cache - external prerequisite
 - Qdrant (port 6333) for vector embeddings - external prerequisite
-- Object storage (locally: Floci, port 9070) for document storage - external prerequisite
+- Object storage (locally: Floci, port 4566) for document storage - external prerequisite
 - AscendMemory (port 7020) for semantic memory REST API
 - MCP servers: ascend-audio-scribe (7017), ascend-weather-mcp (9998), ascend-web-hunter (7021)
 

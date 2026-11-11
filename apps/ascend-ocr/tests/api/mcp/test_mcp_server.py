@@ -256,10 +256,10 @@ class TestOcrSubmit:
 
         # When
         with patch.object(mcp_server, "_http_session", session):
-            result = await ocr_submit("http://host.docker.internal:9070/bucket/remote.png", lang="en")
+            result = await ocr_submit("http://host.docker.internal:4566/bucket/remote.png", lang="en")
 
         # Then
-        assert session.last_url == "http://host.docker.internal:9070/bucket/remote.png"
+        assert session.last_url == "http://host.docker.internal:4566/bucket/remote.png"
         assert session.last_kwargs == {"allow_redirects": False}
         assert store.read(str(result["job_id"])).filename == "remote.png"
 
@@ -272,7 +272,7 @@ class TestOcrSubmit:
         # When
         with patch.object(mcp_server, "_http_session", session):
             result = await ocr_submit(
-                "http://host.docker.internal:9070/bucket/scan%20with%20space.png",
+                "http://host.docker.internal:4566/bucket/scan%20with%20space.png",
                 lang="en",
             )
 

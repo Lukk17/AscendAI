@@ -5,7 +5,7 @@ info:
 
 http:
   method: GET
-  url: "{{protocol}}://{{baseUrl}}:9070/ocr-results/{{ocrJobId}}.md"
+  url: "{{protocol}}://{{baseUrl}}:4566/ocr-results/{{ocrJobId}}.md"
   headers:
     - name: accept
       value: text/markdown

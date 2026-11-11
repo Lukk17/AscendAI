@@ -165,14 +165,14 @@ sequenceDiagram
     participant Agent as ascend-ai-agent
     participant MCP as ocr_submit tool
     participant Guard as SSRF guard
-    participant ObjectStore as Object store :9070 (host.docker.internal)
+    participant ObjectStore as Object store :4566 (host.docker.internal)
     participant Pool as OCR worker process
     participant OcrSvc as OcrService
 
-    Agent->>MCP: tools/call ocr_submit(file_uri="http://host.docker.internal:9070/e2e-fixtures/img.png", lang="en")
+    Agent->>MCP: tools/call ocr_submit(file_uri="http://host.docker.internal:4566/e2e-fixtures/img.png", lang="en")
     MCP->>Guard: _validate_host("host.docker.internal")
     Guard->>Guard: "host.docker.internal" in ALLOWED_PRIVATE_HOSTS → allow
-    MCP->>ObjectStore: GET http://host.docker.internal:9070/e2e-fixtures/img.png (allow_redirects=False)
+    MCP->>ObjectStore: GET http://host.docker.internal:4566/e2e-fixtures/img.png (allow_redirects=False)
     ObjectStore-->>MCP: 200 image bytes (streamed, size checked)
     MCP->>MCP: JobService.submit - byte cap, pixel ceiling, page ceiling (header only)
     MCP-->>Agent: {"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"{job_id, state:\"waiting\", ...}"}]}}

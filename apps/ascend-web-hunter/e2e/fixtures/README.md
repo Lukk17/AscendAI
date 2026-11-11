@@ -31,7 +31,7 @@ Starlette app `../fake-site/app.py`, image `../fake-site/Dockerfile`, fixture
 bytes once in `../fake-site/files/`.
 
 Loopback port: `7031`. No service in the root `AGENTS.md` uses it (9917, 7017,
-7021, 7020, 9998, 7022, 5432, 6379, 6333/6334, 9070/9071, 5001, 9080, 9020, 8191).
+7021, 7020, 9998, 7022, 5432, 6379, 6333/6334, 4566, 5001, 9080, 9020, 8191).
 
 Control paths (never written to the request log): `GET /__requests` answers the
 log per path (`method`, `path`, `if_none_match`, `if_modified_since`,

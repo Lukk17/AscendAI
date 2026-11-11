@@ -12,14 +12,14 @@ Copy this file to `../runs/<UTC-timestamp>_5-mcp-transcribe-tasks.md` before sta
 - [ ] ascend-audio-scribe `/health` returns HTTP 200 with `{"status":"ok","service":"ascend-audio-scribe"}`
 - [ ] `docker exec ascend-audio-scribe sh -c '[ -n "$OPENAI_API_KEY" ] && echo present || echo missing'` prints `present`
 - [ ] `apps/ascend-audio-scribe/e2e/fixtures/meeting-clip.wav` exists on the host
-- [ ] Object store `curl.exe -fsS http://localhost:9070/_floci/health` returns HTTP 200 with `"s3":"running"`
+- [ ] Object store `curl.exe -fsS http://localhost:4566/_floci/health` returns HTTP 200 with `"s3":"running"`
 
 ### Reset state
 
-- [ ] `curl.exe -sS -o NUL -w "%{http_code}\n" -X PUT "http://localhost:9070/e2e-fixtures"` prints `200`
-- [ ] `curl.exe -fsS -X DELETE "http://localhost:9070/e2e-fixtures/meeting-clip.wav"` returned HTTP 204 (object cleared)
-- [ ] `curl.exe -sS -o NUL -w "%{http_code}\n" -X PUT -H "Content-Type: audio/mpeg" --data-binary "@apps/ascend-audio-scribe/e2e/fixtures/meeting-clip.wav" "http://localhost:9070/e2e-fixtures/meeting-clip.wav"` prints `200`
-- [ ] `curl.exe -fsS "http://localhost:9070/e2e-fixtures?list-type=2&prefix=meeting-clip"` carries `<Key>meeting-clip.wav</Key>` with `<Size>56880</Size>`
+- [ ] `curl.exe -sS -o NUL -w "%{http_code}\n" -X PUT "http://localhost:4566/e2e-fixtures"` prints `200`
+- [ ] `curl.exe -fsS -X DELETE "http://localhost:4566/e2e-fixtures/meeting-clip.wav"` returned HTTP 204 (object cleared)
+- [ ] `curl.exe -sS -o NUL -w "%{http_code}\n" -X PUT -H "Content-Type: audio/mpeg" --data-binary "@apps/ascend-audio-scribe/e2e/fixtures/meeting-clip.wav" "http://localhost:4566/e2e-fixtures/meeting-clip.wav"` prints `200`
+- [ ] `curl.exe -fsS "http://localhost:4566/e2e-fixtures?list-type=2&prefix=meeting-clip"` carries `<Key>meeting-clip.wav</Key>` with `<Size>56880</Size>`
 - [ ] `docker exec ascend-audio-scribe sh -c "rm -f /tmp/transcript_*.md"` succeeds
 
 ### Run
@@ -45,7 +45,7 @@ Copy this file to `../runs/<UTC-timestamp>_5-mcp-transcribe-tasks.md` before sta
 
 Run regardless of the Run-step verdict; the delete is idempotent.
 
-- [ ] `curl.exe -fsS -X DELETE "http://localhost:9070/e2e-fixtures/meeting-clip.wav"` returned HTTP 204
+- [ ] `curl.exe -fsS -X DELETE "http://localhost:4566/e2e-fixtures/meeting-clip.wav"` returned HTTP 204
 - [ ] The `e2e-fixtures` bucket itself was left in place
 
 ### Verdict

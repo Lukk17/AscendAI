@@ -238,7 +238,7 @@ class Settings(ServiceSettings, McpFetchSettings):
     # app.s3.* properties for the same store, including why a public endpoint exists:
     # the address a presigned URL is signed against is not always the one this service
     # reaches the store on.
-    OCR_RESULT_S3_ENDPOINT: str = Field(default="http://localhost:9070", pattern=HTTP_URL_PATTERN)
+    OCR_RESULT_S3_ENDPOINT: str = Field(default="http://localhost:4566", pattern=HTTP_URL_PATTERN)
     OCR_RESULT_S3_PUBLIC_ENDPOINT: str = Field(default="", pattern=OPTIONAL_HTTP_URL_PATTERN)
     # Its own bucket rather than the agent's knowledge-base, whose contents the agent's
     # manual ingestion lists and indexes as source documents.

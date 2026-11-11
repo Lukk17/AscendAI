@@ -25,7 +25,7 @@ http:
         "params": {
           "name": "ocr_submit",
           "arguments": {
-            "file_uri": "http://host.docker.internal:9070/e2e-fixtures/argent-saga-chronicles-page1-polish.png",
+            "file_uri": "http://host.docker.internal:4566/e2e-fixtures/argent-saga-chronicles-page1-polish.png",
             "lang": "pl"
           }
         }

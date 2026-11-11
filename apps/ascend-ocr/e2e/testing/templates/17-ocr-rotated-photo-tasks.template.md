@@ -11,7 +11,7 @@ Copy this file to `../runs/<UTC-timestamp>_17-ocr-rotated-photo-tasks.md` before
 - [ ] Bruno CLI present (`bru --version` returns a version)
 - [ ] ascend-ocr `/health` returns HTTP 200 with `"status":"ok"`
 - [ ] `straightening-photo-rotated-90.jpg` and `straightening-test-page.txt` exist
-- [ ] The object store answers on `http://localhost:9070/_floci/health`
+- [ ] The object store answers on `http://localhost:4566/_floci/health`
 - [ ] The startup banner reports the result store as `[answered]`
 
 ### Reset state

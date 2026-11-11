@@ -674,11 +674,11 @@ class Settings(ServiceSettings):
         description="Largest `Crawl-delay` a robots.txt can ask for. A larger value is cut to this.",
     )
     OBJECT_STORE_S3_ENDPOINT: str = Field(
-        default="http://localhost:9070",
+        default="http://localhost:4566",
         description="Address of the S3-compatible store.",
     )
     OBJECT_STORE_S3_PUBLIC_ENDPOINT: str = Field(
-        default="http://localhost:9070",
+        default="http://localhost:4566",
         description="The address ascend-ocr signs its result addresses with.",
     )
     OBJECT_STORE_S3_ACCESS_KEY: str = Field(

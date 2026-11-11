@@ -119,7 +119,7 @@ final class AscendOcrJobFixtures {
                   "result": {
                     "bucket": "%s",
                     "key": "%s",
-                    "url": "http://localhost:9070/%s/%s?X-Amz-Signature=stub",
+                    "url": "http://localhost:4566/%s/%s?X-Amz-Signature=stub",
                     "schema_version": "1",
                     "filename": "%s",
                     "language": "en",

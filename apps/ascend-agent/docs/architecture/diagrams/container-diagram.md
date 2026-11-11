@@ -16,7 +16,7 @@ graph TB
         Postgres["PostgreSQL<br/>:5432"]
         Redis["Redis<br/>:6379"]
         Qdrant["Qdrant<br/>:6333"]
-        S3["S3-compatible storage<br/>:9070"]
+        S3["S3-compatible storage<br/>:4566"]
     end
 
     subgraph "Search Infrastructure"

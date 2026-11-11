@@ -134,7 +134,7 @@ graph TB
     end
 
     subgraph External
-        ObjectStore["Object Store :9070\nhost.docker.internal"]
+        ObjectStore["Object Store :4566\nhost.docker.internal"]
         Bucket["ocr-results bucket\none Markdown file per job"]
     end
 

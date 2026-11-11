@@ -11,7 +11,7 @@ Copy this file to `../runs/<UTC-timestamp>_19-ocr-crumpled-photo-default-tasks.m
 - [ ] Bruno CLI present (`bru --version` returns a version)
 - [ ] ascend-ocr `/health` returns HTTP 200 with `"status":"ok"`
 - [ ] `straightening-photo-crumpled-1.jpg` exists
-- [ ] The object store answers on `http://localhost:9070/_floci/health`
+- [ ] The object store answers on `http://localhost:4566/_floci/health`
 - [ ] The startup banner reports the result store as `[answered]`
 
 ### Reset state

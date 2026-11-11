@@ -19,7 +19,7 @@ graph TB
         Postgres["PostgreSQL :5432"]
         Redis["Redis :6379"]
         Qdrant["Qdrant :6333"]
-        S3["S3-compatible storage :9070"]
+        S3["S3-compatible storage :4566"]
     end
 
     subgraph "Support Services"

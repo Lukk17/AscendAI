@@ -12,12 +12,12 @@ Copy this file to `../runs/<UTC-timestamp>_16-crawl-jobs-tasks.md` before starti
 - [ ] ascend-web-hunter `/health` returns HTTP 200 with `status` `ok`, `service` `ascend-web-hunter` and a non-empty `version`
 - [ ] Fake site reachable: `curl -fsS http://127.0.0.1:7031/__requests` returns a request list
 - [ ] Allow list names `e2e-fake-site` but not `e2e-fake-site-blocked` (allowed-name read 200, blocked-name read 400)
-- [ ] `OBJECT_STORE_S3_PUBLIC_ENDPOINT` (the host's view of the store, `http://localhost:4566` on this host) in the runner's shell holds the value the root `.env` sets, or is unset so every object store command uses `http://localhost:9070`
+- [ ] `OBJECT_STORE_S3_PUBLIC_ENDPOINT` (the host's view of the store, `http://localhost:4566` on this host) in the runner's shell holds the value the root `.env` sets, or is unset so every object store command uses `http://localhost:4566`
 
 ### Reset state
 
 - [ ] `POST http://127.0.0.1:7031/__reset` returned `{"reset":true}`
-- [ ] Deleted every object under `tenant/e2e-crawl-a/` and `tenant/e2e-crawl-b/` at the `OBJECT_STORE_S3_PUBLIC_ENDPOINT` address (default `http://localhost:9070`). Both listings hold no `<Key>`
+- [ ] Deleted every object under `tenant/e2e-crawl-a/` and `tenant/e2e-crawl-b/` at the `OBJECT_STORE_S3_PUBLIC_ENDPOINT` address (default `http://localhost:4566`). Both listings hold no `<Key>`
 - [ ] Deleted every Redis key matching `crawl_*:e2e-crawl-a:*` and `crawl_*:e2e-crawl-b:*` (each `DEL` printed its count, or nothing when no key matched). Both scans return nothing
 
 ### Run

@@ -11,7 +11,7 @@ Copy this file to `../runs/<UTC-timestamp>_4-ocr-default-language-tasks.md` befo
 - [ ] Bruno CLI present (`bru --version` returns a version)
 - [ ] ascend-ocr `/health` returns HTTP 200 with `"status":"ok"`
 - [ ] The fixture the spec names exists
-- [ ] The object store answers on `http://localhost:9070/_floci/health`
+- [ ] The object store answers on `http://localhost:4566/_floci/health`
 - [ ] The startup banner reports the result store as `[answered]`
 - [ ] `DEFAULT_LANGUAGE` read from the container (nothing printed means the code default `en`)
 

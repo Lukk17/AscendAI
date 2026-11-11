@@ -13,15 +13,15 @@ Copy this file to `runs/<UTC-timestamp>_5-rag-tasks.md` before starting a run. T
 - [ ] Docling Serve `/health` returns HTTP 200
 - [ ] Unstructured API `POST /general/v0/general` returns HTTP 4xx (service up, request rejected for missing body)
 - [ ] Qdrant `/healthz` returns HTTP 200
-- [ ] Object store `curl -fsS http://localhost:9070/_floci/health` returns HTTP 200 with `"s3":"running"`
+- [ ] Object store `curl -fsS http://localhost:4566/_floci/health` returns HTTP 200 with `"s3":"running"`
 - [ ] Postgres responds to `SELECT 1` with a row
 - [ ] Fixtures `markdown-canary.md`, `banana-price-poland.pdf`, `pierogi-recipe.docx` all exist under `apps/ascend-agent/e2e/fixtures/`
 
 ### Reset state
 
-- [ ] `curl -fsS -X DELETE "http://localhost:9070/knowledge-base/markdown/markdown-canary.md"` returned HTTP 204
-- [ ] `curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/banana-price-poland.pdf"` returned HTTP 204
-- [ ] `curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/pierogi-recipe.docx"` returned HTTP 204
+- [ ] `curl -fsS -X DELETE "http://localhost:4566/knowledge-base/markdown/markdown-canary.md"` returned HTTP 204
+- [ ] `curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/banana-price-poland.pdf"` returned HTTP 204
+- [ ] `curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/pierogi-recipe.docx"` returned HTTP 204
 - [ ] Deleted the Postgres `int_metadata_store` rows for the three fixtures
 - [ ] Wiped Qdrant `ascendai-*` points for the three fixture sources
 - [ ] Truncated `chat_history` rows for `frostyRagTest` + deleted Redis key `chat:frostyRagTest`
@@ -39,8 +39,8 @@ Copy this file to `runs/<UTC-timestamp>_5-rag-tasks.md` before starting a run. T
 
 - [ ] Step 1: HTTP 200
 - [ ] Step 1: response body's `uploaded` field lists exactly three keys (one under `markdown/`, two under `documents/`)
-- [ ] Step 1: `curl -fsS "http://localhost:9070/knowledge-base?list-type=2&prefix=markdown/"` carries `<Key>markdown/markdown-canary.md</Key>`
-- [ ] Step 1: `curl -fsS "http://localhost:9070/knowledge-base?list-type=2&prefix=documents/"` carries both `<Key>documents/banana-price-poland.pdf</Key>` and `<Key>documents/pierogi-recipe.docx</Key>`
+- [ ] Step 1: `curl -fsS "http://localhost:4566/knowledge-base?list-type=2&prefix=markdown/"` carries `<Key>markdown/markdown-canary.md</Key>`
+- [ ] Step 1: `curl -fsS "http://localhost:4566/knowledge-base?list-type=2&prefix=documents/"` carries both `<Key>documents/banana-price-poland.pdf</Key>` and `<Key>documents/pierogi-recipe.docx</Key>`
 - [ ] Step 2: HTTP 200
 - [ ] Step 2: response body has `indexed` ≥ 3 and `failed` = 0
 - [ ] Step 3a: response `content` contains the canary phrase from the markdown fixture (e.g. `PURPLE-MOOSE-42`)
@@ -52,9 +52,9 @@ Copy this file to `runs/<UTC-timestamp>_5-rag-tasks.md` before starting a run. T
 
 Run regardless of Run-step verdict (idempotent; honours Group A hermetic contract). If the spec's optional attach-sources section was exercised, it ran under the same `frostyRagTest` user id, so these commands cover it too.
 
-- [ ] `curl -fsS -X DELETE "http://localhost:9070/knowledge-base/markdown/markdown-canary.md"` returned HTTP 204
-- [ ] `curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/banana-price-poland.pdf"` returned HTTP 204
-- [ ] `curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/pierogi-recipe.docx"` returned HTTP 204
+- [ ] `curl -fsS -X DELETE "http://localhost:4566/knowledge-base/markdown/markdown-canary.md"` returned HTTP 204
+- [ ] `curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/banana-price-poland.pdf"` returned HTTP 204
+- [ ] `curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/pierogi-recipe.docx"` returned HTTP 204
 - [ ] Deleted `int_metadata_store` rows for the three fixtures
 - [ ] Wiped Qdrant points for the three `source` values in collection `ascendai-1536`
 - [ ] Truncated `chat_history` rows for `frostyRagTest` + deleted Redis key `chat:frostyRagTest`

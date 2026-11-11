@@ -1286,7 +1286,7 @@ async def test_private_address_is_refused_without_a_request() -> None:
 
 
 _PUBLIC_RESULT_ADDRESS = (
-    "http://localhost:9070/ocr-results/result.md"
+    "http://localhost:4566/ocr-results/result.md"
     "?X-Amz-Credential=AKID%2F20261108&X-Amz-SignedHeaders=host&X-Amz-Signature=abc%2Bdef"
 )
 
@@ -1307,10 +1307,10 @@ async def _route_image_answering_result(
     with (
         patch("src.reader.document_router._download", return_value=_write(tmp_path, _PNG_MAGIC)),
         patch("src.reader.document_router.settings.ASCEND_OCR_URL", "http://ocr"),
-        patch("src.reader.document_router.settings.OBJECT_STORE_S3_PUBLIC_ENDPOINT", "http://localhost:9070"),
+        patch("src.reader.document_router.settings.OBJECT_STORE_S3_PUBLIC_ENDPOINT", "http://localhost:4566"),
         patch(
             "src.reader.document_router.settings.OBJECT_STORE_S3_ENDPOINT",
-            "http://host.docker.internal:9070/",
+            "http://host.docker.internal:4566/",
         ),
     ):
         result = await route_document("https://cdn.example.com/i.png", client=_stub_client(handle))
@@ -1336,9 +1336,9 @@ async def test_the_ocr_result_is_read_on_the_store_address_with_the_signed_host(
     assert result.error is None
     assert result.content == "recognised text"
     assert [request.url.host for request in seen] == ["host.docker.internal"]
-    assert seen[0].url.port == 9070
-    assert seen[0].url.raw_path.decode() == _PUBLIC_RESULT_ADDRESS.removeprefix("http://localhost:9070")
-    assert seen[0].headers["host"] == "localhost:9070"
+    assert seen[0].url.port == 4566
+    assert seen[0].url.raw_path.decode() == _PUBLIC_RESULT_ADDRESS.removeprefix("http://localhost:4566")
+    assert seen[0].headers["host"] == "localhost:4566"
 
 
 @pytest.mark.asyncio
@@ -1370,7 +1370,7 @@ async def test_a_result_with_user_info_sends_only_the_host_and_port(tmp_path: Pa
         return httpx.Response(200, text="recognised text")
 
     # when
-    await _route_image_answering_result(tmp_path, "http://u:pw@localhost:9070/r.md?sig=1", on_result)
+    await _route_image_answering_result(tmp_path, "http://u:pw@localhost:4566/r.md?sig=1", on_result)
 
     # then
-    assert seen[0].headers["host"] == "localhost:9070"
+    assert seen[0].headers["host"] == "localhost:4566"

@@ -263,7 +263,7 @@ sequenceDiagram
 
 - Docker Desktop
 - Java 21
-- PostgreSQL on `5432`, Redis on `6379`, Qdrant on `6333` / `6334`, S3-compatible object storage on `9070` / `9071` (locally: Floci, `admin` / `password`)
+- PostgreSQL on `5432`, Redis on `6379`, Qdrant on `6333` / `6334`, S3-compatible object storage on `4566` (locally: Floci, `admin` / `password`)
 
 #### Run it
 
@@ -410,7 +410,7 @@ Full setup and usage in [infra/observability/README.md](infra/observability/READ
 | **PostgreSQL**          | `5432`          | `postgres` / `local` | Chat-history archive, ingestion metadata, user instructions.|
 | **Redis**               | `6379`          | (none)               | Short-term chat-history cache, session state.               |
 | **Qdrant**              | `6333` / `6334` | (none)               | Vector DB for RAG (`ascendai-768/1536`) and Mem0 memory.    |
-| **Object storage** (locally: Floci) | `9070` / `9071` | `admin` / `password` | S3-compatible object store for ingested documents. Port 9071 is the object-store web UI. |
+| **Object storage** (locally: Floci) | `4566` | `admin` / `password` | S3-compatible object store for ingested documents. A web UI for it runs in the separate `floci-ui` container of the local development stack, on port `4500`. |
 
 ---
 

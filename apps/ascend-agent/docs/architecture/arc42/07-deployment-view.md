@@ -10,7 +10,7 @@ graph TB
         Postgres["PostgreSQL<br/>:5432"]
         Redis["Redis<br/>:6379"]
         Qdrant["Qdrant<br/>:6333/6334"]
-        S3["S3-compatible storage<br/>:9070/9071"]
+        S3["S3-compatible storage<br/>:4566"]
     end
 
     subgraph "Docker Compose Network"
@@ -59,7 +59,7 @@ graph TB
 | PostgreSQL        | 5432                          | TCP           | Relational database (external prerequisite).            |
 | Redis             | 6379                          | TCP           | Cache (external prerequisite).                          |
 | Qdrant            | 6333 (HTTP), 6334 (gRPC)      | HTTP / gRPC   | Vector database (external prerequisite).                |
-| S3-compatible storage | 9070 (API), 9071 (UI)      | HTTP          | Object storage (external prerequisite), provided locally by a self-hosted emulator and by Amazon S3 in production. |
+| S3-compatible storage | 4566                       | HTTP          | Object storage (external prerequisite), provided locally by a self-hosted emulator and by Amazon S3 in production. |
 | SearXNG           | 9020                          | HTTP          | Meta search engine.                                     |
 
 ---

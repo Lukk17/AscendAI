@@ -58,7 +58,7 @@ Prometheus ([prometheus/prometheus.yaml](prometheus/prometheus.yaml)) scrapes:
 - Qdrant at `/metrics` (native, unprefixed metric names such as `collection_vectors` and `collections_total`).
 - Container Metrics Exporter at `/metrics` (`container_memory_used_bytes`, `container_memory_limit_bytes`, `container_start_time_seconds`, labelled per container by `name`). This is the only source in the stack for a container's total memory footprint against its `deploy.resources.limits.memory` ceiling. JVM heap metrics and Python RSS metrics each see only part of the process, not the cgroup limit itself.
 
-The object store, on host port `9070`, publishes no Prometheus metrics on any path, so Prometheus does not scrape it. Its liveness signal is `GET http://localhost:9070/_floci/health`, checked directly rather than through this stack.
+The object store, on host port `4566`, publishes no Prometheus metrics on any path, so Prometheus does not scrape it. Its liveness signal is `GET http://localhost:4566/_floci/health`, checked directly rather than through this stack.
 
 Every scrape job sets a `service` label (e.g. `service="ascend-ai-agent"`), which is what the dashboards filter on.
 

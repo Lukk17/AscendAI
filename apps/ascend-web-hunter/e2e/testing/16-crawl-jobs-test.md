@@ -39,7 +39,7 @@ robots.txt forbids.
    `poll_after_seconds` hint reaches `succeeded`.
 2. The object store holds `tenant/e2e-crawl-a/crawl-results/<job_id>/pages.ndjson` in the crawl
    bucket (read with `curl` from the host at the address in `OBJECT_STORE_S3_PUBLIC_ENDPOINT`,
-   default `http://localhost:9070`, `http://localhost:4566` on this host), listing at most 5 pages,
+   default `http://localhost:4566`), listing at most 5 pages,
    none deeper than depth 2, none outside the include pattern and not the disallowed path. The
    request log shows no request to the disallowed path or to `/article`, the path the blocked-name
    link points to, and the job counts hold at least one `skipped_unsafe`.
@@ -110,7 +110,7 @@ curl -fsS -X POST http://127.0.0.1:7031/__reset
 Expect `{"reset":true}`.
 
 Every object store command in this spec runs on the host, so it takes the host's view of the store,
-`OBJECT_STORE_S3_PUBLIC_ENDPOINT`, and falls back to `http://localhost:9070` when it is unset. The
+`OBJECT_STORE_S3_PUBLIC_ENDPOINT`, and falls back to `http://localhost:4566` when it is unset. The
 container's own view, `OBJECT_STORE_S3_ENDPOINT` (for example `http://host.docker.internal:4566`), uses a
 name the host may not resolve, so never use it here. When the root `.env` sets
 `OBJECT_STORE_S3_PUBLIC_ENDPOINT` (on this host `http://localhost:4566`), set the same value in the
@@ -120,36 +120,36 @@ Delete both tenants' crawl objects from the crawl bucket. Bash:
 
 ```bash
 for tenant in e2e-crawl-a e2e-crawl-b; do
-  curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}/web-hunter-crawls?list-type=2&prefix=tenant/${tenant}/" \
+  curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}/web-hunter-crawls?list-type=2&prefix=tenant/${tenant}/" \
     | grep -o "<Key>[^<]*" | cut -d'>' -f2 \
-    | while read -r key; do curl -fsS -X DELETE "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}/web-hunter-crawls/${key}"; done
+    | while read -r key; do curl -fsS -X DELETE "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}/web-hunter-crawls/${key}"; done
 done
 ```
 
 PowerShell 7:
 
 ```powershell
-foreach ($tenant in "e2e-crawl-a", "e2e-crawl-b") { $s3 = $env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? "http://localhost:9070"; [regex]::Matches((curl -fsS "$s3/web-hunter-crawls?list-type=2&prefix=tenant/$tenant/" | Out-String), "<Key>([^<]*)</Key>") | ForEach-Object { curl -fsS -X DELETE "$s3/web-hunter-crawls/$($_.Groups[1].Value)" } }
+foreach ($tenant in "e2e-crawl-a", "e2e-crawl-b") { $s3 = $env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? "http://localhost:4566"; [regex]::Matches((curl -fsS "$s3/web-hunter-crawls?list-type=2&prefix=tenant/$tenant/" | Out-String), "<Key>([^<]*)</Key>") | ForEach-Object { curl -fsS -X DELETE "$s3/web-hunter-crawls/$($_.Groups[1].Value)" } }
 ```
 
 Expect no output. A following listing for each tenant holds no key. Bash:
 
 ```bash
-curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-a/"
+curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-a/"
 ```
 
 ```bash
-curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-b/"
+curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-b/"
 ```
 
 PowerShell 7:
 
 ```powershell
-curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:9070')/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-a/"
+curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:4566')/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-a/"
 ```
 
 ```powershell
-curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:9070')/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-b/"
+curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:4566')/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-b/"
 ```
 
 Expect no `<Key>` element in either answer.
@@ -212,34 +212,34 @@ done
 Call 2 - read the result index back from the object store. Bash:
 
 ```bash
-curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/${job_id}/pages.ndjson"
+curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/${job_id}/pages.ndjson"
 ```
 
 PowerShell 7, with `$job_id` holding the same id:
 
 ```powershell
-curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:9070')/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/$job_id/pages.ndjson"
+curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:4566')/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/$job_id/pages.ndjson"
 ```
 
 Call 2a - read the page file of the sitemap-only page. The `key` field of its `pages.ndjson` line names
 the file. Bash:
 
 ```bash
-sitemap_key=$(curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/${job_id}/pages.ndjson" | python3 -c "import json,sys; print(next(json.loads(l)['key'] for l in sys.stdin if l.strip() and json.loads(l)['url'] == 'http://e2e-fake-site:7031/crawl/a-sitemap-only'))")
+sitemap_key=$(curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/${job_id}/pages.ndjson" | python3 -c "import json,sys; print(next(json.loads(l)['key'] for l in sys.stdin if l.strip() and json.loads(l)['url'] == 'http://e2e-fake-site:7031/crawl/a-sitemap-only'))")
 ```
 
 ```bash
-curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}/web-hunter-crawls/${sitemap_key}"
+curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}/web-hunter-crawls/${sitemap_key}"
 ```
 
 PowerShell 7, with `$job_id` holding the same id:
 
 ```powershell
-$s3 = $env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? "http://localhost:9070"; $sitemap_key = (curl -fsS "$s3/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/$job_id/pages.ndjson" | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.url -eq "http://e2e-fake-site:7031/crawl/a-sitemap-only" } | Select-Object -First 1).key
+$s3 = $env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? "http://localhost:4566"; $sitemap_key = (curl -fsS "$s3/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/$job_id/pages.ndjson" | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.url -eq "http://e2e-fake-site:7031/crawl/a-sitemap-only" } | Select-Object -First 1).key
 ```
 
 ```powershell
-curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:9070')/web-hunter-crawls/$sitemap_key"
+curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:4566')/web-hunter-crawls/$sitemap_key"
 ```
 
 Call 3 - submit the identical crawl again for `e2e-crawl-a` and poll it to `succeeded` the same way.
@@ -248,13 +248,13 @@ Record the second `job_id` as `job_id_2`.
 Call 4 - read the second result index. Bash:
 
 ```bash
-curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/${job_id_2}/pages.ndjson"
+curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/${job_id_2}/pages.ndjson"
 ```
 
 PowerShell 7, with `$job_id_2` holding the same id:
 
 ```powershell
-curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:9070')/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/$job_id_2/pages.ndjson"
+curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:4566')/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/$job_id_2/pages.ndjson"
 ```
 
 Call 5 - submit the crawl for `e2e-crawl-b` and poll it to `succeeded` the same way. Record its
@@ -300,13 +300,13 @@ default_id=$(curl -fsS -X POST http://127.0.0.1:7021/api/v1/crawl/jobs -H "Conte
 Read its result index. Bash:
 
 ```bash
-curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/${default_id}/pages.ndjson"
+curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/${default_id}/pages.ndjson"
 ```
 
 PowerShell 7, with `$default_id` holding the same id:
 
 ```powershell
-curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:9070')/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/$default_id/pages.ndjson"
+curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:4566')/web-hunter-crawls/tenant/e2e-crawl-a/crawl-results/$default_id/pages.ndjson"
 ```
 
 Read the fake site request log again:
@@ -344,11 +344,11 @@ curl -fsS http://127.0.0.1:7031/__requests
   file exists under the second job's own key for each of them:
 
   ```bash
-  curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-a/crawl-results/${job_id_2}/pages/"
+  curl -fsS "${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-a/crawl-results/${job_id_2}/pages/"
   ```
 
   ```powershell
-  curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:9070')/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-a/crawl-results/$job_id_2/pages/"
+  curl -fsS "$($env:OBJECT_STORE_S3_PUBLIC_ENDPOINT ?? 'http://localhost:4566')/web-hunter-crawls?list-type=2&prefix=tenant/e2e-crawl-a/crawl-results/$job_id_2/pages/"
   ```
 
   Expect one `<Key>` element per unchanged page. The request log saved before Call 8 shows the recrawled

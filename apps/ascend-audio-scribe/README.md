@@ -437,35 +437,35 @@ If your file lives at `./audio/audio.wav` relative to where you ran the command,
 
 **3. Object storage (S3-compatible)**
 
-The AscendAI platform runs an S3-compatible object store locally, on host ports `9070` (API) and `9071`
-(UI). It answers unauthenticated on every verb, so there's no bucket policy to set and no client to install.
+The AscendAI platform runs an S3-compatible object store locally, on host port `4566`.
+It answers unauthenticated on every verb, so there's no bucket policy to set and no client to install.
 
-Create the bucket and upload a file with a plain `curl`, or use the UI at `http://localhost:9071`.
+Create the bucket and upload a file with a plain `curl`, or use the web UI of the separate `floci-ui` container of the local development stack at `http://localhost:4500`.
 
 Bash:
 
 ```bash
-curl -X PUT http://localhost:9070/public-audio
+curl -X PUT http://localhost:4566/public-audio
 ```
 
 ```bash
-curl -X PUT --data-binary "@audio.wav" http://localhost:9070/public-audio/audio.wav
+curl -X PUT --data-binary "@audio.wav" http://localhost:4566/public-audio/audio.wav
 ```
 
 PowerShell:
 
 ```powershell
-curl.exe -X PUT http://localhost:9070/public-audio
+curl.exe -X PUT http://localhost:4566/public-audio
 ```
 
 ```powershell
-curl.exe -X PUT --data-binary "@audio.wav" http://localhost:9070/public-audio/audio.wav
+curl.exe -X PUT --data-binary "@audio.wav" http://localhost:4566/public-audio/audio.wav
 ```
 
 Use the URI:
 
-- Inside the Docker network: `http://host.docker.internal:9070/public-audio/audio.wav`
-- From localhost: `http://localhost:9070/public-audio/audio.wav`
+- Inside the Docker network: `http://host.docker.internal:4566/public-audio/audio.wav`
+- From localhost: `http://localhost:4566/public-audio/audio.wav`
 
 For a file in a subdirectory, extend the object key in the URI (e.g. `public-audio/test/audio.wav`).
 

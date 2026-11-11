@@ -15,7 +15,7 @@ further call. That was sized against a forty page ceiling and an estimated 100 K
 dense scan the result is megabytes, and a caller polls the status resource every few seconds, so every poll would
 carry the risk of a multi-megabyte body and the last one would certainly carry it.
 
-The platform already runs S3-compatible object storage, locally Floci on port 9070. The ascend-ai-agent already
+The platform already runs S3-compatible object storage, locally Floci on port 4566. The ascend-ai-agent already
 addresses it with the AWS SDK: `AppConfig.s3Client()` builds a client with an endpoint override, `us-east-1` because
 the local emulator reports that region, static credentials and path-style addressing, `BucketInitConfig` heads the
 bucket at startup and creates it when missing, and `S3PresignedUrlService` signs GET URLs against a separately

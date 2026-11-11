@@ -28,13 +28,13 @@ def test_build_client_uses_configured_endpoint(monkeypatch: pytest.MonkeyPatch) 
     # given
     from src.config.config import settings
 
-    monkeypatch.setattr(settings, "OBJECT_STORE_S3_ENDPOINT", "http://localhost:9070")
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_ENDPOINT", "http://localhost:4566")
 
     # when
     client = build_client()
 
     # then
-    assert client.meta.endpoint_url == "http://localhost:9070"
+    assert client.meta.endpoint_url == "http://localhost:4566"
 
 
 @pytest.fixture

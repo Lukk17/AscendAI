@@ -6,7 +6,7 @@ info:
 request:
   variables:
     - name: audio_uri_docker
-      value: "http://host.docker.internal:9070/e2e-fixtures/meeting-clip.wav"
+      value: "http://host.docker.internal:4566/e2e-fixtures/meeting-clip.wav"
     - name: mcp_session_id
       value: ""
   auth: inherit

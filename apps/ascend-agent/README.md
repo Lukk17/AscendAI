@@ -144,7 +144,7 @@ Before running the application, ensure the support services are reachable.
 The monorepo's [compose.yaml](../../compose.yaml) brings up the in-stack services. External prerequisites
 (PostgreSQL, Redis, Qdrant, object storage) are run on the host or in cloud.
 
-- **Object storage** (locally: Floci). S3-compatible storage for file ingestion. Ports `9070` (API), `9071` (web UI) by
+- **Object storage** (locally: Floci). S3-compatible storage for file ingestion. Port `4566` by
   default. When the store listens elsewhere, set `OBJECT_STORE_S3_ENDPOINT` (the address a container reaches) and
   `OBJECT_STORE_S3_PUBLIC_ENDPOINT` (the address the host reaches) in the root `.env`, see
   [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
@@ -171,9 +171,9 @@ The agent includes an ingestion pipeline for processing S3 bucket files on deman
 #### 1. S3 Storage
 
 - **Bucket name.** `knowledge-base`. Created automatically on startup if missing.
-- **UI.** [http://localhost:9071](http://localhost:9071).
+- **UI.** [http://localhost:4500](http://localhost:4500), served by the separate `floci-ui` container of the local development stack.
 - **User / password.** `admin` / `password`. The object store does not validate credentials, so any value works; these match `application.yaml`.
-- **Uploads.** Via the object-store web UI, or a plain `curl -X PUT --data-binary "@file" http://localhost:9070/knowledge-base/<path>`. The object store needs no signing and no client.
+- **Uploads.** Via the object-store web UI, or a plain `curl -X PUT --data-binary "@file" http://localhost:4566/knowledge-base/<path>`. The object store needs no signing and no client.
 
 #### 2. File routing and supported types
 
@@ -357,7 +357,7 @@ in [docs/DEFECT_REGISTER.md](../../docs/DEFECT_REGISTER.md) records the run.
 The capture reads one page on the OCR engine, so it runs alone, with no end-to-end runner of any suite active. It needs:
 
 - ascend-ocr on port 7022, answering `ready` on `/ready`.
-- The object store on port 9070. The compose stack signs result links for `http://localhost:9070`
+- The object store on port 4566. The compose stack signs result links for `http://localhost:4566`
   (`OCR_RESULT_S3_PUBLIC_ENDPOINT`, set from `OBJECT_STORE_S3_PUBLIC_ENDPOINT` in the root `.env`), so the link
   works from the host.
 - `curl`. In PowerShell, call it as `curl.exe`, because `curl` in Windows PowerShell 5.1 is an alias for

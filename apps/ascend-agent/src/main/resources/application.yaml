@@ -101,11 +101,11 @@ app:
 
   s3:
     bucket: knowledge-base
-    endpoint: ${OBJECT_STORE_S3_PUBLIC_ENDPOINT:http://localhost:9070}
+    endpoint: ${OBJECT_STORE_S3_PUBLIC_ENDPOINT:http://localhost:4566}
     # Endpoint embedded into presigned URLs returned to API callers. Defaults to
     # `endpoint`; override when the agent reaches the S3-compatible object store
     # (Floci locally) via a docker-internal host (e.g., http://floci:4566) but
-    # callers reach it via a different one (e.g., http://localhost:9070).
+    # callers reach it via a different one (e.g., http://localhost:4566).
     public-endpoint: ${app.s3.endpoint}
     access-key: admin
     secret-key: password

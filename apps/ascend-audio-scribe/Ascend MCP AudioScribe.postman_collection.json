@@ -370,7 +370,7 @@
   "variable": [
     {
       "key": "audio_uri",
-      "value": "http://localhost:9070/e2e-fixtures/meeting-clip.wav"
+      "value": "http://localhost:4566/e2e-fixtures/meeting-clip.wav"
     },
     {
       "key": "mcp_protocol_version",

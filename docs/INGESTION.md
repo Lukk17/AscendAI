@@ -21,15 +21,26 @@ surprised by background ingestion costs. Set `app.ingestion.auto.enabled=true` i
 
 ---
 
-### Option 1: Object Store UI (Web UI)
+### Option 1: Upload with curl
 
-1. Open [http://localhost:9071](http://localhost:9071).
-2. Log in with `admin` / `password`. The object store does not validate credentials, so any value works.
-3. Click **Buckets** then select `knowledge-base`. If it doesn't exist, ascend-ai-agent creates it on startup, or you can
-   create it manually.
-4. Click **Object Browser** then **Upload** and pick file(s) or folder(s).
-   - **Markdown.** `.md` files (best if exported from Obsidian).
-   - **Documents.** PDFs, DOCX, etc. (processed via the Unstructured API).
+The object store answers the S3 REST API on `http://localhost:4566` without authentication, so a plain `curl` uploads a
+file into the `knowledge-base` bucket. ascend-ai-agent creates the bucket on startup when it does not exist. A web UI
+for the store runs in the separate `floci-ui` container of the local development stack, on [http://localhost:4500](http://localhost:4500).
+
+- **Markdown.** `.md` files (best if exported from Obsidian).
+- **Documents.** PDFs, DOCX, etc. (processed via the Unstructured API).
+
+Bash:
+
+```bash
+curl -X PUT --data-binary "@pierogi-recipe.docx" http://localhost:4566/knowledge-base/documents/pierogi-recipe.docx
+```
+
+PowerShell:
+
+```powershell
+curl.exe -X PUT --data-binary "@pierogi-recipe.docx" http://localhost:4566/knowledge-base/documents/pierogi-recipe.docx
+```
 
 Then trigger Run.
 

@@ -10,7 +10,7 @@ graph TB
     accDescr: Shows ascend-ocr's position in the AscendAI platform, its callers, and its downstream dependencies.
 
     Agent["ascend-agent<br/>(Spring Boot, Java 21)<br/>:9917"]
-    ObjectStore["S3-compatible object store<br/>:9070 (host.docker.internal)"]
+    ObjectStore["S3-compatible object store<br/>:4566 (host.docker.internal)"]
     Bucket["ocr-results bucket<br/>{job_id}.md"]
 
     subgraph "ascend-ocr service - :7022"
@@ -64,15 +64,15 @@ sequenceDiagram
     participant Agent as ascend-agent :9917
     participant MCP as ocr_submit (mcp_server.py)
     participant Guard as _validate_host
-    participant ObjectStore as Object store :9070 (host.docker.internal)
+    participant ObjectStore as Object store :4566 (host.docker.internal)
     participant Runner as JobRunner
     participant Pool as OCR worker process (ProcessPoolExecutor)
     participant Engine as PaddleOCR engine (OcrService)
 
-    Agent->>MCP: tools/call ocr_submit(file_uri="http://host.docker.internal:9070/bucket/img.png", lang="en")
+    Agent->>MCP: tools/call ocr_submit(file_uri="http://host.docker.internal:4566/bucket/img.png", lang="en")
     MCP->>Guard: hostname="host.docker.internal"
     Guard->>Guard: "host.docker.internal" in ALLOWED_PRIVATE_HOSTS → skip IP check
-    MCP->>ObjectStore: GET http://host.docker.internal:9070/bucket/img.png (allow_redirects=False)
+    MCP->>ObjectStore: GET http://host.docker.internal:4566/bucket/img.png (allow_redirects=False)
     ObjectStore-->>MCP: 200 image bytes (streamed in 64 KB chunks, size checked)
     MCP->>Runner: JobService.submit → record written, job queued
     MCP-->>Agent: JSON-RPC result {job_id, state:"waiting", poll_after_seconds}

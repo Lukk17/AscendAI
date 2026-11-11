@@ -109,7 +109,7 @@ flowchart LR
     Runner -->|bru run| Req[(Bruno request<br/>docs/api/request/AscendAI/ocr/...)]
     Req -->|POST /v1/ocr/jobs or /mcp| Paddle[ascend-ocr :7022]
     Paddle -->|queue, then extract| Engine[(PaddleOCR engine<br/>pre-cached in image)]
-    Paddle -->|Markdown| Bucket[(ocr-results bucket<br/>object store :9070)]
+    Paddle -->|Markdown| Bucket[(ocr-results bucket<br/>object store :4566)]
     Runner -->|poll the state| Paddle
     Runner -->|fetch the result| Bucket
     Paddle -->|JSON record| Verify{Behaviour assertions}
@@ -161,7 +161,7 @@ Never issue a command that sweeps buckets instead of naming one, because the sam
 projects on this machine.
 
 ```bash
-curl -fsS "http://localhost:9070/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:9070/ocr-results/{}"
+curl -fsS "http://localhost:4566/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:4566/ocr-results/{}"
 ```
 
 Confirm both are empty.
@@ -173,7 +173,7 @@ curl -fsS http://localhost:7022/v1/ocr/jobs
 Expect `{"jobs":[]}`.
 
 ```bash
-curl -fsS "http://localhost:9070/ocr-results?list-type=2"
+curl -fsS "http://localhost:4566/ocr-results?list-type=2"
 ```
 
 Expect a `ListBucketResult` with no `<Key>` elements.
@@ -226,7 +226,7 @@ the canonical fan-out shape and measured timings.
    `halcyon-ledger-25-pages.pdf`. Test 12 needs `not-an-image.txt` from the same directory. Tests 17 to 19 need the
    straightening photos, and tests 17 and 18 also need `straightening-test-page.txt`. The photos cannot be
    regenerated.
-5. The object store is reachable at `http://localhost:9070`, because every successful reading writes its result
+5. The object store is reachable at `http://localhost:4566`, because every successful reading writes its result
    there. `docker logs ascend-ocr 2>&1 | grep "Result store"` should show the endpoint with `[answered]`; a
    `[did NOT answer]` line means every job will finish with `RESULT_STORE_UNAVAILABLE`.
 6. For test 6: the ascend-ocr container's `ALLOWED_PRIVATE_HOSTS` includes `host.docker.internal` (the MCP tool fetches

@@ -74,7 +74,7 @@ Never issue a command that sweeps buckets instead of naming one, because the sam
 projects on this machine.
 
 ```bash
-curl -fsS "http://localhost:9070/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:9070/ocr-results/{}"
+curl -fsS "http://localhost:4566/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:4566/ocr-results/{}"
 ```
 
 Confirm the service is idle before starting.

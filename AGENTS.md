@@ -173,7 +173,7 @@ On Docker Engine for Linux each of these services must listen on an address the 
 | PostgreSQL | 5432 | Persistent metadata, chat history, ingestion state |
 | Redis | 6379 | Chat history cache and session persistence |
 | Qdrant | 6333 / 6334 | Vector database for RAG embeddings and semantic memory |
-| Object storage (locally: Floci) | 9070 / 9071 | S3-compatible object storage for RAG document ingestion. A store on another address is set in `.env` with `OBJECT_STORE_S3_ENDPOINT` (as a container reaches it) and `OBJECT_STORE_S3_PUBLIC_ENDPOINT` (as the host reaches it) |
+| Object storage (locally: Floci) | 4566 | S3-compatible object storage for RAG document ingestion. A store on another address is set in `.env` with `OBJECT_STORE_S3_ENDPOINT` (as a container reaches it) and `OBJECT_STORE_S3_PUBLIC_ENDPOINT` (as the host reaches it) |
 
 ## Docker Compose Services
 
@@ -232,7 +232,7 @@ A third, separate artifact exists for deploying the web-search stack to a machin
 ## How to Build and Run
 
 ```bash
-# 1. Ensure external prerequisites are running (PostgreSQL :5432, Redis :6379, Qdrant :6333, S3-compatible object storage :9070)
+# 1. Ensure external prerequisites are running (PostgreSQL :5432, Redis :6379, Qdrant :6333, S3-compatible object storage :4566)
 
 # 2. Start application and support services, including ascend-ai-agent itself, as containers
 #    (the main file pulls in ascend-scrapper via `include:`)

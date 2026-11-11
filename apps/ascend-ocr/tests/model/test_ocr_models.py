@@ -338,7 +338,7 @@ class TestJobResponses:
         reference = JobResultReference(
             bucket="ocr-results",
             key="x.md",
-            url="http://localhost:9070/ocr-results/x.md",
+            url="http://localhost:4566/ocr-results/x.md",
             filename="scan.pdf",
             language="en",
             quality="normal",

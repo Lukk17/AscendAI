@@ -43,7 +43,7 @@ runtime:
             expect(source.mimeType).to.be.a("string").and.not.empty;
             expect(source.downloadUrl).to.be.a("string").and.not.empty;
             expect(source.expiresAt).to.be.a("string").and.not.empty;
-            expect(source.downloadUrl).to.match(/^https?:\/\/localhost:9070\//);
+            expect(source.downloadUrl).to.match(/^https?:\/\/localhost:4566\//);
             expect(source.downloadUrl).to.not.include("host.docker.internal");
         });
 

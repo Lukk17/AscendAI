@@ -563,7 +563,7 @@ class TestResultStoreSettings:
         settings = Settings()
 
         # Then
-        assert settings.OCR_RESULT_S3_ENDPOINT == "http://localhost:9070"
+        assert settings.OCR_RESULT_S3_ENDPOINT == "http://localhost:4566"
         assert settings.OCR_RESULT_S3_BUCKET == "ocr-results"
         assert settings.OCR_RESULT_S3_ACCESS_KEY == ""
         assert settings.OCR_RESULT_S3_SECRET_KEY == ""
@@ -572,23 +572,23 @@ class TestResultStoreSettings:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Given
-        monkeypatch.setenv("OCR_RESULT_S3_ENDPOINT", "http://host.docker.internal:9070")
+        monkeypatch.setenv("OCR_RESULT_S3_ENDPOINT", "http://host.docker.internal:4566")
 
         # When
         settings = Settings()
 
         # Then
-        assert settings.OCR_RESULT_S3_PUBLIC_ENDPOINT == "http://host.docker.internal:9070"
+        assert settings.OCR_RESULT_S3_PUBLIC_ENDPOINT == "http://host.docker.internal:4566"
 
     def test_the_public_endpoint_does_not_follow_the_endpoint_when_it_is_set(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Given - the address this service reaches is not the one a caller reaches
-        monkeypatch.setenv("OCR_RESULT_S3_ENDPOINT", "http://host.docker.internal:9070")
-        monkeypatch.setenv("OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://localhost:9070")
+        monkeypatch.setenv("OCR_RESULT_S3_ENDPOINT", "http://host.docker.internal:4566")
+        monkeypatch.setenv("OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://localhost:4566")
 
         # When / Then
-        assert Settings().OCR_RESULT_S3_PUBLIC_ENDPOINT == "http://localhost:9070"
+        assert Settings().OCR_RESULT_S3_PUBLIC_ENDPOINT == "http://localhost:4566"
 
     def test_the_credentials_can_be_set(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Given
@@ -602,7 +602,7 @@ class TestResultStoreSettings:
         assert settings.OCR_RESULT_S3_ACCESS_KEY == "admin"
         assert settings.OCR_RESULT_S3_SECRET_KEY == "password"
 
-    @pytest.mark.parametrize("endpoint", ["localhost:9070", "ftp://store/", "/not-a-url", "http://a b"])
+    @pytest.mark.parametrize("endpoint", ["localhost:4566", "ftp://store/", "/not-a-url", "http://a b"])
     def test_an_endpoint_that_is_not_an_absolute_http_url_is_rejected(
         self, monkeypatch: pytest.MonkeyPatch, endpoint: str
     ) -> None:

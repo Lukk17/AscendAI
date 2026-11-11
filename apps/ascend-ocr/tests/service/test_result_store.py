@@ -93,7 +93,7 @@ class TestClientConstruction:
         self, store: ResultStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Given
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://store.example:9070")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://store.example:4566")
         monkeypatch.setattr(settings, "OCR_RESULT_S3_ACCESS_KEY", "configured-key")
         monkeypatch.setattr(settings, "OCR_RESULT_S3_SECRET_KEY", "configured-secret")
         monkeypatch.setenv("AWS_ACCESS_KEY_ID", "ambient-key")
@@ -106,7 +106,7 @@ class TestClientConstruction:
         # Then
         kwargs = mock_client.call_args.kwargs
         assert mock_client.call_args.args == ("s3",)
-        assert kwargs["endpoint_url"] == "http://store.example:9070"
+        assert kwargs["endpoint_url"] == "http://store.example:4566"
         assert kwargs["aws_access_key_id"] == "configured-key"
         assert kwargs["aws_secret_access_key"] == "configured-secret"
         assert kwargs["config"].s3 == {"addressing_style": "path"}
@@ -125,8 +125,8 @@ class TestClientConstruction:
         self, store: ResultStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Given
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://internal.example:9070")
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://public.example:9070")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://internal.example:4566")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://public.example:4566")
 
         # When
         with patch("src.service.result_store.boto3.client") as mock_client:
@@ -134,7 +134,7 @@ class TestClientConstruction:
             store.public_client()
 
         # Then
-        assert mock_client.call_args.kwargs["endpoint_url"] == "http://public.example:9070"
+        assert mock_client.call_args.kwargs["endpoint_url"] == "http://public.example:4566"
         assert mock_client.call_count == 1
 
 
@@ -239,11 +239,11 @@ class TestPresignedUrl:
         self, store: ResultStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Given
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://internal.example:9070")
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://public.example:9070")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://internal.example:4566")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://public.example:4566")
         internal = MagicMock()
         public = MagicMock()
-        public.generate_presigned_url.return_value = "http://public.example:9070/signed"
+        public.generate_presigned_url.return_value = "http://public.example:4566/signed"
         store._client = internal
         store._public_client = public
 
@@ -251,7 +251,7 @@ class TestPresignedUrl:
         url = store.presigned_url(f"{JOB_ID}.md", 600.0)
 
         # Then
-        assert url == "http://public.example:9070/signed"
+        assert url == "http://public.example:4566/signed"
         internal.generate_presigned_url.assert_not_called()
         assert public.generate_presigned_url.call_args.kwargs["ExpiresIn"] == 600
 

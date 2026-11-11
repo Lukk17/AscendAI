@@ -337,7 +337,7 @@ logs a `WARNING`, never a refusal, when that service peak meets or exceeds it. S
 - `OCR_TEXT_DETECTION_MODEL` - detection model for every language the default pair covers (default `PP-OCRv6_small_det`).
 - `OCR_TEXT_RECOGNITION_MODEL` - recognition model for the same languages (default `PP-OCRv6_small_rec`). Together with the line above this is the whole model choice, named rather than resolved from the language, and switching family member (`PP-OCRv6_medium_det` / `PP-OCRv6_medium_rec`) is these two variables and a rebuild. A language outside the family would name its own pair in `LANGUAGE_MODEL_OVERRIDES` in `src/config/config.py`, which is empty while `ru` and `korean` are switched off. See [ADR-007](docs/architecture/decisions/ADR-007-explicit-ocr-model-selection.md).
 - `MCP_FILE_URI_ROOT` - when set, enables `file://` URI scheme jailed to this absolute path. Unset by default ⇒ `file://` rejected.
-- `ALLOWED_PRIVATE_HOSTS` - comma-separated hostnames that bypass the SSRF private-IP check. `host.docker.internal` reaches the object store on host ports 9070/9071 from inside the container. Default empty ⇒ strict block.
+- `ALLOWED_PRIVATE_HOSTS` - comma-separated hostnames that bypass the SSRF private-IP check. `host.docker.internal` reaches the object store on host port 4566 from inside the container. Default empty ⇒ strict block.
 - `MCP_ALLOWED_HOST_HEADERS` - Host names the `/mcp` endpoint accepts in the `Host` header, inbound check on the MCP endpoint only (default: `ascend-ocr,localhost,127.0.0.1`). `ALLOWED_PRIVATE_HOSTS` is the outbound direction and one does not replace the other.
 - `MCP_DOWNLOAD_TIMEOUT_SECONDS` - total timeout for MCP HTTP fetch (default `30`).
 - `FETCH_MAX_REDIRECT_HOPS` - redirect hops the URI fetch guard follows (default `0`). Compose reads it as `OCR_FETCH_MAX_REDIRECT_HOPS`.
@@ -354,8 +354,8 @@ logs a `WARNING`, never a refusal, when that service peak meets or exceeds it. S
 - `OCR_JOB_MAX_RETAINED` - finished records retained before the oldest is evicted. A backstop against a defect rather than an eviction policy a caller meets (default `1000`).
 - `OCR_JOB_QUEUE_MAX_PAGES` - total pages that may be waiting, which is what turns the wait into a number: each page ahead multiplied by its own engine's allowance. Cannot be below `OCR_JOB_MAX_PAGES` (default `200`).
 - `OCR_JOB_QUEUE_MAX_DOCUMENTS` - documents that may be waiting, which bounds the disk their bytes hold and the length of the list operation (default `8`).
-- `OCR_RESULT_S3_ENDPOINT` - the S3-compatible address results are written to; must be an absolute http or https URL (default `http://localhost:9070`, the same Floci instance the agent uses). Compose reads it as `OBJECT_STORE_S3_ENDPOINT` (default `http://host.docker.internal:9070`).
-- `OCR_RESULT_S3_PUBLIC_ENDPOINT` - the address baked into a presigned URL, which is not always the one this service reaches (defaults to the endpoint above). Compose reads it as `OBJECT_STORE_S3_PUBLIC_ENDPOINT` (default `http://localhost:9070`).
+- `OCR_RESULT_S3_ENDPOINT` - the S3-compatible address results are written to; must be an absolute http or https URL (default `http://localhost:4566`, the same Floci instance the agent uses). Compose reads it as `OBJECT_STORE_S3_ENDPOINT` (default `http://host.docker.internal:4566`).
+- `OCR_RESULT_S3_PUBLIC_ENDPOINT` - the address baked into a presigned URL, which is not always the one this service reaches (defaults to the endpoint above). Compose reads it as `OBJECT_STORE_S3_PUBLIC_ENDPOINT` (default `http://localhost:4566`).
 - `OCR_RESULT_S3_BUCKET` - its own bucket, never the agent's `knowledge-base` (default `ocr-results`).
 - `OCR_RESULT_S3_ACCESS_KEY` / `OCR_RESULT_S3_SECRET_KEY` - static credentials, the way the agent supplies them (default empty, so an unconfigured store is visible in the startup banner).
 

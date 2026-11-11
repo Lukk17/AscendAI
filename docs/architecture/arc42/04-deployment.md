@@ -16,7 +16,7 @@ graph TB
         Postgres["PostgreSQL :5432"]
         Redis["Redis :6379"]
         Qdrant["Qdrant :6333/6334"]
-        S3["S3-compatible storage :9070/9071"]
+        S3["S3-compatible storage :4566"]
     end
 
     subgraph "Compose project: ascend-ai (compose.yaml)"
@@ -79,7 +79,7 @@ graph TB
 | PostgreSQL        | 5432            | Database              | External prerequisite  |
 | Redis             | 6379            | Cache                 | External prerequisite  |
 | Qdrant            | 6333 / 6334     | Vector DB             | External prerequisite  |
-| S3-compatible storage | 9070 / 9071 | Object storage        | External prerequisite  |
+| S3-compatible storage | 4566        | Object storage        | External prerequisite  |
 
 ---
 

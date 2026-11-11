@@ -242,8 +242,8 @@ and `.env`. The most-used variables:
 | `CRAWL_WORKER_IDLE_SECONDS` | `1`                           | Wait of a worker that found nothing to claim |
 | `CRAWL_POLL_AFTER_SECONDS` | `5`                            | The `poll_after_seconds` hint of a crawl submission |
 | `CRAWL_ROBOTS_MAX_BYTES` | `512000`                         | Most bytes read from one robots.txt, the rest of a larger file is ignored |
-| `OBJECT_STORE_S3_ENDPOINT` | `http://localhost:9070`           | Address of the S3-compatible store |
-| `OBJECT_STORE_S3_PUBLIC_ENDPOINT` | `http://localhost:9070`    | The address ascend-ocr signs its result addresses with. An OCR result on any other address is the routing error `result_failed`. The download itself goes to the same path and query on `OBJECT_STORE_S3_ENDPOINT`, with the signed host and port in the `Host` header |
+| `OBJECT_STORE_S3_ENDPOINT` | `http://localhost:4566`           | Address of the S3-compatible store |
+| `OBJECT_STORE_S3_PUBLIC_ENDPOINT` | `http://localhost:4566`    | The address ascend-ocr signs its result addresses with. An OCR result on any other address is the routing error `result_failed`. The download itself goes to the same path and query on `OBJECT_STORE_S3_ENDPOINT`, with the signed host and port in the `Host` header |
 | `OBJECT_STORE_S3_ACCESS_KEY` | empty                        | Access key of the store. The development compose file sets the local Floci key `admin` when unset |
 | `OBJECT_STORE_S3_SECRET_KEY` | empty                        | Secret key of the store. The development compose file sets the local Floci key `password` when unset |
 

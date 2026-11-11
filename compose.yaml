@@ -86,8 +86,8 @@ services:
       # container by its host-published address, with presigned URLs signed against the
       # address a caller on the host can fetch. Its own bucket, never the agent's
       # knowledge-base, whose contents the agent's manual ingestion indexes as sources.
-      - OCR_RESULT_S3_ENDPOINT=${OBJECT_STORE_S3_ENDPOINT:-http://host.docker.internal:9070}
-      - OCR_RESULT_S3_PUBLIC_ENDPOINT=${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}
+      - OCR_RESULT_S3_ENDPOINT=${OBJECT_STORE_S3_ENDPOINT:-http://host.docker.internal:4566}
+      - OCR_RESULT_S3_PUBLIC_ENDPOINT=${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}
       - OCR_RESULT_S3_BUCKET=ocr-results
       - OCR_RESULT_S3_ACCESS_KEY=${OCR_RESULT_S3_ACCESS_KEY:-admin}
       - OCR_RESULT_S3_SECRET_KEY=${OCR_RESULT_S3_SECRET_KEY:-password}
@@ -158,8 +158,8 @@ services:
       # per-provider compaction-model map stays yaml-only (Spring Boot env-var
       # binding for nested Map<String,String> is awkward).
       - APP_MEMORY_CHATHISTORY_COMPACTION_ENABLED=${APP_MEMORY_CHATHISTORY_COMPACTION_ENABLED:-true}
-      - OBJECT_STORE_S3_ENDPOINT=${OBJECT_STORE_S3_ENDPOINT:-http://host.docker.internal:9070}
-      - OBJECT_STORE_S3_PUBLIC_ENDPOINT=${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:9070}
+      - OBJECT_STORE_S3_ENDPOINT=${OBJECT_STORE_S3_ENDPOINT:-http://host.docker.internal:4566}
+      - OBJECT_STORE_S3_PUBLIC_ENDPOINT=${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}
       - MANAGEMENT_OTLP_TRACING_ENDPOINT=${MANAGEMENT_OTLP_TRACING_ENDPOINT:-http://otel-collector:4318/v1/traces}
       - MANAGEMENT_TRACING_SAMPLING_PROBABILITY=${MANAGEMENT_TRACING_SAMPLING_PROBABILITY:-1.0}
       - OTEL_SERVICE_NAME=ascend-agent

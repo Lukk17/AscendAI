@@ -282,8 +282,8 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 - `CRAWL_ROBOTS_TIMEOUT_SECONDS` - Longest wait for one robots.txt. A file that takes longer counts as unreachable. (default: `30`)
 - `CRAWL_SITEMAP_TIMEOUT_SECONDS` - Longest sitemap work of one page. Over it the work is logged and dropped and the page is still read. Refused at startup at or above `CRAWL_CLAIM_LEASE_SECONDS`. (default: `60`)
 - `CRAWL_MAX_DELAY_SECONDS` - Largest `Crawl-delay` a robots.txt can ask for. A larger value is cut to this. (default: `60`)
-- `OBJECT_STORE_S3_ENDPOINT` - Address of the S3-compatible store (default: `http://localhost:9070`)
-- `OBJECT_STORE_S3_PUBLIC_ENDPOINT` - The address ascend-ocr signs its result addresses with. An OCR result on any other scheme, host or port, or an empty value, is the routing error `result_failed` (default: `http://localhost:9070`, `deploy-standalone/` leaves it empty because the image route is off there)
+- `OBJECT_STORE_S3_ENDPOINT` - Address of the S3-compatible store (default: `http://localhost:4566`)
+- `OBJECT_STORE_S3_PUBLIC_ENDPOINT` - The address ascend-ocr signs its result addresses with. An OCR result on any other scheme, host or port, or an empty value, is the routing error `result_failed` (default: `http://localhost:4566`, `deploy-standalone/` leaves it empty because the image route is off there)
 - `OBJECT_STORE_S3_ACCESS_KEY` - Access key of the store (default: empty, `../../compose.ascend-web-hunter.yaml` sets the local Floci key `admin` when unset, `deploy-standalone/` sets none)
 - `OBJECT_STORE_S3_SECRET_KEY` - Secret key of the store (default: empty, `../../compose.ascend-web-hunter.yaml` sets the local Floci key `password` when unset, `deploy-standalone/` sets none)
 

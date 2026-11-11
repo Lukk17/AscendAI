@@ -22,6 +22,8 @@ workflow does not read; if the two ever disagree, this file wins for release pur
   `service.version`. `compose.yaml` no longer sets `OTEL_RESOURCE_ATTRIBUTES` by hand, so the two cannot drift.
 - `compose.yaml` sets `OCR_RESULT_S3_ENDPOINT` from `OBJECT_STORE_S3_ENDPOINT` and `OCR_RESULT_S3_PUBLIC_ENDPOINT` from
   `OBJECT_STORE_S3_PUBLIC_ENDPOINT` in the root `.env`, defaults `http://host.docker.internal:9070` and `http://localhost:9070`.
+- `OCR_RESULT_S3_ENDPOINT` defaults to `http://localhost:4566`, Floci's own port, instead of `http://localhost:9070`, and the
+  `compose.yaml` defaults move to `http://host.docker.internal:4566` and `http://localhost:4566`.
 
 ## [0.3.1] - <release date>
 

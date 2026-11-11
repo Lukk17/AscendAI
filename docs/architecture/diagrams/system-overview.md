@@ -28,7 +28,7 @@ graph TB
         PG["PostgreSQL :5432<br/>Chat history · Metadata"]
         RD["Redis :6379<br/>Chat cache"]
         QD["Qdrant :6333<br/>Vector DB (RAG + Memory)"]
-        S3["S3-compatible storage :9070<br/>Document storage"]
+        S3["S3-compatible storage :4566<br/>Document storage"]
     end
 
     subgraph "Support (Docker)"

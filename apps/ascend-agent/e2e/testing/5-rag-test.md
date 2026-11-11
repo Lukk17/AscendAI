@@ -50,10 +50,10 @@ curl -fsS http://localhost:6333/healthz
 
 Expect HTTP 200.
 
-Check the object store is reachable. It serves the S3 API on port 9070 without authentication, so the runbook needs no client and no credentials.
+Check the object store is reachable. It serves the S3 API on port 4566 without authentication, so the runbook needs no client and no credentials.
 
 ```bash
-curl -fsS http://localhost:9070/_floci/health
+curl -fsS http://localhost:4566/_floci/health
 ```
 
 Expect HTTP 200 with `"s3":"running"` in the JSON body.
@@ -81,15 +81,15 @@ Drop only this test's three fixtures from the object store so re-upload is clean
 If one of these deletes returns HTTP 404 with `<Code>NoSuchBucket</Code>` rather than 204, `knowledge-base` does not exist, which means the agent never completed startup. That is a broken prerequisite, not a clean slate.
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/markdown/markdown-canary.md"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/markdown/markdown-canary.md"
 ```
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/banana-price-poland.pdf"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/banana-price-poland.pdf"
 ```
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/pierogi-recipe.docx"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/pierogi-recipe.docx"
 ```
 
 Delete only the `int_metadata_store` rows for these three fixtures so the run step does not classify them as already-ingested. Trailing `%` in each pattern matches the ETag suffix appended to the metadata key.
@@ -173,15 +173,15 @@ Every Group A spec self-cleans so the next spec in the chain sees a hermetic RAG
 Drop this spec's three fixtures from the object store.
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/markdown/markdown-canary.md"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/markdown/markdown-canary.md"
 ```
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/banana-price-poland.pdf"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/banana-price-poland.pdf"
 ```
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/pierogi-recipe.docx"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/pierogi-recipe.docx"
 ```
 
 Drop their `int_metadata_store` rows so subsequent re-ingestion is not skipped.
@@ -226,9 +226,9 @@ After step 1 the Bruno output shows HTTP 200.
 
 After step 1 the response body's `uploaded` field lists exactly three keys: one under `markdown/` and two under `documents/`.
 
-After step 1 `curl -fsS "http://localhost:9070/knowledge-base?list-type=2&prefix=markdown/"` returns a `ListBucketResult` whose `Contents` carry `<Key>markdown/markdown-canary.md</Key>`.
+After step 1 `curl -fsS "http://localhost:4566/knowledge-base?list-type=2&prefix=markdown/"` returns a `ListBucketResult` whose `Contents` carry `<Key>markdown/markdown-canary.md</Key>`.
 
-After step 1 `curl -fsS "http://localhost:9070/knowledge-base?list-type=2&prefix=documents/"` returns a `ListBucketResult` whose `Contents` carry both `<Key>documents/banana-price-poland.pdf</Key>` and `<Key>documents/pierogi-recipe.docx</Key>`.
+After step 1 `curl -fsS "http://localhost:4566/knowledge-base?list-type=2&prefix=documents/"` returns a `ListBucketResult` whose `Contents` carry both `<Key>documents/banana-price-poland.pdf</Key>` and `<Key>documents/pierogi-recipe.docx</Key>`.
 
 After step 2 the Bruno output shows HTTP 200.
 
@@ -281,7 +281,7 @@ Expected response shape (truncated):
     {
       "name": "markdown-canary.md",
       "mimeType": "text/markdown",
-      "downloadUrl": "http://localhost:9070/knowledge-base/markdown/markdown-canary.md?X-Amz-...",
+      "downloadUrl": "http://localhost:4566/knowledge-base/markdown/markdown-canary.md?X-Amz-...",
       "expiresAt": "2026-05-14T06:14:34Z",
       "sizeBytes": 412
     }

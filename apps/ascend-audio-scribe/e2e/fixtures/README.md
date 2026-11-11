@@ -21,10 +21,10 @@ knowledge.
 
 Test 5 (the MCP `transcribe_openai` call) takes a server-side URI rather than a multipart upload. It uses no bind
 mount. The runner uploads the fixture from the host during the spec's Reset state step, with a plain `PUT` against
-the object store's S3 endpoint on port 9070, into the `e2e-fixtures` bucket under the key `meeting-clip.wav`. The
+the object store's S3 endpoint on port 4566, into the `e2e-fixtures` bucket under the key `meeting-clip.wav`. The
 bucket is created by the same step and is never deleted by the spec.
 
 Test 5's Bruno request (`transcribe/testing/mcp-transcribe.yml`) then passes
-`audio_uri="http://host.docker.internal:9070/e2e-fixtures/meeting-clip.wav"`. ascend-audio-scribe's `download_service`
+`audio_uri="http://host.docker.internal:4566/e2e-fixtures/meeting-clip.wav"`. ascend-audio-scribe's `download_service`
 follows that URL back out to the host-published object store and pulls the bytes itself, so the fixture never has to
 be visible on the container filesystem.

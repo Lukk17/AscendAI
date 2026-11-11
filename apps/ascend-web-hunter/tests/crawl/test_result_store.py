@@ -251,7 +251,7 @@ async def test_expiry_rule_is_applied_once_per_process_in_whole_days(
         ClientError(
             {"Error": {"Code": "NotImplemented", "Message": "lifecycle"}}, "PutBucketLifecycleConfiguration"
         ),
-        EndpointConnectionError(endpoint_url="http://store:9070"),
+        EndpointConnectionError(endpoint_url="http://store:4566"),
     ],
     ids=["store-refuses-lifecycle", "store-unreachable"],
 )

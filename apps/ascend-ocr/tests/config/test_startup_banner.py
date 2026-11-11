@@ -66,8 +66,8 @@ class TestBuildServiceBanner:
         # Given
         monkeypatch.setattr(settings, "OCR_PAGE_ALLOWANCE_HEADROOM", 10.0)
         monkeypatch.setattr(settings, "OCR_JOB_MAX_PAGES", 100)
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://host.docker.internal:9070")
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://host.docker.internal:9070")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://host.docker.internal:4566")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://host.docker.internal:4566")
         monkeypatch.setattr(settings, "OCR_RESULT_S3_BUCKET", "ocr-results")
         monkeypatch.setattr(settings, "ALLOWED_PRIVATE_HOSTS", ("internal-store.example",))
 
@@ -79,7 +79,7 @@ class TestBuildServiceBanner:
         assert "Access URLs" in joined
         assert "Memory ceiling" in joined
         assert "Result store" in joined
-        assert "http://host.docker.internal:9070" in joined
+        assert "http://host.docker.internal:4566" in joined
         assert "Result bucket" in joined
         assert "ocr-results" in joined
         assert "Allowed private hosts" in joined
@@ -114,15 +114,15 @@ class TestBuildServiceBanner:
 
     def test_reports_the_public_endpoint_only_when_it_differs(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Given
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://host.docker.internal:9070")
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://localhost:9070")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://host.docker.internal:4566")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://localhost:4566")
 
         # When
         joined = "\n".join(build_service_banner())
 
         # Then
         assert "Result store (public)" in joined
-        assert "http://localhost:9070" in joined
+        assert "http://localhost:4566" in joined
 
     def test_an_empty_private_host_allow_list_says_only_public_hosts_are_reached(
         self, monkeypatch: pytest.MonkeyPatch

@@ -28,11 +28,11 @@ curl -fsS http://localhost:7022/health
 
 Expect HTTP 200 with `"status":"ok"` in the body.
 
-Check the object store is reachable on the host. It serves the S3 API on port 9070 without authentication, so this
+Check the object store is reachable on the host. It serves the S3 API on port 4566 without authentication, so this
 spec needs no client, no credentials, and no container name.
 
 ```bash
-curl -fsS http://localhost:9070/_floci/health
+curl -fsS http://localhost:4566/_floci/health
 ```
 
 Expect HTTP 200 with `"s3":"running"` in the JSON body.
@@ -45,7 +45,7 @@ private address. See [ADR-001](../../docs/architecture/decisions/ADR-001-mcp-fil
 docker exec ascend-ocr printenv ALLOWED_PRIVATE_HOSTS
 ```
 
-Expect a list containing `e2e-s3-9070` on this stack, which names the sidecar object store, or `host.docker.internal` on a host where that name is directly reachable. Either way the `file_uri` must name the same host the guard allows.
+Expect a list containing `host.docker.internal`, the host the `file_uri` names. The `file_uri` must name the same host the guard allows.
 
 ## Reset state
 
@@ -55,7 +55,7 @@ sweeps buckets instead of naming one, because the same object store also backs o
 Create the dedicated `e2e-fixtures` bucket. The call is idempotent.
 
 ```bash
-curl -sS -o /dev/null -w "%{http_code}\n" -X PUT "http://localhost:9070/e2e-fixtures"
+curl -sS -o /dev/null -w "%{http_code}\n" -X PUT "http://localhost:4566/e2e-fixtures"
 ```
 
 Expect `200`.
@@ -63,13 +63,13 @@ Expect `200`.
 Drop only this test's fixture so the re-upload is clean.
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/e2e-fixtures/argent-saga-chronicles-page1.png"
+curl -fsS -X DELETE "http://localhost:4566/e2e-fixtures/argent-saga-chronicles-page1.png"
 ```
 
 Upload the fixture straight from the host.
 
 ```bash
-curl -sS -o /dev/null -w "%{http_code}\n" -X PUT -H "Content-Type: image/png" --data-binary "@apps/ascend-ocr/e2e/fixtures/argent-saga-chronicles-page1.png" "http://localhost:9070/e2e-fixtures/argent-saga-chronicles-page1.png"
+curl -sS -o /dev/null -w "%{http_code}\n" -X PUT -H "Content-Type: image/png" --data-binary "@apps/ascend-ocr/e2e/fixtures/argent-saga-chronicles-page1.png" "http://localhost:4566/e2e-fixtures/argent-saga-chronicles-page1.png"
 ```
 
 Expect `200`.
@@ -83,7 +83,7 @@ docker exec ascend-ocr sh -c 'rm -f /tmp/ascend-ocr-jobs/*'
 Drop every stored result from the service's own bucket.
 
 ```bash
-curl -fsS "http://localhost:9070/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:9070/ocr-results/{}"
+curl -fsS "http://localhost:4566/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:4566/ocr-results/{}"
 ```
 
 ## Run

@@ -15,7 +15,7 @@ graph TB
     end
 
     subgraph "External prerequisite"
-        ObjectStore["S3-compatible object store<br/>:9070 (host.docker.internal)"]
+        ObjectStore["S3-compatible object store<br/>:4566 (host.docker.internal)"]
         Bucket["ocr-results bucket"]
     end
 
@@ -26,7 +26,7 @@ graph TB
     Agent -->|"GET by bucket and key"| Bucket
 ```
 
-The object store is not a compose service; it runs on the host and is reached via `host.docker.internal:9070`.
+The object store is not a compose service; it runs on the host and is reached via `host.docker.internal:4566`.
 Locally it is provided by a self-hosted S3-compatible emulator. Since
 [ADR-009](../decisions/ADR-009-results-in-object-storage.md) it is not only a source of documents but the one
 external service this module depends on: every successful reading writes one Markdown object to
@@ -94,14 +94,14 @@ compose `healthcheck` stanza should be set). The operator should configure the l
 | `OCR_JOB_MAX_RETAINED` | `1000` | Finished records retained before the oldest is evicted. |
 | `OCR_JOB_QUEUE_MAX_PAGES` | `200` | Pages that may be waiting. Cannot be below `OCR_JOB_MAX_PAGES`. |
 | `OCR_JOB_QUEUE_MAX_DOCUMENTS` | `8` | Documents that may be waiting. |
-| `OCR_RESULT_S3_ENDPOINT` | `http://localhost:9070` | Where results are written. |
+| `OCR_RESULT_S3_ENDPOINT` | `http://localhost:4566` | Where results are written. |
 | `OCR_RESULT_S3_PUBLIC_ENDPOINT` | the endpoint | The address a presigned URL carries. |
 | `OCR_RESULT_S3_BUCKET` | `ocr-results` | Headed and created at startup. |
 | `OCR_RESULT_S3_ACCESS_KEY`, `OCR_RESULT_S3_SECRET_KEY` | empty | Static credentials. Never printed in the banner or a log line. |
 
 The `compose.yaml` service block sets `API_PORT`, `API_HOST`, `LOG_LEVEL`, `DEFAULT_LANGUAGE` and
 `MAX_FILE_SIZE_MB` explicitly, plus the four result-store variables: `OCR_RESULT_S3_ENDPOINT` to
-`http://host.docker.internal:9070`, `OCR_RESULT_S3_PUBLIC_ENDPOINT` to `http://localhost:9070`,
+`http://host.docker.internal:4566`, `OCR_RESULT_S3_PUBLIC_ENDPOINT` to `http://localhost:4566`,
 `OCR_RESULT_S3_BUCKET` to `ocr-results`, and the credentials from the host environment. It no longer sets
 `OCR_REQUEST_TIMEOUT` or `OCR_PAGE_TIMEOUT_SECONDS`: both are deleted, and the per-page allowance is derived in
 code from `OCR_PAGE_ALLOWANCE_HEADROOM` and each engine's measured worst page. It also
