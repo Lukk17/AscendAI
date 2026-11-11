@@ -104,7 +104,7 @@ end to end check has ever run two containers together.
   of the group 3 gateway), `add-file-download` (no longer the last change of the group), `harden-cloud-deployment`
   (tasks 1.2, 2.7, 5.2 and 11.4, design D2), `openspec/BUILD_ORDER.md`.
 - Build order (owner build order of 2026-10-04, which supersedes the earlier orders, and owner answer 96 of 2026-10-08):
-  build group 2 (web-hunter), position 11, the last change of the group, directly after `add-file-download`
+  build group 2 (web-hunter), position 11, directly after `add-file-download`
   (position 10). It needs every earlier change of group 2: `add-ascend-python-common` (position 1: stateless MCP, the
   Redis rate limit storage, `REDIS_URL`, the version `0.0.7` line of `OTEL_RESOURCE_ATTRIBUTES`),
   `add-python-runtime-upgrades` (position 2: FastMCP in stateless HTTP mode and `MCP_ALLOWED_HOST_HEADERS`),

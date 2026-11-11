@@ -1,6 +1,6 @@
 ## Context
 
-Build group 2, position 11 of the owner build order of 2026-10-04, the last change of the group (owner answer 96 of
+Build group 2, position 11 of the owner build order of 2026-10-04 (owner answer 96 of
 2026-10-08). The owner deploys ascend-web-hunter on its own through `apps/ascend-web-hunter/deploy-standalone/` right
 after group 2 and runs it as several containers, so nothing it needs may wait for group 3.
 

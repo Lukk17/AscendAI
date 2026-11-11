@@ -35,7 +35,7 @@ Six Grafana dashboards SHALL be checked into `infra/observability/grafana/dashbo
 
 ### Requirement: Pricing rates committed in version control
 
-The per-provider $/1k-token pricing rates consumed by the L1 Token Cost dashboard SHALL be committed to `infra/pricing/pricing.yaml`. The file SHALL be a YAML map with a top-level `providers:` map keyed by provider name, each entry with the numeric fields `input_per_1k` and `output_per_1k`. It SHALL be the only place a rate is written: no dashboard and no rule file in git SHALL hold a copy. Updates SHALL go through git review. The agent SHALL read the same file for subagent run cost, so one file serves the dashboard and the run limits.
+The per-provider $/1k-token pricing rates consumed by the L1 Token Cost dashboard SHALL be committed to `infra/pricing/pricing.yaml`. The file SHALL be a YAML map with a top-level `providers:` map keyed by provider name, each entry with the numeric fields `input_per_1k` and `output_per_1k`. Updates SHALL go through git review. The file SHALL be the only place a rate is written (owner answer 89.13 of 2026-10-08): when the `prometheus` container starts it SHALL record each rate as the series `token_price_usd_per_1k` with the labels `gen_ai_system` and `gen_ai_token_type`, and no dashboard and no committed rule file SHALL hold a copy of a rate. The agent SHALL read the same file for subagent run cost, so one file serves the dashboard and the run limits.
 
 #### Scenario: Pricing file shape
 
@@ -43,3 +43,22 @@ The per-provider $/1k-token pricing rates consumed by the L1 Token Cost dashboar
 - **THEN** it parses as a YAML map with a top-level `providers` map
 - **AND** at minimum `providers` contains entries for `anthropic`, `openai`, `gemini`, `minimax`, `lmstudio`
 - **AND** every entry has numeric `input_per_1k` and `output_per_1k` fields
+
+#### Scenario: Prometheus records every rate from the file
+
+- **WHEN** the `prometheus` container has started
+- **AND** `token_price_usd_per_1k` is queried on `http://localhost:7077/api/v1/query`
+- **THEN** there is one series per provider of `pricing.yaml` and per token type `input` and `output`
+- **AND** each value equals the matching rate of `pricing.yaml`
+
+#### Scenario: No dashboard holds a rate
+
+- **WHEN** `infra/observability/grafana/dashboards/token-cost.json` is read
+- **THEN** none of its queries holds a numeric rate
+- **AND** every cost query multiplies by `token_price_usd_per_1k`
+
+#### Scenario: A broken price file stops Prometheus
+
+- **WHEN** `pricing.yaml` has a provider without `output_per_1k`
+- **AND** the `prometheus` container starts
+- **THEN** the container exits with a non-zero code instead of serving a cost from a missing rate

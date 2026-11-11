@@ -157,4 +157,4 @@ The decision goes in an amendment of ADR-013, which recorded one shared display.
 
 ## Open Questions
 
-1. This change is not yet listed in `openspec/BUILD_ORDER.md`, and this proposal may not edit that file. The owner said next version but did not name a build group or position. Task 0.1 waits for that answer.
+1. Answered: by owner decision 68 of 2026-11-11 this change is placed in `openspec/BUILD_ORDER.md` as build group 2, position 12, the last change of the group, directly after `scale-web-hunter-across-containers` (position 11). Task 0.1 is done.
