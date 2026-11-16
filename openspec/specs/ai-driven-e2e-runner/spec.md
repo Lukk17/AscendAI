@@ -72,20 +72,20 @@ The runner SHALL execute each test's HTTP request via the Bruno CLI (`bru run "a
 
 When a reset step needs a CLI not guaranteed on the host (`redis-cli`, `psql`), the spec SHALL invoke it via `docker exec <container> <cmd>` so the runner can execute the step on any host that has Docker installed without installing additional client tooling. Credentials needed inside containers SHALL be sourced from container env vars via `docker exec <container> sh -c '...'` rather than hardcoded in the spec.
 
-Object-store reset steps SHALL NOT use `docker exec`, and SHALL NOT assume any client binary. The object store is an S3-compatible endpoint published on the host at `http://localhost:9070` by a compose project this repository does not own, so neither its container name nor any client installed inside it is a stable contract. Reset, seed, and cleanup steps against it SHALL be plain HTTP requests to that endpoint using `curl`, which every runner host already has because the suite depends on it for health probes. Object-store health SHALL be probed at `GET http://localhost:9070/_floci/health`, whose JSON body reports per-service status including `"s3":"running"`.
+Object-store reset steps SHALL NOT use `docker exec`, and SHALL NOT assume any client binary. The object store is an S3-compatible endpoint published on the host at `http://localhost:4566` by a compose project this repository does not own, so neither its container name nor any client installed inside it is a stable contract. Reset, seed, and cleanup steps against it SHALL be plain HTTP requests to that endpoint using `curl`, which every runner host already has because the suite depends on it for health probes. Object-store health SHALL be probed at `GET http://localhost:4566/_floci/health`, whose JSON body reports per-service status including `"s3":"running"`.
 
 Every destructive object-store step SHALL name the bucket it acts on literally. Deleting an object, emptying a prefix, and deleting a whole bucket are all permitted, provided the bucket named in the command is one this repository owns, meaning `knowledge-base` or `e2e-fixtures`. A step SHALL NOT issue any destructive operation that is not scoped to such a literal bucket name, which rules out wildcards, "delete every bucket", and any reset that lists the endpoint's buckets and removes what it finds. The reason is scope rather than destructiveness: the endpoint is shared with another repository's local development stack, so an unscoped command reaches buckets this repository never created.
 
 #### Scenario: Object-store cleanup deletes one object over HTTP
 
 - **WHEN** a spec needs to remove a single ingested document before a run
-- **THEN** the command is a single `curl` issuing `DELETE http://localhost:9070/knowledge-base/documents/<key>`
+- **THEN** the command is a single `curl` issuing `DELETE http://localhost:4566/knowledge-base/documents/<key>`
 - **AND** the spec does NOT require `mc`, the AWS CLI, or any container name
 
 #### Scenario: Object-store precondition check targets the Floci health endpoint
 
 - **WHEN** a spec's precondition step verifies the object store is up
-- **THEN** the command is `curl -fsS http://localhost:9070/_floci/health`
+- **THEN** the command is `curl -fsS http://localhost:4566/_floci/health`
 - **AND** the spec does NOT reference `/minio/health/live`
 
 #### Scenario: Reset never destroys a foreign bucket

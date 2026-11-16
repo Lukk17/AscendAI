@@ -43,7 +43,7 @@ table is a living fixture refined as real targets are discovered.
 - [x] 1: No state to reset, no fixtures, hits a single endpoint or MCP tool.
 - [ ] 2: Single fixture upload OR vision-capable model OR PDF parsing.
 - [ ] 3: Single-service reset (e.g. Redis only).
-- [ ] 4: Multi-service reset (DB + Redis + Qdrant + Floci, the S3-compatible object store on host port 9070).
+- [ ] 4: Multi-service reset (DB + Redis + Qdrant + Floci, the S3-compatible object store on host port 4566).
 - [ ] 5: Seeded state + observation of an async background process.
 
 No backing state is reset (the optional Redis-key flush is the same idempotent step test 3 already uses). The

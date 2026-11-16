@@ -233,19 +233,22 @@ the line `add-file-download` task 8.5 wrote and task 2.4 adds that form if it is
 The bundle gets the same `ascend-web-hunter-edge` service, the same Caddyfile bytes (`edge/Caddyfile`, a copy of
 `infra/web-hunter-edge/Caddyfile` kept byte identical like `searxng/settings.yml`, so `diff` is the whole check), the same
 `WEB_HUNTER_REPLICAS` and the same Ngrok target. The intended differences are only the published address of 7021
-(all interfaces in the bundle, `127.0.0.1` in development) and the ones the list already holds. Its image tag moves to
-`lukk17/ascend-ai-ascend-web-hunter:v0.0.17`, the version of this change. That tag exists only after the owner runs the
-release workflow, which this change never runs (owner rules on automation runs). The bundle's Redis is already bundled
-and always on, which every shared mechanism needs.
+(all interfaces in the bundle, `127.0.0.1` in development) and the ones the list already holds. Its image tag is not
+changed by this change: it moves to `lukk17/ascend-ai-ascend-web-hunter:v0.0.16` in the shared release (D12). The
+bundle's Redis is already bundled and always on, which every shared mechanism needs.
 
 ### D12: Version
 
-ascend-web-hunter `0.0.17`, from the `0.0.16` of `add-file-download` (owner decision of 2026-10-08, one named version
-per change, in build order). The files every bump of group 2 touches: `version` in `pyproject.toml`, the `Version`
-line of `apps/ascend-web-hunter/AGENTS.md`, `docs/architecture/arc42/02-constraints.md` and one `## [0.0.17]` entry at
-the top of `CHANGELOG.md`. In the same commit, `service.version` inside `OTEL_RESOURCE_ATTRIBUTES` of the development
-compose file moves to `0.0.17` (the line `add-ascend-python-common` task 8.4 moved to `0.0.7`, finding F5 of
-`fix-linux-docker-host-access`), and the bundle's image tag moves to `v0.0.17` (D11).
+Owner decision 83 of 2026-11-11, which replaces "one named version per change, in build order" of 2026-10-08 for the
+last three changes of group 2: `add-file-download`, this change and `separate-automatic-browsers-from-novnc-display`
+ship as one release, ascend-web-hunter `0.0.16`, after the last of them. `add-file-download` sets `0.0.16` in
+`pyproject.toml`, the `Version` line of `apps/ascend-web-hunter/AGENTS.md` and
+`docs/architecture/arc42/02-constraints.md`, and writes the shared `## [0.0.16]` entry at the top of `CHANGELOG.md`.
+This change bumps no version and adds its own lines to that entry (task 7.2). It publishes no image, runs no release
+workflow, moves no image tag in the bundle and updates no homelab deployment. The image publish through the release
+workflow, the bundle's image tag `v0.0.16` and the homelab update are the final tasks of
+`separate-automatic-browsers-from-novnc-display`, each with the owner's approval at run time. The development compose
+file of ascend-web-hunter carries no `service.version` line today (checked on 2026-11-11), so nothing there moves.
 
 ### D13: Every value with a default is a setting (owner rule 98 of 2026-10-08)
 
@@ -304,8 +307,9 @@ Values that stay fixed, with the reason:
   container, where nothing listens, and answers 502. No other port is reachable through the route.
 - [Traces of two copies share one service name] → Prometheus tells copies apart by `instance`. A per copy trace
   attribute is not added, because Compose cannot give each copy a different environment value.
-- [The bundle's image tag names a version not yet published] → the owner runs the release workflow before deploying,
-  and the bundle README's upgrade section already describes the tag.
+- [The bundle runs the edge proxy of this change with the image of `0.0.15` until the shared release] → the bundle is
+  not deployed between the three changes. The release tasks of `separate-automatic-browsers-from-novnc-display` publish
+  `0.0.16` first and only then move the tag and update the homelab (owner decision 83 of 2026-11-11).
 
 ## Migration Plan
 
@@ -330,7 +334,8 @@ publishes 7021 and routes `/novnc/{hostname}/*` to port 7900 of that copy only f
 container ID, points `NOVNC_PUBLIC_URL` and Ngrok at it, keeps the VNC password and today's single container Ngrok
 path, proves every multi container mechanism of group 2 with one two copy e2e check in an existing spec, makes
 `harden-cloud-deployment` task 2.7 reuse the proxy, updates the standalone README and both `.env.example` files by the
-sync rule, and names the version `0.0.17`.
+sync rule, and names the version `0.0.17`. The version part is replaced by owner decision 83 of 2026-11-11: no version
+of its own, lines in the shared `0.0.16` entry (D12).
 
 Answer 97 (2026-10-08): an optional setting `NGROK_DOMAIN` is added. When it is set, the Ngrok container of
 `compose.ascend-web-hunter.yaml` and of `deploy-standalone/compose.yaml` starts the tunnel on that fixed domain with the

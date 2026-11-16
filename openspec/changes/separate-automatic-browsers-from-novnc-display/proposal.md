@@ -37,6 +37,7 @@ None.
 - Documents: `apps/ascend-web-hunter/deploy-standalone/README.md`, `apps/ascend-web-hunter/docs/configuration.md`, `apps/ascend-web-hunter/AGENTS.md`, `apps/ascend-web-hunter/README.md`, `apps/ascend-web-hunter/docs/architecture/arc42/07-deployment-view.md`, an amendment of `apps/ascend-web-hunter/docs/architecture/decisions/ADR-013-concurrent-human-intervention-windows.md`, `apps/ascend-web-hunter/CHANGELOG.md`.
 - Memory: both compose limits stay as they are unless the measurement of task 6.3 says otherwise. The standalone limit of 2560M is the tight one.
 - Overlaps with `scale-web-hunter-across-containers` in the same compose and `.env.example` blocks. Each copy simply holds its own two screens.
+- Release (owner decision 83 of 2026-11-11, design D10): no version of its own. This change adds its lines to the shared `## [0.0.16]` CHANGELOG entry that `add-file-download` writes, and, as the last of the three changes that ship together as ascend-web-hunter `0.0.16`, its final tasks hold the release of all three: the completed CHANGELOG entry, the image publish through `.github/workflows/release.yaml`, the image tag `v0.0.16` in `apps/ascend-web-hunter/deploy-standalone/compose.yaml`, and the homelab update in `/home/lukk/Projects/InstallationHelper/homelab`, each only with the owner's approval at run time.
 
 ## Relevant Skills
 

@@ -121,7 +121,7 @@ The compose files SHALL contain no personal absolute paths. ascend-audio-scribe 
 
 #### Scenario: Host fetch is blocked by default
 
-- **WHEN** `ALLOWED_PRIVATE_HOSTS` is unset and a caller submits `http://host.docker.internal:9070/x` to ascend-ocr's `ocr_submit`
+- **WHEN** `ALLOWED_PRIVATE_HOSTS` is unset and a caller submits `http://host.docker.internal:4566/x` to ascend-ocr's `ocr_submit`
 - **THEN** the call fails with `UNSAFE_URI`
 
 #### Scenario: Opt-in allows the local object store

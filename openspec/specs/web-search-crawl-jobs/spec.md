@@ -114,7 +114,7 @@ A crawl page read SHALL climb the tier ladder no further than `5-crawlee_adaptiv
 
 ### Requirement: Results stored in Floci under a configured prefix
 
-Crawl results SHALL be written through the one S3 client in `src/storage/object_store.py` to `OBJECT_STORE_S3_ENDPOINT` (Floci locally, host port 9070) in `CRAWL_RESULT_S3_BUCKET` under `tenant/<tenantId>/` plus `CRAWL_RESULT_S3_PREFIX`, as one `pages.ndjson` index and one file per page under the job prefix. The connection SHALL use only `OBJECT_STORE_S3_ENDPOINT`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY`.
+Crawl results SHALL be written through the one S3 client in `src/storage/object_store.py` to `OBJECT_STORE_S3_ENDPOINT` (Floci locally, host port 4566) in `CRAWL_RESULT_S3_BUCKET` under `tenant/<tenantId>/` plus `CRAWL_RESULT_S3_PREFIX`, as one `pages.ndjson` index and one file per page under the job prefix. The connection SHALL use only `OBJECT_STORE_S3_ENDPOINT`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY`.
 
 #### Scenario: Results land under the tenant and the prefix
 

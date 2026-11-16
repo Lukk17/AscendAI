@@ -15,7 +15,7 @@ framework. The owner moved this part out of the crawl change on 2026-10-01. Not 
   `web-search`, because `rag` is core and always on (owner decision of 2026-10-03).
 - Each scheduled run submits an ascend-web-hunter crawl with `POST /api/v1/crawl/jobs`, polls
   `GET /api/v1/crawl/jobs/{job_id}`, copies changed pages from the crawl result prefix into the prefix that the framework's `TenantPrefixResolver` gives
-  the connector's tenant in object storage (Floci locally, host port 9070), and triggers the existing ingestion pipeline. No parallel parse path.
+  the connector's tenant in object storage (Floci locally, host port 4566), and triggers the existing ingestion pipeline. No parallel parse path.
 - Each landed page is registered in the document registry of `add-document-management-api` with `source_type`
   `connector:web-crawl`, the page URL as `origin_uri` and the connector id, which the framework writes and the
   ingestion run copies onto every chunk.

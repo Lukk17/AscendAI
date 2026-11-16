@@ -12,7 +12,7 @@ Further problems:
 - `ascend-web-hunter` runs with `cap_add: SYS_ADMIN` (`compose.ascend-web-hunter.yaml:208-209`) while it renders untrusted web pages.
 - The SSRF allowlists of ascend-ocr and ascend-audio-scribe list loopback (`MCP_ALLOWED_HOSTS=host.docker.internal,localhost,127.0.0.1` at `compose.yaml:81` and `:275`).
 - Credentials are committed defaults: object store `admin`/`password` in `apps/ascend-agent/src/main/resources/application.yaml:107-108` and in the ascend-ocr result store variables (`compose.yaml:77-78`), Postgres `postgres`/`local` (`application.yaml:370-371`), the built-in login `admin`/`admin` (`application.yaml:73-74`), Redis without a password, Qdrant without an API key.
-- The object store addresses are fixed: the agent uses `http://host.docker.internal:9070` with a presign address of `http://localhost:9070` (`application-docker.yaml`, `app.s3`), and ascend-ocr uses `OCR_RESULT_S3_ENDPOINT` and `OCR_RESULT_S3_PUBLIC_ENDPOINT` with the same two fixed values (`compose.yaml:74-75`).
+- The object store addresses are fixed: the agent uses `http://host.docker.internal:4566` with a presign address of `http://localhost:4566` (`application-docker.yaml`, `app.s3`), and ascend-ocr uses `OCR_RESULT_S3_ENDPOINT` and `OCR_RESULT_S3_PUBLIC_ENDPOINT` with the same two fixed values (`compose.yaml:74-75`).
 - Prometheus runs with `--web.enable-lifecycle` (`compose.yaml:352`), an unauthenticated reload endpoint.
 - `compose.yaml` has no log rotation. The `x-logging` anchor exists only in `compose.ascend-web-hunter.yaml:6-10`, and YAML anchors do not cross an `include:`.
 - Everything speaks plain HTTP.

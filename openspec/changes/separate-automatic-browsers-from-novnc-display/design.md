@@ -141,7 +141,14 @@ This machine has no Xvfb, and installing one changes system packages, so the tes
 
 ### D10: Records and version
 
-The decision goes in an amendment of ADR-013, which recorded one shared display. The change takes the next free ascend-web-hunter version at implementation time, in the files `scale-web-hunter-across-containers` D12 lists.
+The decision goes in an amendment of ADR-013, which recorded one shared display.
+
+Version and release, owner decision 83 of 2026-11-11: `add-file-download`, `scale-web-hunter-across-containers` and this change ship as one release, ascend-web-hunter `0.0.16`, after this change, the last of the three. This change bumps no version. It adds its own lines to the shared `## [0.0.16]` entry of `apps/ascend-web-hunter/CHANGELOG.md` that `add-file-download` wrote, and its final task group holds the release of all three, each step with the owner's approval at run time:
+
+1. The `## [0.0.16]` entry is completed: it holds the lines of all three changes, and the four version places (`pyproject.toml`, the `Version` line of `apps/ascend-web-hunter/AGENTS.md`, `docs/architecture/arc42/02-constraints.md` and the topmost CHANGELOG heading) read `0.0.16`.
+2. The image is published through the release workflow `.github/workflows/release.yaml` (`workflow_dispatch` with its input `release_ascend_web_hunter`), which reads the topmost CHANGELOG version for the tag. Starting it is the owner's per-action approval, and nothing is pushed without his word.
+3. The image tag of `apps/ascend-web-hunter/deploy-standalone/compose.yaml` moves from `v0.0.15` to `v0.0.16` once `lukk17/ascend-ai-ascend-web-hunter:v0.0.16` exists.
+4. The homelab deployment in `/home/lukk/Projects/InstallationHelper/homelab` (`ascend-web-hunter_deploy/` and `ascend_web_hunter.md`) is brought to the released bundle, the `floci` service of `add-file-download` D18 and `OBJECT_STORE_S3_PUBLIC_ENDPOINT` set to the address the owner's browser reaches the Floci port at included, and redeployed on the homelab machine.
 
 ## Risks / Trade-offs
 

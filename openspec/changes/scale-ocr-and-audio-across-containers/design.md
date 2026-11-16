@@ -235,7 +235,7 @@ result store client values of D3, `OCR_RESULT_S3_CONNECT_TIMEOUT_SECONDS` (5), `
 the compose line. Added in
 ascend-audio-scribe (D9): `TRANSCRIPT_S3_BUCKET` (default `audio-transcripts`), `TRANSCRIPT_S3_REGION` (default
 `us-east-1`), `OBJECT_STORE_S3_ENDPOINT` (default
-`http://localhost:9070` for a native run), `OBJECT_STORE_S3_ACCESS_KEY` and `OBJECT_STORE_S3_SECRET_KEY` (secrets, no
+`http://localhost:4566` for a native run), `OBJECT_STORE_S3_ACCESS_KEY` and `OBJECT_STORE_S3_SECRET_KEY` (secrets, no
 default), `TRANSCRIPT_S3_CONNECT_TIMEOUT_SECONDS` and `TRANSCRIPT_S3_READ_TIMEOUT_SECONDS` (defaults not decided).
 Reused: `REDIS_URL` of both services
 (`add-ascend-python-common` tasks 3.15 and 5.8), `OCR_RESULT_S3_*` for the submitted bytes, every existing queue, retention and
@@ -248,7 +248,7 @@ client values and the three poll hint values in the same form, and the `ascend-a
 `TRANSCRIPT_S3_BUCKET=${TRANSCRIPT_S3_BUCKET:-audio-transcripts}`,
 `TRANSCRIPT_S3_REGION=${TRANSCRIPT_S3_REGION:-us-east-1}`, the two timeouts
 in the same form with their decided defaults, and
-`OBJECT_STORE_S3_ENDPOINT=${OBJECT_STORE_S3_ENDPOINT:-http://host.docker.internal:9070}` (reached through its
+`OBJECT_STORE_S3_ENDPOINT=${OBJECT_STORE_S3_ENDPOINT:-http://host.docker.internal:4566}` (reached through its
 `extra_hosts` line from `fix-linux-docker-host-access` task 2.1). The endpoint is the one value whose compose default
 differs from the code default, because the code default serves a native run and the compose default the container,
 the same split the existing `OCR_RESULT_S3_ENDPOINT` has. The two keys are secrets: no default in code or in compose,
@@ -332,8 +332,8 @@ services are served by any container once the job state of this change is shared
 Answer 98 (owner rule 98, every value with a default is a setting): made external, each as a `Settings` field with the
 default in code and `- VAR=${VAR:-default}` on its compose service: `OCR_JOB_IDLE_TICK_SECONDS` (ascend-ocr, default 5,
 replacing the module constant `IDLE_TICK_SECONDS`, D4, task 4.3), `TRANSCRIPT_S3_BUCKET` (default `audio-transcripts`),
-`OBJECT_STORE_S3_ENDPOINT` (default `http://localhost:9070` in code for a native run and
-`http://host.docker.internal:9070` on the compose line, the split of the existing `OCR_RESULT_S3_ENDPOINT`),
+`OBJECT_STORE_S3_ENDPOINT` (default `http://localhost:4566` in code for a native run and
+`http://host.docker.internal:4566` on the compose line, the split of the existing `OCR_RESULT_S3_ENDPOINT`),
 `TRANSCRIPT_S3_REGION` (default `us-east-1`), `TRANSCRIPT_S3_CONNECT_TIMEOUT_SECONDS` and
 `TRANSCRIPT_S3_READ_TIMEOUT_SECONDS` (defaults not decided), all of ascend-audio-scribe (D9, D11, task 9.1). The resumed
 round of 2026-10-08 also made external the five module constants of ascend-ocr's `src/service/result_store.py` that the

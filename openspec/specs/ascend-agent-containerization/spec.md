@@ -78,7 +78,7 @@ The `ascend-agent` compose entry SHALL set `SPRING_PROFILES_ACTIVE=docker` to ac
 - `spring.ai.openai.base-url`, `app.ai.providers.lmstudio.base-url`, `app.embedding.providers.lmstudio.base-url` → `http://host.docker.internal:1234` for LM Studio reachability.
 - `spring.ai.mcp.client.streamable-http.connections.{ascend-audio-scribe,weather,ascend-web-hunter}.url` → the in-network MCP service URLs.
 
-The object store is Floci (`floci/floci:2.0.1`), reached on host port `9070`, which maps to the emulator's internal AWS edge port `4566`. It runs in a compose project owned by a different repository and SHALL NOT be defined as a service in any compose file in this repository. The agent therefore reaches it through `host.docker.internal:9070` from inside the container and `localhost:9070` from the host, and there is no in-network service name for it.
+The object store is Floci (`floci/floci:2.4.0`), reached on host port `4566`, the emulator's own AWS edge port. It runs in a compose project owned by a different repository and SHALL NOT be defined as a service in any compose file in this repository. The agent therefore reaches it through `host.docker.internal:4566` from inside the container and `localhost:4566` from the host, and there is no in-network service name for it.
 
 The compose `environment:` block SHALL NOT duplicate these URLs as `${KEY}` overrides. The profile is the single source of truth for in-container topology.
 
@@ -98,7 +98,7 @@ The compose `environment:` block SHALL NOT duplicate these URLs as `${KEY}` over
 
 - **WHEN** a reviewer greps `compose.yaml` and `compose.ascend-web-hunter.yaml` for a service definition of the object store
 - **THEN** neither file defines a `minio` service nor a `floci` service
-- **AND** `AGENTS.md` lists the object store under external prerequisites on ports `9070` / `9071`
+- **AND** `AGENTS.md` lists the object store under external prerequisites on port `4566`
 
 #### Scenario: `.env` is gitignored
 
@@ -144,7 +144,7 @@ The repository SHALL ship a committed `.env.example` file at the monorepo root, 
 
 ### Requirement: Container reaches host-only services via `host.docker.internal`
 
-The `ascend-agent` Compose service SHALL declare `extra_hosts: ["host.docker.internal:host-gateway"]` so the container can resolve and reach services running on the Docker host (PostgreSQL :5432, Redis :6379, Qdrant :6333, the Floci object store :9070, optionally LM Studio :1234). The `docker` Spring profile already points these dependencies at `host.docker.internal`, so no further env-var configuration is required for the default flow.
+The `ascend-agent` Compose service SHALL declare `extra_hosts: ["host.docker.internal:host-gateway"]` so the container can resolve and reach services running on the Docker host (PostgreSQL :5432, Redis :6379, Qdrant :6333, the Floci object store :4566, optionally LM Studio :1234). The `docker` Spring profile already points these dependencies at `host.docker.internal`, so no further env-var configuration is required for the default flow.
 
 #### Scenario: Container reaches host PostgreSQL
 
@@ -155,7 +155,7 @@ The `ascend-agent` Compose service SHALL declare `extra_hosts: ["host.docker.int
 
 #### Scenario: Container reaches the host object store
 
-- **WHEN** the host runs Floci with its AWS edge published on port 9070
+- **WHEN** the host runs Floci with its AWS edge published on port 4566
 - **AND** ascend-agent starts via `docker compose up` with `SPRING_PROFILES_ACTIVE=docker`
 - **THEN** the startup banner reports the S3 check as reachable
 - **AND** the `knowledge-base` bucket exists after startup
@@ -203,19 +203,19 @@ Host access is host.docker.internal with the mapping (20.10+). Compose naming it
 #### Scenario: The ascend-audio-scribe Bruno folder hands the container a reachable address
 
 - **WHEN** a reviewer reads `docs/api/request/AscendAI/mcp/audio-scribe/folder.yml`
-- **THEN** `audio_uri_docker` is `http://host.docker.internal:9070/e2e-fixtures/meeting-clip.wav`
+- **THEN** `audio_uri_docker` is `http://host.docker.internal:4566/e2e-fixtures/meeting-clip.wav`
 - **AND** the folder holds no variable `audio_uri`
 
 #### Scenario: The ascend-ocr e2e job starts the object store its specs read
 
 - **WHEN** a reviewer reads the `ascend-ocr` job of `.github/workflows/e2e.yaml`
-- **THEN** the job starts an object store published on port 9070 of the runner and seeds the spec 6 fixture before ascend-ocr starts
+- **THEN** the job starts an object store published on port 4566 of the runner and seeds the spec 6 fixture before ascend-ocr starts
 - **AND** the object store image is pinned by tag and digest
 
 #### Scenario: The ascend-ocr IDE run configuration reads its keys from .env
 
 - **WHEN** a reviewer reads `apps/ascend-ocr/.run/ascend-ocr Run.run.xml`
-- **THEN** it sets `OCR_RESULT_S3_ENDPOINT` to `http://host.docker.internal:9070` and `OCR_RESULT_S3_PUBLIC_ENDPOINT` to `http://localhost:9070`
+- **THEN** it sets `OCR_RESULT_S3_ENDPOINT` to `http://host.docker.internal:4566` and `OCR_RESULT_S3_PUBLIC_ENDPOINT` to `http://localhost:4566`
 - **AND** its `commandLineOptions` hold `--env-file` with the repository `.env`
 - **AND** it holds no value for `OCR_RESULT_S3_ACCESS_KEY` or `OCR_RESULT_S3_SECRET_KEY`
 

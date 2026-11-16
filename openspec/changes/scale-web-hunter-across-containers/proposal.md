@@ -60,8 +60,11 @@ end to end check has ever run two containers together.
   one.
 - `harden-cloud-deployment` task 2.7 no longer builds a second NoVNC router: its NoVNC site forwards to the NoVNC
   listener of this edge proxy. Its task 1.2 moves the `EXPOSE_BIND` form of port 7021 to the edge proxy.
-- Version: ascend-web-hunter `0.0.17`, the one named version of this change after the `0.0.16` of `add-file-download`,
-  and the bundle's image tag moves to it.
+- Version: no version of its own (owner decision 83 of 2026-11-11). `add-file-download`,
+  `scale-web-hunter-across-containers` and `separate-automatic-browsers-from-novnc-display` ship as one release,
+  ascend-web-hunter `0.0.16`, after the last of them. This change adds its own lines to the shared `## [0.0.16]` entry
+  of `CHANGELOG.md` that `add-file-download` writes. The image publish, the bundle's image tag `v0.0.16` and the
+  homelab update are the final tasks of `separate-automatic-browsers-from-novnc-display`.
 
 ## Capabilities
 
@@ -83,9 +86,9 @@ end to end check has ever run two containers together.
 ## Impact
 
 - Compose: `compose.ascend-web-hunter.yaml` and `apps/ascend-web-hunter/deploy-standalone/compose.yaml` (the
-  `ascend-web-hunter` service, the new `ascend-web-hunter-edge` service, the Ngrok target, the `OTEL_RESOURCE_ATTRIBUTES`
-  version in the development file and the image tag in the bundle). `compose.yaml` is not edited, it reaches the new
-  service through its `include:`.
+  `ascend-web-hunter` service, the new `ascend-web-hunter-edge` service and the Ngrok target). The bundle's image tag
+  is not changed here, it moves in the shared release (owner decision 83 of 2026-11-11). `compose.yaml` is not edited,
+  it reaches the new service through its `include:`.
 - New files: `infra/web-hunter-edge/Caddyfile` and its byte identical copy
   `apps/ascend-web-hunter/deploy-standalone/edge/Caddyfile`.
 - Observability: `infra/observability/prometheus/prometheus.yaml`, `infra/observability/README.md`,
