@@ -2,7 +2,7 @@
 
 Contents:
 
-- [Call only the six agent-facing endpoints](#call-only-the-six-agent-facing-endpoints)
+- [Call only the agent-facing endpoints](#call-only-the-agent-facing-endpoints)
 - [Know the tiers behind a read](#know-the-tiers-behind-a-read)
 - [Branch on the status or code field, not on the HTTP code alone](#branch-on-the-status-or-code-field-not-on-the-http-code-alone)
 
@@ -10,7 +10,7 @@ Companion reference for the [ascend-web-hunter](../SKILL.md) skill. ascend-web-h
 
 ---
 
-### Call only the six agent-facing endpoints
+### Call only the agent-facing endpoints
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
@@ -20,6 +20,9 @@ Companion reference for the [ascend-web-hunter](../SKILL.md) skill. ascend-web-h
 | `/api/v2/web/session/status` | POST | Check whether a stored session for a URL is still active. |
 | `/api/v2/web/session/clear` | POST | Delete a stored session and any cached reads for that domain. |
 | `/api/v2/session/interventions/{flow_id}` | DELETE | Close one open NoVNC window the user gave up on, saving nothing from it. |
+| `/api/v2/web/downloads` | POST | Download one file by its direct link, body `{"url", "expected_type"}`. Answers 201 with the record and its `download_url`, or 200 with `deduplicated: true` for a file the tenant already holds. Exists only while the operator turned the `web-download` module on, otherwise 404. |
+| `/api/v2/web/downloads/{download_id}` | GET | Read one download again, with a fresh `download_url`. |
+| `/api/v2/web/downloads/{download_id}/keep` | POST | Keep a download past its 24 hours, when the user needs it longer. |
 
 The other endpoints stay out of an agent's reach, apart from the `/health` probe above. `GET /health`, `GET /ready`
 and `GET /metrics` serve orchestration and monitoring. `POST /api/v1/blocklist/refresh` and
@@ -28,7 +31,8 @@ cover the crawl jobs (`POST /api/v1/crawl/jobs`, `GET /api/v1/crawl/jobs`, `GET 
 `DELETE /api/v1/crawl/jobs/{job_id}`), `POST /api/v2/web/session/import`, which stores a browser storage state
 captured outside the service, or `GET /api/v2/session/interventions`, which lists the open NoVNC windows. The same
 process also serves MCP at `/mcp`, with the tools `web_search`, `web_read`, `session_establish`, `session_status`,
-`session_clear` and `session_cancel_intervention` behind the same code, plus `session_interventions`, `crawl_submit`, `crawl_job_status`,
+`session_clear`, `session_cancel_intervention`, `web_download_file`, `web_download_get` and `web_download_keep` behind
+the same code, the other download and kept file tools of `docs/api-examples.md`, plus `session_interventions`, `crawl_submit`, `crawl_job_status`,
 `crawl_list_jobs` and `crawl_cancel_job`, for a runtime that has the service configured as an MCP server.
 
 Pass: call `/api/v2/web/read` to get page text.
@@ -82,6 +86,9 @@ Fail: send `"tier": "3-flaresolverr"`, which is refused with HTTP 400, or branch
 | Refused | 400 | `code`, such as `validation` for a bad field or an unknown tier, or `unsafe_uri` when the fetch guard refuses the URL, and `detail`. |
 | Window closed | 204 | No body, from `DELETE /api/v2/session/interventions/{flow_id}`. |
 | No such window | 404 | `code: "flow_not_found"`, from the same call when no open window has that `flow_id`, because it already ended or never existed. |
+| File stored | 201 or 200 | From `POST /api/v2/web/downloads`: `download_id`, `file_name`, `family`, `size_bytes`, `download_url`, `link_expires_at`, `deduplicated`. Show `download_url` to the user. |
+| Not a file | 422 | `code: "not_a_file"`: the link is a web page. Read it with `include_links` and `link_filter` such as `.pdf`, then download the file link. |
+| Download refused | 409, 422, 429, 502, 503 or 504 | `code` such as `session_expired` (409, with `profile` and `message`), `type_mismatch`, `file_type_not_allowed`, `file_too_large`, `download_budget_exceeded`, `download_failed`, `too_many_downloads` or `download_timeout`, and `detail`. A 428 or 409 `novnc_busy` from a download means the same as from a read. |
 
 Link markers are woven into `content` as numbers, so `"View job [3]"` pairs with `{"3": "https://…"}` in `links`.
 The markers restart at 1 on every response and are not stable across calls. The 428, 409, 404 and 400 answers are RFC 7807

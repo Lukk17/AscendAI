@@ -195,6 +195,47 @@ Measured on 2026-11-09 on the same page with the guard and the tunnel installed:
 in 4.6 seconds with nobody clicking, and reusing that state opened the page with HTTP 200 at once. In headless mode it
 stayed challenged for 90 seconds. `PLAYWRIGHT_HEADLESS` defaults to `false`, and the compose files do not change it.
 
+## Amendment, 2026-11-11 (add-file-download): downloads use the same pinned fetch and a capped tunnel listener
+
+File downloads (ADR-020) add two fetch paths and both stay under this record:
+
+- The direct download and its retry run through `stream_to_file` of `src/fetch/byte_fetch.py`, the in-process pinned fetch the document routes already use. Its redirect loop is the library's `follow_guarded_redirects` with the `CURLOPT_RESOLVE` send hop, so every hop of a download is checked and pinned like every hop of a read. A replayed cookie goes only to hops on the site of the first address, and never from https to http.
+- The browser download step opens its own context with `accept_downloads=True`, the browser guard and `guarded_goto`. Its proxy is a download listener of `src/reader/pinned_tunnel.py`, one per customer proxy and one without, opened only while the module `web-download` is on. A download listener pins every connection like the listener of the browser tiers, and its per-connection cap is `DOWNLOAD_MAX_BYTES` (owner decision 78 of 2026-11-11), while the listener of the browser tiers keeps `BROWSER_RESPONSE_MAX_BYTES`, so page reads are unchanged.
+
+The rest of this record is unchanged.
+
+## Amendment, 2026-11-16 (owner decision 97): stored cookies are matched per request
+
+Until this amendment every in-process fetch replayed the stored session as a flat list of names and values, so libcurl
+bound every cookie to the first host, and a host-only cookie, a cookie of a narrower path or a Secure cookie went to
+any hop the site check of `cookies_stay_on_site` let through. The site was also counted without the private part of
+the public suffix list, so a session stored for `victim.github.io` was found for `attacker.github.io`.
+
+- `cookie_manager.get_stored_cookies` answers `StoredCookies` (`src/session/stored_cookies.py`), each cookie with its
+  domain, host-only flag, path, Secure flag and expiry from the stored Playwright state. `get_flat_cookies` is gone.
+- `make_send_hop` of `src/fetch/pinned_fetch.py` matches the stored cookies against the address of every hop, the
+  first one included, by RFC 6265: a host-only cookie only on its own host, a domain cookie on its domain and the hosts
+  under it (never for an address), a path only on request paths under it, Secure only over https, an expired cookie
+  never. `curl_cookies` hands the matched cookies to libcurl with their domain, path and Secure flag, so the session
+  jar that carries them across hops keeps the same rule. A hop `cookies_stay_on_site` refuses still gets no cookie and
+  an emptied jar.
+- The callers are the download direct step and its retry (`stream_to_file`), the curl read tiers
+  (`src/reader/strategies/curl_cffi_fetcher.py`) and the crawl fetches (`src/crawl/fetcher.py`). The Playwright browser
+  restore is unchanged, because the browser applies the cookie attributes itself.
+- The site of a host is `registrable_site` of `src/session/site.py`, which counts the private part of the public suffix
+  list, and every site rule uses it: `cookies_stay_on_site`, the session import, and everything keyed by
+  `cookie_manager.registrable_domain` (the session key, the tier memory, the NoVNC flow keys, the extraction recipe
+  keys, the read cache purge and the same-site rule of crawl jobs). So `alice.github.io` and `bob.github.io` are two
+  sites everywhere. The domain label of the metrics keeps its own rule and is unchanged.
+- 2026-11-17: `curl_cookies` takes the host of the hop and hands a host-only cookie to libcurl bound to exactly that
+  host, not to a domain. curl_cffi adds `.local` to a host without a dot when a cookie's domain is empty, so before this
+  a host-only cookie of `localhost` or of a compose service name such as `e2e-fake-site` was never sent.
+
+A login stored before this amendment under an owner of a shared suffix, such as `alice.github.io`, was saved under the
+key of the suffix owner `github.io` and is no longer found. It must be done once more. The proof on the wire is
+`tests/integration/test_stored_cookie_matching.py`, which pins named hosts to a local server and reads the `Cookie`
+header of every hop.
+
 ## Context
 
 `is_safe_external_url` resolves a hostname with `socket.getaddrinfo`, checks every address it gets back against the

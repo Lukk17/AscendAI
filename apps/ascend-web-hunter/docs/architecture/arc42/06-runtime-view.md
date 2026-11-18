@@ -29,7 +29,10 @@ The blocklist load is a hard failure only in the packaging-defect sense: if the 
 to parse, `blocklist_loader.load_rules()` raises during module import and the process never reaches
 `create_app()`. In normal operation this cannot depend on any external host - the file ships in the image, and
 nothing downloads at startup. `/health` is liveness and touches no dependency. `/ready` aggregates the `redis`,
-`searxng` and `searxng_breaker` probes. The startup banner also probes the `/health` of docling-serve, ascend-ocr
+`searxng` and `searxng_breaker` probes. While `ASCEND_MODULES` holds `web-download` it also shows the advisory
+probes `object_store` and, in `clamav` scan mode, `download_scanner` under `advisory`, and they never change the
+verdict, because reads and searches do not need them. Each advisory result is reused for 5 seconds
+(`ADVISORY_PROBE_CACHE_SECONDS` in `src/api/readiness.py`), so frequent `/ready` calls do not hit the store or clamd each time. The startup banner also probes the `/health` of docling-serve, ascend-ocr
 and ascend-audio-scribe, as a warning only. Those three stay out of `/ready`, because each document route is
 optional and must not make the service not ready.
 
@@ -70,7 +73,7 @@ sequenceDiagram
     Guard-->>MCP: FetchTarget
     MCP->>WR: read(url)
     WR->>BS: extract(url)
-    BS->>Redis: get_session_data("example.com") → None
+    BS->>Redis: get_stored_cookies("https://example.com/article") → no cookies
     BS->>BS: curl_cffi GET, impersonate=chrome120
     BS-->>WR: plain text
     WR->>CV: validate(text)
@@ -122,7 +125,45 @@ sequenceDiagram
     NoVNC->>NoVNC: spawn _monitor_for_cookies task (background)
     NoVNC-->>WR: raises HumanInterventionRequiredException(vnc_url)
     WR-->>Handler: exception propagates
-    Handler-->>Agent: 428 problem body {code:"human_intervention_required", intervention_type:..., vnc_url:"https://abc.ngrok.io/vnc.html?autoconnect=true&v=0.0.15"}
+    Handler-->>Agent: 428 problem body {code:"human_intervention_required", intervention_type:..., vnc_url:"https://abc.ngrok.io/vnc.html?autoconnect=true&v=0.0.16"}
+```
+
+---
+
+### File download - six steps, cheapest first
+
+A download (ADR-020) runs the steps in this order and stops at the first one that yields a file. Step 4 runs only when
+the direct answer is blocked, step 5 only when the retry after step 4 is still blocked or a navigation started a
+download, and step 6 only when a browser tier met a captcha or a login.
+
+```mermaid
+sequenceDiagram
+    participant Caller as REST or MCP caller
+    participant DL as Downloader
+    participant Guard as check_fetch_uri
+    participant Gate as WebReader session gate
+    participant Fetch as stream_to_file (pinned)
+    participant Tiers as browser tiers 4 to 5
+    participant BD as browser download context
+    participant Human as 6-novnc
+    participant Store as DownloadStore and Floci
+
+    Caller->>DL: download(url, expected_type)
+    DL->>Guard: 1 validate address, file name, budget
+    DL->>Gate: 2 session gate
+    Gate-->>DL: session_expired, or go on
+    DL->>Fetch: 3 direct, stored cookies and user agent
+    Fetch-->>DL: file, or refusal (401, 403, 429, 503, wall)
+    DL->>Tiers: 4 browser_session, ladder order, no read cache
+    Tiers-->>DL: session stored, tier memory recorded
+    DL->>Fetch: retry the direct fetch with that session
+    DL->>BD: 5 browser_download, capped tunnel listener, size watchdog
+    BD-->>DL: file
+    DL->>Human: 6 human help when a tier met a captcha or login
+    Human-->>Caller: 428 human_intervention_required or 409 novnc_busy
+    DL->>DL: sniff the family, check expected_type
+    DL->>Store: find by content hash, else scan, store, count the budget
+    Store-->>Caller: record with a presigned download_url
 ```
 
 ---

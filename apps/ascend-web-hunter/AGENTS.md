@@ -8,7 +8,7 @@ ascend-web-hunter is an MCP server and REST API for web search and content extra
 
 - **Language**: Python 3.12
 - **Framework**: FastAPI + Uvicorn, FastMCP
-- **Version**: 0.0.15
+- **Version**: 0.0.16
 - **Docker Base**: `mcr.microsoft.com/playwright/python:v1.60.0-noble`
 
 ## Build & Run Commands
@@ -107,7 +107,11 @@ docker build -t ascend-web-hunter:latest .
   keep their `status`-keyed shape.
 - `/health` answers `200 {"status": "ok", "service": "ascend-web-hunter", "version": ...}` without touching a
   dependency. `/ready` aggregates the `redis`, `searxng`, and `searxng_breaker` probes and answers
-  `200 {"status": "ready", ...}` or `503 {"status": "not-ready", ...}`.
+  `200 {"status": "ready", ...}` or `503 {"status": "not-ready", ...}`. While `ASCEND_MODULES` holds
+  `web-download` it also shows the advisory probes `object_store` (both download buckets answer `HeadBucket`) and,
+  while `DOWNLOAD_SCAN_MODE` is `clamav`, `download_scanner` (clamd answers `PING`) under `advisory`. They never
+  change the status or the HTTP code, and each result is reused for 5 seconds, so a burst of `/ready` calls
+  reaches the store and clamd at most once per probe in that time.
 - Logging comes from the library (`LOG_LEVEL` honoured, `LOG_FORMAT` selects `json` or `color`, lines start with
   `[ascend-web-hunter]`). There is no service `logging_config.py` and no `log_config` argument on `uvicorn.run`.
 
@@ -155,11 +159,36 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
   `CRAWL_DEFAULT_DELAY_SECONDS` delay per domain applies either way. Honest ceiling: the
   hundreds-of-thousands-of-pages class per job across several workers.
   See [ADR-019](docs/architecture/decisions/ADR-019-crawl-jobs.md).
+- File downloads, on only while `ASCEND_MODULES` holds `web-download`. Without it the tools and routes below are
+  not registered at all. `POST /api/v2/web/downloads` (MCP `web_download_file`) fetches one file, checks its
+  type from its first bytes, scans it when `DOWNLOAD_SCAN_MODE` is `clamav`, and stores it in
+  `DOWNLOAD_S3_BUCKET` under `tenant/<tenantId>/`. It answers `201` with `Location` for a new file and `200`
+  with `deduplicated` true for content the tenant already holds. `GET /api/v2/web/downloads` and
+  `GET`/`DELETE /api/v2/web/downloads/{download_id}` list, read and delete (MCP `web_download_list`,
+  `web_download_get`, `web_download_delete`). `POST /api/v2/web/downloads/{download_id}/keep` (MCP
+  `web_download_keep`) copies a download into `DOWNLOAD_KEPT_S3_BUCKET`, which has no expiry, and
+  `GET /api/v2/web/downloads/kept`, `GET`/`DELETE /api/v2/web/downloads/kept/{download_id}` (MCP
+  `web_download_kept_list`, `web_download_kept_get`, `web_download_kept_delete`) manage the kept files. Every
+  answer carries a presigned `download_url` valid for `DOWNLOAD_LINK_TTL_SECONDS`. A download is deleted
+  `DOWNLOAD_RETENTION_SECONDS` after its last download, and the bucket lifecycle rule
+  `ascend-web-hunter-download-expiry` is the safety net. The fetch runs in up to six steps: validation, the
+  session gate, the direct fetch with stored cookies, the browser tiers, a browser download, and the human
+  help of the read path. Stored logins serve only the tenant `default` until tenant isolation lands: another
+  tenant's download or crawl job uses, saves and clears no stored session and gets no human help. The tenant
+  header is not authenticated, so tenants are no security boundary until then. One tenant may store
+  `DOWNLOAD_MONTHLY_BUDGET_BYTES` a month, all tenants together `DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES`, and one
+  tenant may keep `DOWNLOAD_KEPT_MAX_BYTES`. Refusals are problem
+  bodies with the codes `invalid_file_name`, `not_a_file`, `file_type_not_allowed`, `type_mismatch`,
+  `file_too_large`, `malware_detected`, `download_not_found`, `session_expired`, `download_failed`,
+  `download_timeout`, `too_many_downloads`, `download_budget_exceeded`, `scanner_unavailable` and
+  `storage_unavailable`. See [ADR-020](docs/architecture/decisions/ADR-020-file-downloads.md).
 
 ## Key Dependencies
 
 - SearXNG (port 9020 via docker-compose)
 - Redis (port 6379) for session persistence. External prerequisite in the development stack; bundled and runs unconditionally in `deploy-standalone/` (no published ports either way)
+- Floci (port 4566) as the S3-compatible store of crawl results, downloads and kept files. The local-dev Floci on the host in the development stack; bundled as the service `floci` with the volume `flocidata` in `deploy-standalone/`, published on `FLOCI_HOST_PORT`
+- clamd (port 3310) for the malware scan of downloads, only while `DOWNLOAD_SCAN_MODE` is `clamav`. The `clamav` service under the `clamav` profile in the development stack, absent from `deploy-standalone/`
 - Ngrok for NoVNC tunnel (optional, for CAPTCHA intervention)
 - Playwright for browser automation
 
@@ -174,6 +203,7 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 - `OTEL_EXPORTER_OTLP_ENDPOINT` - OTLP trace export endpoint, export whenever it is set, unset by default
 - `OTEL_SDK_DISABLED` - OpenTelemetry's standard switch, `true` turns the SDK off
 - `RATE_LIMIT_DEFAULT` - Flood-protection rate limit for REST routes and MCP tools (default: `1200/minute`)
+- `RATE_LIMIT_DOWNLOAD` - Rate limit of `web_download_file` and `POST /api/v2/web/downloads`, one budget per caller across both surfaces and every instance (default: `60/minute`)
 - `READINESS_PROBE_TIMEOUT_SECONDS` - Seconds each readiness probe may take (default: `3`)
 - `STARTUP_PROBE_TIMEOUT_SECONDS` - Seconds each startup banner check may take (default: `2`)
 - `SECURITY_HSTS_MAX_AGE_SECONDS` - Max age of the strict-transport-security header (default: `63072000`)
@@ -282,10 +312,41 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 - `CRAWL_ROBOTS_TIMEOUT_SECONDS` - Longest wait for one robots.txt. A file that takes longer counts as unreachable. (default: `30`)
 - `CRAWL_SITEMAP_TIMEOUT_SECONDS` - Longest sitemap work of one page. Over it the work is logged and dropped and the page is still read. Refused at startup at or above `CRAWL_CLAIM_LEASE_SECONDS`. (default: `60`)
 - `CRAWL_MAX_DELAY_SECONDS` - Largest `Crawl-delay` a robots.txt can ask for. A larger value is cut to this. (default: `60`)
-- `OBJECT_STORE_S3_ENDPOINT` - Address of the S3-compatible store (default: `http://localhost:4566`)
-- `OBJECT_STORE_S3_PUBLIC_ENDPOINT` - The address ascend-ocr signs its result addresses with. An OCR result on any other scheme, host or port, or an empty value, is the routing error `result_failed` (default: `http://localhost:4566`, `deploy-standalone/` leaves it empty because the image route is off there)
+- `OBJECT_STORE_S3_ENDPOINT` - Address of the S3-compatible store (default: `http://localhost:4566`, `deploy-standalone/` sets `http://floci:4566`, its bundled Floci)
+- `OBJECT_STORE_S3_PUBLIC_ENDPOINT` - The address ascend-ocr signs its result addresses with and download links are signed for. An OCR result on any other scheme, host or port, or an empty value, is the routing error `result_failed`. With `web-download` in `ASCEND_MODULES` an empty value refuses startup (default: `http://localhost:4566`, `deploy-standalone/` leaves it empty and requires it while downloads are on)
 - `OBJECT_STORE_S3_ACCESS_KEY` - Access key of the store (default: empty, `../../compose.ascend-web-hunter.yaml` sets the local Floci key `admin` when unset, `deploy-standalone/` sets none)
 - `OBJECT_STORE_S3_SECRET_KEY` - Secret key of the store (default: empty, `../../compose.ascend-web-hunter.yaml` sets the local Floci key `password` when unset, `deploy-standalone/` sets none)
+- `ASCEND_MODULES` - Comma-separated switched-on modules. `web-download` turns file downloads on (default: empty, `../../compose.ascend-web-hunter.yaml` fills it from `COMPOSE_PROFILES`, `deploy-standalone/` sets `web-download`)
+- `DOWNLOAD_MAX_BYTES` - Largest downloaded file in bytes, on the direct fetch and on the browser route. The `clamav` service takes its clamd `StreamMaxLength` from it too, while `MaxScanSize` keeps clamd's default of 400 MiB (default: `104857600`)
+- `DOWNLOAD_TIMEOUT_SECONDS` - Wall clock of one download, all automated steps together (default: `300`)
+- `DOWNLOAD_MAX_CONCURRENT` - Downloads running at once in one process. One more answers 503 `too_many_downloads` (default: `2`)
+- `DOWNLOAD_BUSY_RETRY_AFTER_SECONDS` - The `Retry-After` of a `too_many_downloads` refusal (default: `10`)
+- `DOWNLOAD_LIST_DEFAULT_LIMIT` - Page size of the download and kept file lists when the call names no limit (default: `20`)
+- `DOWNLOAD_LIST_MAX_LIMIT` - Largest limit of the download and kept file lists (default: `100`)
+- `DOWNLOAD_FILE_NAME_MAX_LENGTH` - Longest file name in characters. A longer caller name is refused, a server name is cut (default: `200`)
+- `DOWNLOAD_ZIP_MAX_ENTRIES` - Most entries a downloaded zip may hold. A zip with more is refused with `file_type_not_allowed` before its entry list is read (default: `10000`)
+- `DOWNLOAD_ZIP_MAX_ENTRY_BYTES` - Largest unpacked size in bytes one entry of a downloaded zip may declare. A zip with a larger entry is refused with `file_type_not_allowed` before the scan. While `DOWNLOAD_SCAN_MODE` is `clamav`, every entry is unpacked in a stream and a zip is also refused when an entry really unpacks to more, to another size than it declares, or when all entries together pass 419430400 bytes. The `clamav` service takes its clamd `MaxFileSize` from it (default: `419430400`)
+- `DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES` - Largest central directory of a downloaded zip in bytes. A zip with a larger one is refused with `file_type_not_allowed` before its entry list is read (default: `8388608`)
+- `DOWNLOAD_WATCHDOG_INTERVAL_SECONDS` - How often the size watchdog of the browser download step reads the partial file (default: `0.5`)
+- `DOWNLOAD_BUDGET_COUNTER_EXPIRY_DAYS` - Days after the start of its month that a monthly budget counter expires, at least 31 (default: `40`)
+- `DOWNLOAD_LINK_TTL_SECONDS` - Lifetime of a presigned download link, at most 86400 (default: `86400`)
+- `DOWNLOAD_TEMP_DIR` - Folder under which the download streams land. The service works only in its own subfolder `ascend-web-hunter-downloads` of it and never writes or deletes anything else there. Empty means the system temp path (default: empty)
+- `DOWNLOAD_ALLOWED_FAMILIES` - File families a download may store (default: `pdf,image,archive,text,office`)
+- `DOWNLOAD_S3_BUCKET` - Bucket of the temporary downloads and nothing else, with the lifecycle rule `ascend-web-hunter-download-expiry` (default: `web-hunter-downloads`)
+- `DOWNLOAD_KEPT_S3_BUCKET` - Bucket of the kept files and nothing else, no lifecycle rule, refused at startup when equal to `DOWNLOAD_S3_BUCKET` (default: `web-hunter-files`)
+- `DOWNLOAD_SCAN_MODE` - Malware scan of new downloads, `off` or `clamav` (default: `off`)
+- `CLAMAV_HOST` - Host of clamd, read only while `DOWNLOAD_SCAN_MODE` is `clamav` (default: `clamav`)
+- `CLAMAV_PORT` - Port of clamd, read only while `DOWNLOAD_SCAN_MODE` is `clamav` (default: `3310`)
+- `CLAMAV_TIMEOUT_SECONDS` - Longest time one clamd scan may take (default: `60`)
+- `DOWNLOAD_MONTHLY_BUDGET_BYTES` - Bytes one tenant may store through downloads in one calendar month (default: `10000000000`)
+- `DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES` - Bytes all tenants together may store through downloads in one calendar month (default: `50000000000`)
+- `DOWNLOAD_KEPT_MAX_BYTES` - Most bytes one tenant may keep. A keep above it is refused with `download_budget_exceeded` and no `Retry-After` (default: `10000000000`)
+- `DOWNLOAD_BUDGET_TIME_ZONE` - Time zone of the month boundary of the download budget (default: `Europe/Warsaw`)
+- `DOWNLOAD_RETENTION_SECONDS` - How long after its last download a downloaded file is deleted, at most 86400 (default: `86400`)
+- `DOWNLOAD_RETENTION_SWEEP_SECONDS` - Interval of the download retention sweep (default: `900`)
+- `DOWNLOAD_EXPIRY_RULE_DAYS` - Days after its last write that the bucket lifecycle rule deletes an object of `DOWNLOAD_S3_BUCKET`, at least 2 (default: `2`)
+- `DOWNLOAD_STORE_LOCK_SECONDS` - Lease of the Redis lock that lets one download at a time find and store one new file, and the longest wait of a second download for it, above `CLAMAV_TIMEOUT_SECONDS` while scanning is on (default: `300`)
+- `FLOCI_HOST_PORT` - Host port of the bundled Floci of `deploy-standalone/`, read by that compose file only (default: `4566`)
 
 Two more are consumed by sibling containers rather than by this service, and both are mandatory for the scrapper stack:
 `SEARXNG_SECRET` (SearXNG's session key, which is why `infra/searxng/settings.yml` carries no `secret_key`) and
@@ -303,7 +364,9 @@ Two compose files run this service and they are deliberately different:
   with `../../compose.ascend-web-hunter.platform.yaml`, which sets the endpoint to the platform collector
   `http://otel-collector:4317`. A value in the root `.env` wins in both projects.
 - [`deploy-standalone/compose.yaml`](deploy-standalone/README.md). Standalone single-host deployment. Pulls published images pinned to
-  a version tag, publishes nothing but port 7021, no telemetry.
+  a version tag, publishes port 7021 for the service and `FLOCI_HOST_PORT` (default 4566) for its bundled Floci and
+  nothing else, no telemetry. It runs downloads (`ASCEND_MODULES` defaults to `web-download` there) and has no
+  `clamav` service.
 
 The full list of intended differences is in [deploy-standalone/README.md](deploy-standalone/README.md). Anything not on that list should be
 identical in both files.

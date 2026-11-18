@@ -46,6 +46,12 @@ browser connects, and a refused hop of the read's own main frame ends the read w
 are closed. Both halves are recorded in [ADR-012](../decisions/ADR-012-connect-time-address-pinning.md), the browser
 half in its 2026-11-09 amendment.
 
+File downloads (ADR-020) fetch through the same guard. The direct download runs through `stream_to_file` of
+`src/fetch/byte_fetch.py`, the pinned in-process fetch of the document routes, with the stored cookies sent only to
+hops on the site of the first address. The browser download step connects through a download listener of the tunnel
+whose per-connection cap is `DOWNLOAD_MAX_BYTES`, while the listener of the browser tiers keeps
+`BROWSER_RESPONSE_MAX_BYTES`. The download path is in the 2026-11-11 amendment of ADR-012.
+
 The SearXNG client issues its own outbound requests, but the query is operator-configured text from the caller.
 SearXNG runs inside the trusted docker-compose network; its responses are parsed, not fetched by the service.
 

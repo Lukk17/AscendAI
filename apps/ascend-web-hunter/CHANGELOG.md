@@ -9,6 +9,128 @@ bump it before every release. The `version` in `pyproject.toml` is a cosmetic la
 release workflow does not read; if the two ever disagree, this file wins for release
 purposes.
 
+## [0.0.16] - <release date>
+
+This entry is shared by `add-file-download`, `scale-web-hunter-across-containers` and
+`separate-automatic-browsers-from-novnc-display`, which ship together as 0.0.16 after the last of them. The later
+two add their own lines.
+
+### Added
+- File downloads, on while `ASCEND_MODULES` holds `web-download`, recorded as ADR-020. The REST routes
+  `POST /api/v2/web/downloads`, `GET /api/v2/web/downloads`, `GET` and `DELETE /api/v2/web/downloads/{download_id}`,
+  `POST /api/v2/web/downloads/{download_id}/keep`, `GET /api/v2/web/downloads/kept`, and `GET` and
+  `DELETE /api/v2/web/downloads/kept/{download_id}`, and the MCP tools `web_download_file`, `web_download_get`,
+  `web_download_list`, `web_download_delete`, `web_download_keep`, `web_download_kept_get`,
+  `web_download_kept_list` and `web_download_kept_delete`. A download is checked by its first bytes, stored per
+  tenant in `DOWNLOAD_S3_BUCKET`, answered with a presigned link, and deleted 24 hours after its last download. A
+  kept file lives in `DOWNLOAD_KEPT_S3_BUCKET` with no expiry. A `download_id` that is not 64 lower case hex
+  characters is unknown on every route and tool that takes one, delete and kept delete included, and answers
+  `download_not_found` (404), so `DELETE /api/v2/web/downloads/kept` deletes nothing. A delete of a well formed
+  unknown id still answers 204.
+- The settings `ASCEND_MODULES`, `DOWNLOAD_MAX_BYTES`, `DOWNLOAD_TIMEOUT_SECONDS`, `DOWNLOAD_MAX_CONCURRENT`,
+  `DOWNLOAD_BUSY_RETRY_AFTER_SECONDS`, `DOWNLOAD_LIST_DEFAULT_LIMIT`, `DOWNLOAD_LIST_MAX_LIMIT`,
+  `DOWNLOAD_FILE_NAME_MAX_LENGTH`, `DOWNLOAD_ZIP_MAX_ENTRIES`, `DOWNLOAD_WATCHDOG_INTERVAL_SECONDS`,
+  `DOWNLOAD_BUDGET_COUNTER_EXPIRY_DAYS`, `DOWNLOAD_LINK_TTL_SECONDS`, `DOWNLOAD_TEMP_DIR`,
+  `DOWNLOAD_ALLOWED_FAMILIES`, `DOWNLOAD_S3_BUCKET`, `DOWNLOAD_KEPT_S3_BUCKET`, `DOWNLOAD_SCAN_MODE`, `CLAMAV_HOST`,
+  `CLAMAV_PORT`, `CLAMAV_TIMEOUT_SECONDS`, `DOWNLOAD_MONTHLY_BUDGET_BYTES`, `DOWNLOAD_BUDGET_TIME_ZONE`,
+  `DOWNLOAD_RETENTION_SECONDS`, `DOWNLOAD_RETENTION_SWEEP_SECONDS`, `DOWNLOAD_EXPIRY_RULE_DAYS` and
+  `DOWNLOAD_STORE_LOCK_SECONDS`.
+- Two first downloads of the same new file in one tenant are serialised by the Redis lock
+  `download_lock:{tenantId}:{sha256}`, whose lease and longest wait are `DOWNLOAD_STORE_LOCK_SECONDS` (default `300`).
+  The second one deduplicates at no budget cost, and a failed budget count deletes the half stored file only while
+  the lock is still held, so a file another download already answered is never deleted.
+- `RATE_LIMIT_DOWNLOAD` (default `60/minute`), one budget per caller that `POST /api/v2/web/downloads` and
+  `web_download_file` share across every instance.
+- The optional `clamav` service under the `clamav` profile of the development compose file, image
+  `clamav/clamav:1.5.4`, with its clamd `StreamMaxLength` taken from `DOWNLOAD_MAX_BYTES`, `MaxFileSize` taken from
+  `DOWNLOAD_ZIP_MAX_ENTRY_BYTES` and `MaxScanSize` left at clamd's default of 400 MiB. It sets `AlertExceedsMax`, `AlertEncrypted` and
+  `AlertEncryptedArchive`, so a file clamd could not check whole, because it passes a scan limit or is encrypted,
+  is refused with `malware_detected` like a found signature. The standalone bundle README lists the same three
+  lines for a clamd run elsewhere. At rest it used 955 MiB, measured on 2026-11-17.
+- The standalone bundle runs downloads and ships its own Floci as the service `floci` (image `floci/floci:2.4.0`)
+  with the volume `flocidata`, published on `FLOCI_HOST_PORT` (default `4566`).
+- The dependency `filetype` pinned to `1.2.0` (MIT licence) for the first bytes check of a download.
+- `/ready` shows the advisory components `object_store` (both download buckets answer `HeadBucket`) and, while
+  `DOWNLOAD_SCAN_MODE` is `clamav`, `download_scanner` (clamd answers `PING`) under `advisory`, only while
+  `ASCEND_MODULES` holds `web-download`. Neither changes the status or the HTTP code.
+- `DOWNLOAD_ZIP_MAX_ENTRY_BYTES` (default `419430400`, 400 MiB): a downloaded zip with an entry that declares a
+  larger unpacked size is refused with `file_type_not_allowed` before the scan, and the `clamav` service takes its
+  clamd `MaxFileSize` from it instead of `DOWNLOAD_MAX_BYTES`. clamd cut a 150 MiB zip member to its `MaxFileSize`
+  of 100 MiB and answered `OK`, so a signature after the first 100 MiB went unseen.
+- `DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES` (default `8388608`, 8 MiB): a downloaded zip whose central directory is larger
+  is refused with `file_type_not_allowed` before its entry list is read.
+- While `DOWNLOAD_SCAN_MODE` is `clamav`, every zip entry that is not encrypted is unpacked in a stream before the
+  scan, and a zip is refused with `file_type_not_allowed` when an entry unpacks to more than
+  `DOWNLOAD_ZIP_MAX_ENTRY_BYTES`, to another size than it declares, or when all entries together pass 419430400
+  bytes. clamd 1.5.4 never reached an EICAR file hidden in such an entry after the first 400 MiB.
+- `DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES` (default `50000000000`): the bytes all tenants together may store through
+  downloads in one calendar month, refused with `download_budget_exceeded` and a detail that names it.
+- `DOWNLOAD_KEPT_MAX_BYTES` (default `10000000000`): the most bytes one tenant may keep. A keep above it is refused
+  with `download_budget_exceeded` and no `Retry-After`, until kept files are deleted.
+
+### Changed
+- The service follows `ascend-python-common==2.1.0`, which adds advisory readiness probes.
+- `OBJECT_STORE_S3_PUBLIC_ENDPOINT` is also the address download links are signed for. With `web-download` in
+  `ASCEND_MODULES` and the setting empty, the service refuses to start.
+- The object store defaults `OBJECT_STORE_S3_ENDPOINT` and `OBJECT_STORE_S3_PUBLIC_ENDPOINT` moved from
+  `http://localhost:9070` to `http://localhost:4566`, the port the local Floci listens on.
+- The object store lifecycle rule takes its rule id as an argument, so the crawl results keep the rule
+  `ascend-web-hunter-retention` and the downloads bucket gets `ascend-web-hunter-download-expiry`.
+- The tenant resolution of REST and MCP lives in one module, `src/tenant.py`.
+- Stored logins serve only the tenant `default` until tenant isolation lands. A download or crawl job of another
+  tenant sends no stored cookie or user agent, finds no stored login, saves no session and gets no human help. A
+  download of another tenant that meets a wall no automated step passes answers `download_failed`.
+- A stored file name keeps its extension only when it is on the allow list of the family the content was found to
+  be, for example `docx`, `xlsx` and `pptx` for office files and the KiCad, Gerber, drill, STEP and SPICE extensions
+  for text. Any other extension is replaced by the found one, for a server name, a caller name, a keep and a
+  rename, so a text file served as `a.url` is stored as `a.txt`.
+- An XML file is stored with the `.txt` extension, because `xml` left the allow list of the text family.
+- Keeping or renaming a file whose stored content type is unknown gives it the usual extension of its family, for
+  example `.pdf`, instead of keeping the caller's extension.
+- `DOWNLOAD_TEMP_DIR` is the parent folder: the service works only in its own subfolder
+  `ascend-web-hunter-downloads` of it and never writes or deletes anything else there. Empty means the system temp
+  path.
+- The `clamav` service of the development compose file runs with a read-only root file system, only the
+  capabilities `CHOWN`, `DAC_OVERRIDE`, `SETGID` and `SETUID`, no new privileges, 1 CPU, 128 processes, and its own
+  network `clamav-scan` that only `ascend-web-hunter` shares. Its `clamd.conf` is mounted from the compose config
+  `clamd-conf` instead of being written from `CLAMD_CONF_` variables.
+- The `/ready` advisory results `object_store` and `download_scanner` are reused for 5 seconds.
+- A download that finds every `DOWNLOAD_MAX_CONCURRENT` slot taken answers `too_many_downloads` before it reads the
+  budget.
+- The refusal of a zip entry that is too large says the entry declares an unpacked size above
+  `DOWNLOAD_ZIP_MAX_ENTRY_BYTES`.
+- `too_many_downloads` is logged as one WARNING line without a traceback, like `download_failed`.
+  `scanner_unavailable` and `storage_unavailable` stay at ERROR.
+- Stored logins under a shared suffix such as `github.io` are no longer found and must be done once more. The site
+  of a host now counts the private part of the public suffix list, so `alice.github.io` and `bob.github.io` are two
+  sites for stored sessions, the tier memory, the NoVNC windows, the extraction recipes, the read cache purge and
+  the same-site rule of crawl jobs.
+
+### Fixed
+- Stored login cookies are sent per request after RFC 6265 on the first address and on every redirect hop: a
+  host-only cookie only to its own host, a cookie with a path only under that path, and a Secure cookie never over
+  http. Before, every stored cookie went to every hop on the site, and a session stored for one owner of a shared
+  suffix such as `victim.github.io` was sent to another owner such as `attacker.github.io`. This covers downloads,
+  the curl read tiers and crawl fetches. ADR-012 records it.
+- A host-only stored cookie of a host without a dot, such as `localhost` or a compose service name, is sent again.
+  curl_cffi added `.local` to such a host, so the cookie never matched.
+- The monthly budget counter gets its expiry in the same atomic step that raises it, so a crash between the two
+  steps can no longer leave a counter that never expires.
+- A boto3 upload failure of a download answers `storage_unavailable` and removes the half stored file, instead of
+  an internal error.
+- A download whose store lock ran out during the scan answers `storage_unavailable` and stores nothing, instead of
+  storing without the lock.
+- A downloaded zip answers `file_type_not_allowed` instead of an internal error when the scan is on and an LZMA
+  entry's properties are cut short or unpacking runs out of memory, and, scan on or off, when a name flagged as
+  UTF-8 is not UTF-8. The LZMA dictionary is never larger than the unpacked size the entry declares.
+- A keep that fails or is cancelled removes what it copied and frees the bytes it counted against
+  `DOWNLOAD_KEPT_MAX_BYTES`. Reading the kept files while a keep runs no longer frees the bytes of that keep, and a
+  rename can no longer bring back a kept file a delete removed at the same time. A kept file whose record is gone
+  counts until it is deleted.
+- Crawl results on the standalone bundle. Its object store address pointed at `host.docker.internal:4566`, where
+  a bundle host runs no store, and now defaults to the bundled `floci`.
+- A NoVNC captcha window that was never polled now records the outcome `timeout` instead of `rejected`.
+
 ## [0.0.15] - <release date>
 
 ### Added

@@ -213,7 +213,7 @@ to see a routing target that is down.
 | Endpoint | Purpose |
 | :--- | :--- |
 | `GET /health` | Liveness (always 200 when the process is alive) |
-| `GET /ready` | Readiness: probes Redis and SearXNG; 200 only when all upstreams respond |
+| `GET /ready` | Readiness: probes Redis and SearXNG; 200 only when all upstreams respond. With `web-download` on, the `advisory` section also shows `object_store` and, in `clamav` scan mode, `download_scanner`, which never change the answer and are reused for 5 seconds |
 | `GET /metrics` | Prometheus counters and histograms (strategy outcomes, durations, intervention rate) |
 | `GET /docs` | Swagger UI |
 | `GET /redoc` | Redoc |

@@ -28,6 +28,13 @@ stored session and no remembered tier: the cold read answered from `4a-patchrigh
 clearance, and each of the two reads after it answered from `4-playwright_stealth`, the first browser tier, in 4.3 to
 4.7 s without solving the challenge.
 
+## Amendment, 2026-11-17 (the flat cookie reader is gone)
+
+The context below names `cookie_manager.get_flat_cookies`. That method no longer exists. The in-process fetches read
+the stored session through `cookie_manager.get_stored_cookies`, matched per request by RFC 6265, see the 2026-11-16
+amendment of [ADR-012](ADR-012-connect-time-address-pinning.md). `CookieManager.get_session_data` and its flat cookie
+helper were removed on the same day, because nothing called them.
+
 ## Context
 
 `WebReader._prefer_browser` treated "a stored session exists for this URL" as a single boolean, regardless of

@@ -110,9 +110,11 @@ browser rationale in
 - **Seven-tier escalation chain.** Cheap tiers handle the easy 80%, patched browser tiers (`4a-patchright`,
   `4b-camoufox`) cover the sites that fingerprint stock Playwright, the rest escalates to Crawlee and NoVNC for
   the irreducible human-needed cases.
-- **PSL-aware cookie persistence.** Clearance cookies keyed by registrable domain via `tldextract`. Sites under
-  shared ccTLDs (`*.co.uk`, `*.com.au`) stay isolated. See
-  [ADR-002](docs/architecture/decisions/ADR-002-cloudflare-cookie-persistence-redis.md).
+- **PSL-aware cookie persistence.** Clearance cookies keyed by registrable domain via `tldextract`, the private
+  suffixes included. Sites under shared ccTLDs (`*.co.uk`, `*.com.au`) and owners of shared hosts (`*.github.io`)
+  stay isolated, and each stored cookie goes only to the hosts, paths and schemes it matches. See
+  [ADR-002](docs/architecture/decisions/ADR-002-cloudflare-cookie-persistence-redis.md) and
+  [ADR-012](docs/architecture/decisions/ADR-012-connect-time-address-pinning.md).
 - **Pinned browser requests.** Every browser tier reaches the network only through a local tunnel of the
   service. The tunnel resolves each host once, refuses any address the SSRF guard refuses, connects only to the
   checked address and copies bytes, so the browser keeps its own TLS and a name rebound to a private address
@@ -145,6 +147,13 @@ browser rationale in
   Honest ceiling: the hundreds-of-thousands-of-pages class per
   job across several workers. See
   [ADR-019](docs/architecture/decisions/ADR-019-crawl-jobs.md).
+- File downloads, on while `ASCEND_MODULES` holds `web-download`. `POST /api/v2/web/downloads` (MCP
+  `web_download_file`) fetches one file through the same guard and pinning as a read, checks its type from its
+  first bytes, optionally scans it with clamd, and stores it per tenant in its own bucket. Every answer carries a
+  presigned link valid for up to 24 hours, and a file is deleted 24 hours after its last download unless it is
+  kept with `POST /api/v2/web/downloads/{download_id}/keep`. A site behind a wall goes through the browser tiers
+  and, when they fail, the same NoVNC help as a read. See
+  [ADR-020](docs/architecture/decisions/ADR-020-file-downloads.md) and [docs/api-examples.md](docs/api-examples.md).
 
 ---
 
@@ -243,9 +252,13 @@ and `.env`. The most-used variables:
 | `CRAWL_POLL_AFTER_SECONDS` | `5`                            | The `poll_after_seconds` hint of a crawl submission |
 | `CRAWL_ROBOTS_MAX_BYTES` | `512000`                         | Most bytes read from one robots.txt, the rest of a larger file is ignored |
 | `OBJECT_STORE_S3_ENDPOINT` | `http://localhost:4566`           | Address of the S3-compatible store |
-| `OBJECT_STORE_S3_PUBLIC_ENDPOINT` | `http://localhost:4566`    | The address ascend-ocr signs its result addresses with. An OCR result on any other address is the routing error `result_failed`. The download itself goes to the same path and query on `OBJECT_STORE_S3_ENDPOINT`, with the signed host and port in the `Host` header |
+| `OBJECT_STORE_S3_PUBLIC_ENDPOINT` | `http://localhost:4566`    | The address ascend-ocr signs its result addresses with and download links are signed for. An OCR result on any other address is the routing error `result_failed`. The OCR download itself goes to the same path and query on `OBJECT_STORE_S3_ENDPOINT`, with the signed host and port in the `Host` header. Required while downloads are on |
 | `OBJECT_STORE_S3_ACCESS_KEY` | empty                        | Access key of the store. The development compose file sets the local Floci key `admin` when unset |
 | `OBJECT_STORE_S3_SECRET_KEY` | empty                        | Secret key of the store. The development compose file sets the local Floci key `password` when unset |
+| `ASCEND_MODULES` | empty                                      | Switched-on modules. `web-download` turns file downloads on |
+| `DOWNLOAD_MAX_BYTES` | `104857600`                            | Largest downloaded file in bytes |
+| `RATE_LIMIT_DOWNLOAD` | `60/minute`                           | Rate limit of `web_download_file` and `POST /api/v2/web/downloads`, one budget for both |
+| `DOWNLOAD_SCAN_MODE` | `off`                                  | Malware scan of new downloads, `off` or `clamav` |
 
 Full settings reference in [docs/configuration.md](docs/configuration.md).
 
@@ -258,7 +271,7 @@ imported from [agent-standards](https://github.com/Lukk17/agent-standards). Copy
 [../../.agents/skills/ascend-web-hunter/](../../.agents/skills/ascend-web-hunter/) into your agent's skills folder
 (`.claude/skills/`, `.agents/skills/`, `.opencode/skills/`) and the agent picks it up automatically. The
 skill covers search, read, the session establish/status/clear endpoints, closing a NoVNC window by its `flow_id`,
-the `human_intervention_required` and `novnc_busy` problem bodies, and the captcha-solve-then-resume flow.
+the `human_intervention_required` and `novnc_busy` problem bodies, the captcha-solve-then-resume flow, and downloading and keeping a file.
 
 ---
 

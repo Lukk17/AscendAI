@@ -11,7 +11,7 @@ Pull page content through ascend-web-hunter, the web reading service of [AscendA
 | Task | Open |
 | --- | --- |
 | Probing the candidate base URLs before the first call | [references/base-url.md](references/base-url.md) |
-| The six endpoints, the tier table, and the response cases with their fields | [references/endpoints-and-responses.md](references/endpoints-and-responses.md) |
+| The agent-facing endpoints, the tier table, and the response cases with their fields | [references/endpoints-and-responses.md](references/endpoints-and-responses.md) |
 | Exact Bash and PowerShell commands for read, session and search, and the CAPTCHA hand-off | [references/calls-and-sessions.md](references/calls-and-sessions.md) |
 
 ---
@@ -54,7 +54,7 @@ Fail: every probe fails, and the page is read with the built-in web fetch as if 
 
 ### Rules
 
-1. Call only the six agent-facing endpoints: `GET /api/v1/web/search`, `POST /api/v2/web/read`, `session/establish`, `session/status` and `session/clear`, and `DELETE /api/v2/session/interventions/{flow_id}`. Blocklist, metrics and readiness endpoints are operator actions, never an agent's, and the crawl job, session import and intervention list endpoints are outside this skill.
+1. Call only the agent-facing endpoints: `GET /api/v1/web/search`, `POST /api/v2/web/read`, `session/establish`, `session/status` and `session/clear`, `DELETE /api/v2/session/interventions/{flow_id}`, and, when the operator turned downloads on, `POST /api/v2/web/downloads`, `GET /api/v2/web/downloads/{download_id}` and `POST /api/v2/web/downloads/{download_id}/keep`. Blocklist, metrics and readiness endpoints are operator actions, never an agent's, and the crawl job, session import and intervention list endpoints are outside this skill.
 2. Send `heavy_mode: true` and `include_links: true` on every read, narrowed with `link_filter` when only a subset matters. The plain HTTP tiers silently drop JavaScript-rendered content. Choose `link_filter` on the first read, because it is part of the read cache key and a second read with another filter runs the whole cascade again.
 3. Never send a `tier` field and never branch on a `mode` value, because the tier names changed and a removed name such as `3-flaresolverr` is refused with HTTP 400. Read `mode` only to report which tier answered.
 4. Give the client a timeout of about 150 seconds, and in PowerShell call `curl.exe` with the inner JSON quotes escaped.
@@ -62,6 +62,7 @@ Fail: every probe fails, and the page is read with the built-in web fetch as if 
 6. On a 428, show `vnc_url` as a clickable link with a short prompt and keep its `flow_id`, then poll `read` with the same body every 30 seconds, at most about five times, stopping early when the user says they are done. Never retry in a tight loop. When the user gives up, close the window with `DELETE /api/v2/session/interventions/{flow_id}` so its slot is free at once.
 7. Call `session/establish` first only for a login wall you already know about, never speculatively while a shown `vnc_url` awaits a solve. Check `session/status` before re-establishing, read its `last_window.outcome` to learn how the last window ended, and call `session/clear` when the user logs out or switches accounts.
 8. On a blocking site, search first and read the promising results rather than guessing a URL. Open-ended search goes to `research`.
+9. To get a file, find its direct link first (search, then read the page with `include_links` and a `link_filter` such as `.pdf`), then `POST /api/v2/web/downloads` with `url` and `expected_type`, and show the user `download_url`. A download is deleted 24 hours after its last download and the link lasts at most 24 hours, so keep it with `POST /api/v2/web/downloads/{download_id}/keep` when the user needs it longer. A 422 `not_a_file` means the link was a page, so read it and download the file link it names.
 
 ---
 
@@ -83,3 +84,4 @@ Fail: every probe fails, and the page is read with the built-in web fetch as if 
 - CAPTCHA and login walls handed to the user with `vnc_url`, then polled with a capped retry, and a window the user gave up on closed by its `flow_id`.
 - `session/establish` used only for a login wall you already know about.
 - Search run before read whenever the URL on a blocking site was not given to you, open-ended search left to `research`.
+- A file downloaded by its direct link with `expected_type`, its `download_url` shown to the user, and kept when the user needs it beyond 24 hours.

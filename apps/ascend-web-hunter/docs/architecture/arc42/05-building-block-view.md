@@ -101,3 +101,62 @@ graph TB
 | `URLValidator` | `src/validator/url_validator.py` | Wraps adblock `AdblockRules` for route filtering. The module-level `url_validator` singleton is shared by every `WebReader`; a refresh reassigns its `.rules` in place. |
 | `BlocklistLoader` | `src/config/blocklist_loader.py` | Loads the vendored blocklist from `BLOCKLIST_PATH`; `refresh()` downloads, validates, and atomically swaps the on-disk file and in-memory rules. |
 | `Settings` | `src/config/config.py` | Pydantic-settings class. Single `settings` singleton. Reads `.env` file or environment. |
+
+---
+
+### Level 2: the download block
+
+The `src/download/` block exists only while `ASCEND_MODULES` holds `web-download` (ADR-020). It reuses the extended
+`src/fetch/` and `src/storage/` blocks and the browser tiers of `src/reader/`.
+
+```mermaid
+graph TB
+    restdl["api/rest/download_endpoints.py<br/>/api/v2/web/downloads routes"]
+    mcpdl["api/mcp/mcp_server.py<br/>web_download_* tools"]
+    service["download/service.py<br/>DownloadService"]
+    downloader["download/downloader.py<br/>Downloader, steps 1 to 6"]
+    browserdl["download/browser_download.py<br/>step 5 browser download"]
+    sniff["download/sniffing.py and families.py<br/>family from the first bytes"]
+    scanner["download/scanner.py<br/>clamd INSTREAM"]
+    budget["download/budget.py<br/>monthly budget in Redis"]
+    store["download/download_store.py<br/>records, indexes, links"]
+    retention["download/retention.py<br/>retention sweep"]
+    startup["download/startup.py<br/>buckets, expiry rule, sweep start"]
+    fetch["fetch/byte_fetch.py<br/>stream_to_file, hash, first bytes check, deadline"]
+    objects["storage/object_store.py<br/>ObjectStore, signing client, copies, expiry rule id"]
+    reader["reader/web_reader.py<br/>session gate, browser tiers"]
+    tunnel["reader/pinned_tunnel.py<br/>download listener capped at DOWNLOAD_MAX_BYTES"]
+
+    restdl --> service
+    mcpdl --> service
+    service --> downloader
+    service --> store
+    downloader --> fetch
+    downloader --> reader
+    downloader --> browserdl
+    downloader --> sniff
+    downloader --> scanner
+    downloader --> budget
+    downloader --> store
+    browserdl --> tunnel
+    store --> objects
+    retention --> store
+    startup --> objects
+    startup --> retention
+```
+
+| Component | File | Responsibility |
+| :--- | :--- | :--- |
+| Download routes | `src/api/rest/download_endpoints.py` | The eight `/api/v2/web/downloads` routes, mounted only with the module on. `POST` takes the shared limit `RATE_LIMIT_DOWNLOAD`. |
+| Download tools | `src/api/mcp/mcp_server.py` | The eight `web_download_*` tools, registered only with the module on. The tenant comes from `_meta`. |
+| `DownloadService` | `src/download/service.py` | The operations both surfaces call. Every answer carries a freshly signed link. |
+| `Downloader` | `src/download/downloader.py` | The six steps of ADR-020 D6, the concurrency limit, the deadline, the store step and the final log line. |
+| Browser download | `src/download/browser_download.py` | Step 5: its own context with `accept_downloads=True`, the browser guard, the capped tunnel listener and the size watchdog. One at a time per process. |
+| Sniffing | `src/download/sniffing.py`, `src/download/families.py` | The family of a file from its first 64 KiB and from its zip directory, and the refused types. The file name rules live in `src/download/models.py`. |
+| Scanner | `src/download/scanner.py` | `off` or clamd `INSTREAM` over TCP, fail closed. |
+| Budget | `src/download/budget.py` | The monthly bytes of a tenant in Redis, rebuilt from the records when the counter is missing. |
+| `DownloadStore` | `src/download/download_store.py` | Records, contents, Redis indexes, deduplication, keep and delete in `DOWNLOAD_S3_BUCKET` and `DOWNLOAD_KEPT_S3_BUCKET`. |
+| Retention | `src/download/retention.py` | The sweep that deletes a download `DOWNLOAD_RETENTION_SECONDS` after its last download, under a Redis lock. |
+| Download startup | `src/download/startup.py`, `src/download/temp_files.py` | Temporary folder cleanup, both buckets, the expiry rule and the sweep task. |
+| Byte fetch | `src/fetch/byte_fetch.py` | `stream_to_file`, shared with the document routes: pinned redirect loop, SHA-256 while streaming, first bytes check, folder and total deadline, refusal results. |
+| Object store | `src/storage/object_store.py` | The one network S3 client, plus a signing-only client on `OBJECT_STORE_S3_PUBLIC_ENDPOINT`, server side copies inside and between buckets, and an expiry rule with a rule id argument. |

@@ -12,6 +12,21 @@ records it stored get no special handling and no migration. Cookie
 persistence itself is unchanged. The rest of this record is unchanged.
 See [ADR-018](ADR-018-flaresolverr-tier-removed.md).
 
+## Amendment, 2026-11-16 (owner decision 97)
+
+The key domain counts the private part of the Public Suffix List (`include_psl_private_domains=True`, in
+`registrable_site` of `src/session/site.py`), so two owners of one private suffix get two keys:
+`alice.github.io` and `bob.github.io` no longer share `github.io`. A session stored before this amendment under such
+an owner is no longer found and must be stored once more. The stored cookies are replayed per request with their
+domain, path and Secure flag, as ADR-012 records. The rest of this record is unchanged.
+
+## Amendment, 2026-11-17 (the flat session reader is removed)
+
+`CookieManager.get_session_data` and its flat cookie helper `_extract_flat_cookies` are removed, because nothing
+called them. The Decision and Related sections below name `get_session_data` as the reader of the curl tiers. Those
+tiers read the stored session through `cookie_manager.get_stored_cookies`, matched per request as ADR-012 records.
+The rest of this record is unchanged.
+
 ## Context
 
 Cloudflare clearance cookies (`cf_clearance`) are short-lived session tokens that prove a client has passed a
