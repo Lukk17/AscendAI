@@ -1,7 +1,7 @@
 # ascend-web-hunter: end-to-end capability tests
 
 Manual / AI-runnable e2e suite for the ascend-web-hunter module. Each test exercises **one capability** end-to-end
-against a live ascend-web-hunter container on port 7021. Assertions are observable behaviour only - HTTP status
+against a live ascend-web-hunter stack through its edge proxy `ascend-web-hunter-edge` on port 7021. Assertions are observable behaviour only - HTTP status
 codes, JSON response body shape and content, the MCP `tools/list` enumeration, and the MCP `tools/call` payload.
 ascend-web-hunter keeps no per-user state beyond a Redis-backed session cache keyed by URL / extraction context;
 the search path itself is stateless. Where a test needs reproducible upstream conditions, the reset step calls
@@ -110,7 +110,8 @@ the matching Bruno request file under that path. (The pre-existing ad-hoc reques
 flowchart LR
     Runner[AI runner or human] -->|copy template| Record[(runs/&lt;ts&gt;_N-&lt;feature&gt;-tasks.md)]
     Runner -->|bru run| Req[(Bruno request<br/>docs/api/request/AscendAI/web-hunter/testing/...)]
-    Req -->|HTTP REST or MCP POST /mcp| Wsx[ascend-web-hunter :7021]
+    Req -->|HTTP REST or MCP POST /mcp| Edge[ascend-web-hunter-edge :7021]
+    Edge -->|spread over the copies| Wsx[ascend-web-hunter copies :7021]
     Wsx -->|SearXNG / curl_cffi / Playwright| Up[(SearXNG :9020<br/>Public HTTPS)]
     Wsx -->|JSON response| Verify{Behaviour assertions}
     Verify -->|HTTP status<br/>JSON body shape<br/>title/url/content fields<br/>MCP tool names| Result[✅ / ❌]
@@ -168,7 +169,7 @@ pipeline plus an in-process blocklist. The execution constraints:
 | Domain-scoped Redis session key, no egress | 17 | Writes only `session:example.net:e2e-import`, seeded and removed by the test itself. Conflicts with tests 8 and 10 (both scan or write `example.net` session keys). Its own "No collateral damage" check compares a scan of `session:*` before and after the run, so it is meaningful only while no other spec writes or deletes a session key: not beside tests 3, 6, 7, 9, 12 or 22. Safe in parallel with everything else in the suite. |
 | Fake site tier memory and request log, no NoVNC flow | 18 | Writes `tier_memory:e2e-fake-site` and the fake site request log (its reset and every step 2 read empty the log with `POST /__reset`), and empties the service's read cache for `e2e-fake-site`. Its reset deletes `tier_memory:e2e-fake-site`, and its `session/clear` call also deletes `session:e2e-fake-site:default` if one exists. Opens no NoVNC flow. Not beside a spec that asserts on the fake site request log (13, 14, 15, 16) or reads the fake site's JavaScript-only page, not beside a spec whose fake site reads would lose their cached answer mid-run, and not beside spec 13 or 19, whose reads write the same `tier_memory:e2e-fake-site` key. |
 | NoVNC wall flows on the fake site | 19 | Each of its five wall rows answers 428 and opens a NoVNC flow under `e2e-fake-site:default`, drained before the next wall row. Its reset empties the service's read cache for `e2e-fake-site` with `session/clear`, which also deletes `session:e2e-fake-site:default` if one exists, and deletes `tier_memory:e2e-fake-site` and `novnc_window_result:e2e-fake-site:default`. Its reads write both keys again. Not beside spec 20 or any other spec that can answer a 428 (6, 7, 10, 11, 12, 22), not beside spec 18, which asserts on the same tier memory key, not beside spec 13, whose reads write that key, and not beside a spec whose fake site reads would lose their cached answer mid-run. Its metrics files go into a private `mktemp -d` directory, so two runs never share a file. |
-| Fills every NoVNC window slot, runs alone | 20 | Opens four windows on the fake site's `/turnstile-wall` under profiles `e2e-w1` to `e2e-w4`, sends a fifth read under `e2e-w5` that answers 409, and closes windows over REST and MCP. Its reset and cleanup delete `novnc_window_result:e2e-fake-site:e2e-w1` to `e2e-w4`, and its cleanup closes the windows step 7 left open. It fills every window slot, so it runs alone, with no other spec that can answer a 428 or open a window (6, 7, 10, 11, 12, 19, 22). Its metrics files go into a private `mktemp -d` directory, so two runs never share a file. |
+| Fills every NoVNC window slot, runs alone | 20 | Opens four windows on the fake site's `/turnstile-wall` under profiles `e2e-w1` to `e2e-w4`, sends a fifth read under `e2e-w5` that answers 409, and closes windows over REST and MCP. Its reset and cleanup delete `novnc_window_result:e2e-fake-site:e2e-w1` to `e2e-w4`, and its cleanup closes the windows step 7 left open. It fills every window slot, so it runs alone, with no other spec that can answer a 428 or open a window (6, 7, 10, 11, 12, 19, 22). Its metrics files go into a private `mktemp -d` directory, so two runs never share a file. Part B, "Two copies", runs after Part A: it recreates `ascend-web-hunter` and `ascend-web-hunter-edge` with two copies, opens one window under `e2e-x1`, empties the fake site request log, deletes the listing route rate limit windows of every caller, writes and deletes the crawl state of `e2e-crawl-a` and the downloads of `e2e-dl-a`, and recreates back to one copy in its cleanup, so no spec of any suite that calls ascend-web-hunter runs beside it. |
 | Reads only, no shared state | 21 | The platform contract reads `/health`, `/ready` and `/metrics` and answers problem bodies and refusals only. It writes no `session:*` key and no crawl, recipe or tier-memory key. Its errors-counter assertion depends on no other spec answering an unknown path, which none of the others do. Its `session_interventions` calls expect `active_flows` `0`, so not beside a spec that holds a NoVNC window open (6, 7, 10, 11, 12, 19, 20, 22). |
 | Human-in-the-loop, must run on the main session, restarts the service | 22 | A human logs in to their own LinkedIn account in the window the establish call opens, and the spec checks `last_window` reads `resolved`, the saved record holds `li_at` by name, the feed reads logged in before and after a restart of the ascend-web-hunter container, and a second login window ends with `already_authenticated`. It cannot be delegated to a fanned-out subagent whose output is never shown to the user. Mutates `session:linkedin.com:e2e-linkedin`, `novnc_window_result:linkedin.com:e2e-linkedin` and `tier_memory:linkedin.com`, and holds one NoVNC window slot while a window is open. Never beside spec 20, which fills every slot, never beside test 7, whose window closes cover `linkedin.com` and whose reset deletes `tier_memory:linkedin.com`, never beside tests 8, 10 or 17, whose `session:*` scans would see its key, and never beside any other spec, because its restart ends every open window and every read in flight. Runs alone, on a human's go. |
 | Downloads with tenant isolation, one NoVNC window | 23 | Mutates the downloads, kept files and `download_budget:*` keys of the tenants `e2e-dl-a` and `e2e-dl-b`, the session, tier memory and window result keys of `e2e-fake-site` with the profile `default`, and the fake site request log. Step 6 opens one NoVNC window and its cleanup waits for `active_flows` 0. Not beside 20 or 21 (windows), 13, 14, 15, 16 or 18 (request log), or 11, 13, 18 or 19 (the fake site keys). |
@@ -185,8 +186,9 @@ then test 14 alone in the quarantine lane, then test 7 (also browser tiers and P
 after test 6 because both read `wikipedia.org` and `toscrape.com`), then tests 3, 8, 17 and 10 one at a time (never
 together: a regression in test 10 would write `session:example.net:e2e-establish`, which would appear in the
 `session:*` scan test 8 compares before and after), with test 10 last of them, since its imported `example.net` login would appear in the `session:*` scans of tests 8
-and 17, and a repeat of itself must wait until its windows are closed. Then spec 20 alone and spec 19 alone,
-because each wall row of either spec opens a NoVNC flow, so neither runs beside any spec that can answer a 428.
+and 17, and a repeat of itself must wait until its windows are closed. Then spec 20 alone, Part A and then Part B,
+and spec 19 alone, because each wall row of either spec opens a NoVNC flow, so neither runs beside any spec that can
+answer a 428, and Part B recreates the service twice.
 Test 11 runs last of all, alone, and only on a
 human's go, because its human solve needs the main session and one NoVNC window slot. Spec 22 also runs alone, on
 the main session and on a human's go, before or after test 11 and never beside it.
@@ -197,8 +199,14 @@ delete their keys.
 
 ## Prerequisites before any test
 
-1. Docker compose stack up: the `ascend-scrapper` project group needs to be running - `ascend-web-hunter` and
-   `searxng` containers all healthy.
+1. Docker compose stack up: the `ascend-scrapper` project group needs to be running - `searxng`, the edge proxy
+   `ascend-web-hunter-edge` and every `ascend-web-hunter` copy healthy. `ascend-web-hunter` has no fixed container
+   name, so every command inside it names the compose service (`docker compose exec ascend-web-hunter ...`,
+   `docker compose cp`, `docker compose logs`), with `--index <n>` for one copy. Run against the main stack, such a
+   command needs no `-f` flag. On the scraping file alone (project `ascend-scrapper`) every one of them takes the path of
+   `compose.ascend-web-hunter.yaml` with `-f` right after `docker compose`, as its `up` does:
+   `-f compose.ascend-web-hunter.yaml` from the repository root, `-f ../../../../compose.ascend-web-hunter.yaml` from
+   `docs/api/request/AscendAI`.
 2. `curl -fsS http://127.0.0.1:7021/health` returns HTTP 200 with `status` `ok`, `service` `ascend-web-hunter` and a non-empty `version`.
 3. `curl -fsS "http://localhost:9020/search?q=test&format=html"` returns HTTP 200 with HTML content (proves SearXNG
    is reachable from the host).
@@ -228,11 +236,11 @@ curl -fsS http://127.0.0.1:7031/__requests
 The second command returns the request log (`{"requests":[]}` on a fresh start) and proves the runner reaches the fake site from the host. From inside `ascend-web-hunter` both names resolve to the same private address:
 
 ```powershell
-docker exec ascend-web-hunter getent hosts e2e-fake-site
+docker compose exec ascend-web-hunter getent hosts e2e-fake-site
 ```
 
 ```powershell
-docker exec ascend-web-hunter getent hosts e2e-fake-site-blocked
+docker compose exec ascend-web-hunter getent hosts e2e-fake-site-blocked
 ```
 
 6. Before the first spec that reads the fake site, recreate `ascend-web-hunter` once with the allow list value set in the
@@ -270,14 +278,16 @@ On the scraping file alone the middle block is:
 docker compose -f compose.ascend-web-hunter.yaml up -d ascend-web-hunter
 ```
 
-Then assert, in one of the two forms:
+Then assert, on the main stack, identical in bash and PowerShell:
 
 ```bash
-docker exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
+docker compose exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
 ```
 
-```powershell
-docker exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
+On the scraping file alone:
+
+```bash
+docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
 ```
 
 Expect exactly `e2e-fake-site`. Anything else stops the sweep as an environment failure, never a product failure.
@@ -296,10 +306,16 @@ On the scraping file alone:
 docker compose -f compose.ascend-web-hunter.yaml up -d ascend-web-hunter
 ```
 
-Then, on either project:
+Then, on the main stack:
 
 ```bash
-docker exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
+docker compose exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
+```
+
+On the scraping file alone:
+
+```bash
+docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
 ```
 
 The `printenv` prints nothing. Then remove the fake site:
@@ -373,7 +389,7 @@ Numbered by setup cost. Easiest first.
 | 17 | [testing/17-session-import-test.md](testing/17-session-import-test.md) | `POST /api/v2/web/session/import` stores an out-of-band Playwright `storage_state` under profile `e2e-import`, keeping only the URL domain cookies and dropping the rest. The import reads back `active` via `session/status` and clears via `session/clear`. A state holding only localStorage entries of the site's own origin is accepted too, and a state with neither site cookies nor site localStorage is refused with HTTP 400 `no_cookies_for_domain`. Redis-only, no egress. Runs after spec 8 and before spec 10. |
 | 18 | [testing/18-tier-ladder-and-guard-test.md](testing/18-tier-ladder-and-guard-test.md) | Tier ladder guard and tier memory on the shared fake site, no model. Reads under the blocked name answer HTTP 400 `unsafe_uri` on every read tier before any fetch (REST and the MCP `web_read` refusal). A redirect, a subresource and a script navigation toward the blocked name are contained. The patched tiers serve under their own names. The JavaScript-only page warms `tier_memory` and the second read reuses the tier. Writes only `tier_memory:e2e-fake-site`, safe beside every spec that does not read the fake site's JavaScript-only page. |
 | 19 | [testing/19-challenge-verdicts-test.md](testing/19-challenge-verdicts-test.md) | Challenge verdicts on the shared fake site, no model. Five wall pages (own-captcha, login, vendor script, definitive header, oversized) answer HTTP 428 with the gated intervention type and a non-empty `vnc_url`. Five content pages answer HTTP 200 `success` with their canaries. `/metrics` grows the wall verdict and the content verdict. Each wall row opens a NoVNC flow, so it runs alone after the concurrent-intervention spec of `open-several-novnc-windows-at-once`, beside no spec that can answer a 428. |
-| 20 | [testing/20-concurrent-interventions-test.md](testing/20-concurrent-interventions-test.md) | Concurrent NoVNC windows on the shared fake site's thin turnstile wall page, no model. Reads under profiles `e2e-w1` to `e2e-w4` answer HTTP 428 with four distinct `flow_id` values and four distinct `window.slot` values inside the `NOVNC_DISPLAY_SIZE` display. The REST listing and the MCP `session_interventions` tool report the same four flows. A fifth read under `e2e-w5` answers HTTP 409 `novnc_busy` with `holder_url`. A rejoin under `e2e-w2` answers HTTP 428 `joined` with the same `flow_id`. `/metrics` grows `novnc_active_flows`, `human_intervention_total{joined="true"}` and `novnc_flow_busy_total`. Then `DELETE /api/v2/session/interventions/{flow_id}` frees one slot with HTTP 204, a second DELETE of the same flow answers HTTP 404 `flow_not_found`, the MCP `session_cancel_intervention` tool does the same, and the session status of a closed window reads `last_window.outcome="cancelled"`. The cleanup closes the last two flows, leaving `active_flows` 0 and no session key behind. Fills every window slot, so it runs alone after spec 10, beside no spec that can answer a 428. |
+| 20 | [testing/20-concurrent-interventions-test.md](testing/20-concurrent-interventions-test.md) | Concurrent NoVNC windows on the shared fake site's thin turnstile wall page, no model. Reads under profiles `e2e-w1` to `e2e-w4` answer HTTP 428 with four distinct `flow_id` values and four distinct `window.slot` values inside the `NOVNC_DISPLAY_SIZE` display. The REST listing and the MCP `session_interventions` tool report the same four flows. A fifth read under `e2e-w5` answers HTTP 409 `novnc_busy` with `holder_url`. A rejoin under `e2e-w2` answers HTTP 428 `joined` with the same `flow_id`. `/metrics` grows `novnc_active_flows`, `human_intervention_total{joined="true"}` and `novnc_flow_busy_total`. Then `DELETE /api/v2/session/interventions/{flow_id}` frees one slot with HTTP 204, a second DELETE of the same flow answers HTTP 404 `flow_not_found`, the MCP `session_cancel_intervention` tool does the same, and the session status of a closed window reads `last_window.outcome="cancelled"`. The cleanup closes the last two flows, leaving `active_flows` 0 and no session key behind. Part B, "Two copies", then recreates the service with two copies behind the edge proxy and proves stateless MCP spread over both copies, one shared rate limit window in Redis, one NoVNC flow joined from the other copy with the proxy serving each copy's desktop by its host name and refusing any other name with 404, a read cache purge that reaches the other copy, a crawl whose pages each copy fetches once, one retention lock between the copies (only while downloads are on), a forged `X-Forwarded-For` header the proxy replaces, and no API on the proxy's tunnel listener, and recreates back to one copy. Fills every window slot and recreates the service, so it runs alone after spec 10, beside no spec that can answer a 428. |
 | 21 | [testing/21-platform-contract-test.md](testing/21-platform-contract-test.md) | The shared platform contract holds end to end: health and readiness bodies, the 404, 405 and 400 problem bodies, the `traceparent` and `x-request-id` echo, the security headers, the errors counter that grows by one, and the MCP runtime checks: a stateless `initialize` for 2025-06-18 and 2025-11-25 with no `mcp-session-id`, a `session_interventions` tool call in the session and sessionless forms, the foreign `Host` and `Origin` refusals, the 5 MiB body 413, one refused tool call, and the REST `unsafe_uri` refusals (the metadata address, a URL with user info and the blocked name). Every request is refused or reads only, so no `session:*` key is written. |
 | 22 | [testing/22-human-login-reuse-test.md](testing/22-human-login-reuse-test.md) | Human login with save and reuse on LinkedIn. The establish call for `https://www.linkedin.com/feed/` and profile `e2e-linkedin` opens a window, a human logs in to their own account in it, including any security check, and the session status then reads `last_window.outcome="resolved"`. The saved record holds the `li_at` cookie, checked by name only. The feed read with `include_links` answers HTTP 200 `success` with member profile links (`linkedin.com/in/`) and no sign-in, sign-up wall or security check link, before and after a restart of the ascend-web-hunter container, with no 428 and no window. A second login window ends at once with `already_authenticated`. The runner never sees the password and never prints a cookie value. LinkedIn's User Agreement forbids automated access, so the spec reads only the feed twice and a second account is safer. Runs alone, main session only, on a human's go. |
 | 23 | [testing/23-downloads-test.md](testing/23-downloads-test.md) | File downloads on the shared fake site for the tenants `e2e-dl-a` and `e2e-dl-b`: the canary PDF stored with HTTP 201, `fetch_path` `direct` and the budget counted, the signed link answering the same bytes, deduplication by content for the same tenant only, the tenant isolation 404, a redirect to the blocked name refused with `unsafe_uri`, a walled file answering HTTP 428 with a `vnc_url`, and keep, kept list, kept link and kept delete. |

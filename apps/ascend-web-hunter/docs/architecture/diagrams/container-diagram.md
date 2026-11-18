@@ -12,7 +12,7 @@ graph TB
     Agent["ascend-agent<br/>(Spring Boot, Java 21)<br/>:9917"]
     Human["Human operator<br/>(browser / VNC client)"]
 
-    subgraph "ascend-web-hunter service - :7021"
+    subgraph "ascend-web-hunter service, WEB_HUNTER_REPLICAS copies - :7021"
         REST["REST surface<br/>GET /api/v1/web/search<br/>POST /api/v2/web/read"]
         MCP["MCP surface<br/>POST /mcp<br/>(web_search, web_read tools)"]
         WR["WebReader<br/>(strategy orchestrator)"]
@@ -29,9 +29,13 @@ graph TB
         SearxClient["SearxngClient"]
     end
 
-    subgraph "External services (ascend-scrapper network)"
+    subgraph "External services (ascend-scrapper default network)"
         SearXNG["SearXNG<br/>(:9020)"]
-        Ngrok["Ngrok tunnel"]
+    end
+
+    subgraph "Network web-hunter-edge (the copies join it too)"
+        Edge["ascend-web-hunter-edge<br/>(Caddy edge proxy)<br/>:7021 published, :7900 for Ngrok"]
+        Ngrok["Ngrok tunnel<br/>(agent API :4040)"]
     end
 
     Redis["Redis<br/>(:6379)"]
@@ -60,8 +64,18 @@ graph TB
     S6 --> CookieMgr
     CookieMgr -->|"SETEX / GET"| Redis
     S6 -->|"428 + VNC URL"| Human
+    S6 -->|"tunnel address, :4040"| Ngrok
     Ngrok -->|"tunnel"| Human
+    Ngrok -->|"to :7900"| Edge
+    Human -->|"/novnc/host name/"| Edge
+    Edge -->|"REST and MCP, round robin"| REST
+    Edge -->|"REST and MCP, round robin"| MCP
 ```
+
+Host callers reach every copy through the edge proxy, and the agent reaches them directly by the compose service name
+(see [ADR-021](../decisions/ADR-021-several-containers-behind-an-edge-proxy.md)). The edge proxy and Ngrok are on the
+network `web-hunter-edge` only, which the copies join beside the default network, so only the copies and the edge proxy
+reach the Ngrok agent API on port 4040 (ADR-021 D9).
 
 ascend-web-hunter has no database. The only persistent state is session cookies in Redis, which expire after
 2 hours. See [ADR-002](../decisions/ADR-002-cloudflare-cookie-persistence-redis.md).

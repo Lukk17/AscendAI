@@ -3,9 +3,9 @@
 ### Requirement: A command inside a service with several copies names the compose service
 
 A spec, template, README step or permission allowlist entry that runs a command inside ascend-web-hunter, or reads its
-logs, SHALL use the compose form (`docker compose exec`, `docker compose cp`, `docker compose logs`, `docker compose ps`)
-with the service name `ascend-web-hunter`, and `--index <n>` when it must reach one copy, never a container name. Every
-such command SHALL run against the main compose file with no `-f` flag.
+logs, SHALL use the compose form (`docker compose exec`, `cp`, `logs` or `ps`) with the service name `ascend-web-hunter`,
+and `--index <n>` for one copy, never a container name. It SHALL name no `-f` flag, except a `-f` that names
+`compose.ascend-web-hunter.yaml` by its path from the current folder while the scraping file runs alone.
 
 #### Scenario: A reviewer searches the suites
 
@@ -17,3 +17,10 @@ such command SHALL run against the main compose file with no `-f` flag.
 
 - **WHEN** a step must act on the second of two copies
 - **THEN** it uses `docker compose exec --index 2 ascend-web-hunter <command>`
+
+#### Scenario: The scraping file runs alone
+
+- **WHEN** a step runs a command inside ascend-web-hunter while only the project `ascend-scrapper` is up
+- **THEN** from the repository root it uses `docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter <command>`
+- **AND** from another folder the `-f` names the same file by its path from that folder, such as
+  `-f ../../../../compose.ascend-web-hunter.yaml` inside the Bruno collection root

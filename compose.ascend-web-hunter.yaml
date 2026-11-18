@@ -154,9 +154,9 @@ services:
     logging: *default-logging
     environment:
       - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN}
-    command: "http ascend-web-hunter:7900"
+    command: "http ascend-web-hunter-edge:7900 ${NGROK_DOMAIN:+--url https://${NGROK_DOMAIN}}"
     depends_on:
-      - ascend-web-hunter
+      - ascend-web-hunter-edge
     deploy:
       resources:
         limits:
@@ -166,7 +166,7 @@ services:
           cpus: "0.05"
           memory: 64M
     networks:
-      default:
+      web-hunter-edge:
         aliases:
           - ngrok-ascend-web-hunter
 
@@ -177,12 +177,8 @@ services:
       additional_contexts:
         ascend-python-common: ./libs/ascend-python-common
     image: ascend-ai-ascend-web-hunter:latest
-    container_name: ascend-web-hunter
-    hostname: ascend-web-hunter
     restart: unless-stopped
     logging: *default-logging
-    ports:
-      - "${WEB_HUNTER_HOST_PORT:-7021}:${WEB_HUNTER_API_PORT:-7021}"
     extra_hosts:
       # Docker Desktop injects this name; Docker Engine on Linux does not.
       # REDIS_URL below depends on it resolving to the container host.
@@ -191,6 +187,7 @@ services:
       - SEARXNG_BASE_URL=http://searxng:8080
       - API_HOST=${API_HOST:-0.0.0.0}
       - API_PORT=${WEB_HUNTER_API_PORT:-7021}
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-*}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - LOG_FORMAT=${LOG_FORMAT:-json}
       - RATE_LIMIT_DEFAULT=${WEB_HUNTER_RATE_LIMIT_DEFAULT:-1200/minute}
@@ -338,9 +335,6 @@ services:
       - NOVNC_FLOW_SWEEP_INTERVAL_SECONDS=${NOVNC_FLOW_SWEEP_INTERVAL_SECONDS:-30.0}
       - NOVNC_FLOW_CANCEL_GRACE_SECONDS=${NOVNC_FLOW_CANCEL_GRACE_SECONDS:-10.0}
       - NOVNC_BUSY_RETRY_AFTER_SECONDS=${NOVNC_BUSY_RETRY_AFTER_SECONDS:-30}
-      # Optional here: unset means the NoVNC desktop accepts any client and the
-      # container logs a warning at boot. Port 7900 is not published locally,
-      # so only the ngrok tunnel can reach it. It is optional in the homelab bundle too.
       - VNC_PASSWORD=${VNC_PASSWORD:-}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       - OTEL_SERVICE_NAME=ascend-web-hunter
@@ -354,6 +348,7 @@ services:
       timeout: 5s
       retries: 3
     deploy:
+      replicas: ${WEB_HUNTER_REPLICAS:-1}
       resources:
         # /dev/shm is charged to this container's memory cgroup, so shm_size
         # above consumes part of this ceiling. 4G leaves ~2G of working set
@@ -369,9 +364,61 @@ services:
         aliases:
           - ascend-web-hunter
       clamav-scan: {}
+      web-hunter-edge: {}
+
+  ascend-web-hunter-edge:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:${WEB_HUNTER_HOST_PORT:-7021}:${WEB_HUNTER_API_PORT:-7021}"
+    environment:
+      - WEB_HUNTER_API_PORT=${WEB_HUNTER_API_PORT:-7021}
+      - WEB_HUNTER_EDGE_DNS_REFRESH_SECONDS=${WEB_HUNTER_EDGE_DNS_REFRESH_SECONDS:-5}
+      - WEB_HUNTER_EDGE_TRY_DURATION_SECONDS=${WEB_HUNTER_EDGE_TRY_DURATION_SECONDS:-5}
+      - WEB_HUNTER_EDGE_STREAM_TIMEOUT_SECONDS=${WEB_HUNTER_EDGE_STREAM_TIMEOUT_SECONDS:-900}
+      - WEB_HUNTER_EDGE_READ_HEADER_TIMEOUT_SECONDS=${WEB_HUNTER_EDGE_READ_HEADER_TIMEOUT_SECONDS:-10}
+    volumes:
+      - ./infra/web-hunter-edge/Caddyfile:/etc/caddy/Caddyfile:ro
+    dns_search: .
+    dns_opt:
+      - ndots:1
+    read_only: true
+    tmpfs:
+      - /data
+      - /config
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      ascend-web-hunter:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${WEB_HUNTER_API_PORT:-7021}/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+          pids: 64
+        reservations:
+          cpus: "0.05"
+          memory: 32M
+    networks:
+      web-hunter-edge:
+        aliases:
+          - ascend-web-hunter-edge
 
 networks:
   clamav-scan: {}
+  web-hunter-edge: {}
 
 configs:
   clamd-conf:

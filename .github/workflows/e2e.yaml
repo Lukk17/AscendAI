@@ -238,8 +238,8 @@ jobs:
       - name: Generate ephemeral SEARXNG_SECRET
         run: echo "SEARXNG_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
-      - name: Build and start searxng, ascend-web-hunter
-        run: docker compose up -d --build --wait searxng ascend-web-hunter
+      - name: Build and start searxng, ascend-web-hunter, ascend-web-hunter-edge
+        run: docker compose up -d --build --wait searxng ascend-web-hunter ascend-web-hunter-edge
 
       - name: Install Bruno CLI
         run: npm install -g @usebruno/cli
@@ -294,8 +294,8 @@ jobs:
 
           # Seed the saucedemo session. The harness is not in the image, so
           # copy it in, then run it inside the container.
-          docker cp ../../../../apps/ascend-web-hunter/e2e/harness/seed_authenticated_session.py ascend-web-hunter:/tmp/seed.py
-          docker exec -e PYTHONPATH=/app -w /app ascend-web-hunter python /tmp/seed.py
+          docker compose cp ../../../../apps/ascend-web-hunter/e2e/harness/seed_authenticated_session.py ascend-web-hunter:/tmp/seed.py
+          docker compose exec -T -e PYTHONPATH=/app -w /app ascend-web-hunter python /tmp/seed.py
 
           # Call 2 reads the same page again after the seeded login.
           bru run "web-hunter/testing/auth-read-secure.yml" --env ascend-local
@@ -325,7 +325,7 @@ jobs:
 
       - name: Dump ascend-web-hunter logs on failure
         if: failure()
-        run: docker logs ascend-web-hunter
+        run: docker compose logs ascend-web-hunter ascend-web-hunter-edge
 
   ascend-memory:
     name: e2e / ascend-memory (2 of 6 free specs)

@@ -78,7 +78,7 @@ environment, not from the repository `.env` file. Compose sets `EXTRACTION_LLM_A
 is set, never its value. It is identical in PowerShell and Unix shells.
 
 ```bash
-docker exec ascend-web-hunter sh -c 'echo "$EXTRACTION_LLM_BASE_URL $EXTRACTION_LLM_MODEL"; [ -n "$EXTRACTION_LLM_API_KEY" ] && echo key-set || echo key-empty'
+docker compose exec ascend-web-hunter sh -c 'echo "$EXTRACTION_LLM_BASE_URL $EXTRACTION_LLM_MODEL"; [ -n "$EXTRACTION_LLM_API_KEY" ] && echo key-set || echo key-empty'
 ```
 
 Expect `https://api.minimax.io/v1 MiniMax-M2.7` and `key-set`. On `key-empty` every schema read answers HTTP

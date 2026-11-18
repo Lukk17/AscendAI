@@ -13,8 +13,9 @@ The stack is split across two project files:
   so a single `docker compose up` from the repo root brings up the full stack (merged into the `ascend-ai` project;
   one group in Docker Desktop).
 - [compose.ascend-web-hunter.yaml](../compose.ascend-web-hunter.yaml). Project `ascend-scrapper`.
-  Web-scraping stack (`searxng`, `ascend-web-hunter`, `ngrok-ascend-web-hunter`, plus `redis` under the `redis` profile), pulled in by the
-  main file's `include:`.
+  Web-scraping stack (`searxng`, `ascend-web-hunter` as `WEB_HUNTER_REPLICAS` copies with no fixed container name, the edge
+  proxy `ascend-web-hunter-edge` that publishes port 7021, `ngrok-ascend-web-hunter`, plus `redis` under the `redis` profile and
+  `clamav` under the `clamav` profile), pulled in by the main file's `include:`.
 - [compose.ascend-web-hunter.platform.yaml](../compose.ascend-web-hunter.platform.yaml). Not a project. The main file's
   `include:` merges it over the scraping file to point `ascend-web-hunter` at the platform's `otel-collector`. Run
   alone, the scraping file leaves `OTEL_EXPORTER_OTLP_ENDPOINT` empty and exports no telemetry.

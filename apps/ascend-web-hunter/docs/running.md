@@ -117,11 +117,15 @@ Run the container standalone. SearXNG publishes its port on `127.0.0.1` only, so
 standalone container never reaches it through the host gateway. Join the network of the running stack
 (`ascend-ai_default` for the main stack, `ascend-scrapper_default` for the scraping file alone) and call SearXNG
 by name. The host's Redis is reached through `host.docker.internal` with the host gateway mapping
-(`redis://redis:6379/0` instead when the bundled Redis of the scraping file runs). Remove the compose container
-of the same name and port first, also before the IDE run configuration starts:
+(`redis://redis:6379/0` instead when the bundled Redis of the scraping file runs). This container, and the IDE run
+configuration `ascend-web-hunter Run` (`apps/ascend-web-hunter/.run/ascend-web-hunter Run.run.xml`), which starts the same
+kind of container, run outside compose with the container name `ascend-web-hunter` and host port 7021. On the stack
+network that name joins the compose service name the edge proxy looks up, so the proxy would send requests to it, and
+host port 7021 is already published by the edge proxy `ascend-web-hunter-edge`. Stop the compose copies and the edge
+proxy first, from the repository root:
 
 ```bash
-docker compose rm -sf ascend-web-hunter
+docker compose stop ascend-web-hunter ascend-web-hunter-edge
 ```
 
 ```bash
@@ -132,12 +136,13 @@ Publishing is done by the [Release workflow](../../../.github/workflows/README.m
 multi-arch and pushes `v<version>` and `latest` to both `lukk17/ascend-ai-ascend-web-hunter` and
 `ghcr.io/lukk17/ascend-ai-ascend-web-hunter`. The version comes from `[project].version` in `pyproject.toml`.
 
-The Compose-orchestrated path (recommended) brings up SearXNG and the Ngrok bridge in one shot. Run it
-from the repository root so it goes into the `ascend-ai` project rather than creating a second project that fights over
-the same container names:
+The Compose-orchestrated path (recommended) brings up SearXNG, the service, its edge proxy and the Ngrok bridge in
+one shot. Run it from the repository root so it goes into the `ascend-ai` project rather than creating a second project
+that fights over the same container names and ports. Port 7021 of the host then belongs to the edge proxy
+`ascend-web-hunter-edge`, which spreads requests over the `WEB_HUNTER_REPLICAS` copies of the service (default 1):
 
 ```bash
-docker compose up -d --build searxng ascend-web-hunter ngrok-ascend-web-hunter
+docker compose up -d --build searxng ascend-web-hunter ascend-web-hunter-edge ngrok-ascend-web-hunter
 ```
 
 Redis is not part of that stack. It has to be running separately on port 6379, which is what `REDIS_URL` points at.

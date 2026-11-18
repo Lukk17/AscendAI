@@ -131,7 +131,13 @@ be run on its own.
     a rejoin under `e2e-w2` answers HTTP 428 `joined`, `DELETE /api/v2/session/interventions/{flow_id}` and the
     MCP `session_cancel_intervention` tool each free one slot, a second close of the same flow answers
     `flow_not_found`, and the cleanup closes the last flows, leaving `active_flows` 0 with no session key left
-    behind. Fills every window slot, so it runs alone after spec 10, beside no spec that can answer a 428.
+    behind. Part B, "Two copies", runs after Part A against two copies behind the edge proxy: stateless MCP
+    spread over both copies, one rate limit window in Redis for the caller, one NoVNC flow joined from the other
+    copy and reached through the proxy by the copy's host name, a read cache purge that reaches the other copy, a
+    crawl whose pages are fetched once, one retention lock between the copies while downloads are on, a forged
+    `X-Forwarded-For` header the proxy replaces, and no API on the proxy's tunnel listener. It starts
+    and ends with one owner-approved recreate each. Fills every window slot and recreates the service, so it runs
+    alone after spec 10, beside no spec that can answer a 428.
 21. [21-platform-contract-test.md](21-platform-contract-test.md). The shared platform contract: health, readiness,
     the problem bodies, the errors counter, security headers, the MCP `initialize` plus refusal, and the REST
     `unsafe_uri` refusals. Reads and refusals only, no `session:*` key, safe beside every spec.
@@ -152,7 +158,7 @@ be run on its own.
 Pass criteria are observable behaviour only. HTTP status, JSON response body content (array length, field
 presence and value patterns), MCP tool registry contents. Logs are diagnostic, not authoritative. Log lines drift
 across versions and aren't visible from every runner's shell. If a behaviour assertion fails, a tail of the
-ascend-web-hunter log (or `docker logs ascend-web-hunter`) is the next diagnostic step, but not a pass criterion.
+ascend-web-hunter log (or `docker compose logs ascend-web-hunter`, which covers every copy) is the next diagnostic step, but not a pass criterion.
 
 Deterministic first: a behaviour checkable by HTTP status, response body, or persisted state (Redis, the object store,
 Postgres, Qdrant, the fake site request log) is checked by a Bruno request with its assertions inside the request file,

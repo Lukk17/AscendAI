@@ -329,13 +329,13 @@ Bruno collection root `docs/api/request/AscendAI`, the working directory the Run
 PowerShell:
 
 ```powershell
-Get-Content -Raw ../../../../apps/ascend-web-hunter/e2e/harness/seed_authenticated_session.py | docker exec -i -e PYTHONPATH=/app -w /app ascend-web-hunter python -
+Get-Content -Raw ../../../../apps/ascend-web-hunter/e2e/harness/seed_authenticated_session.py | docker compose exec -T -e PYTHONPATH=/app -w /app ascend-web-hunter python -
 ```
 
 Unix:
 
 ```bash
-docker exec -i -e PYTHONPATH=/app -w /app ascend-web-hunter python - < ../../../../apps/ascend-web-hunter/e2e/harness/seed_authenticated_session.py
+docker compose exec -T -e PYTHONPATH=/app -w /app ascend-web-hunter python - < ../../../../apps/ascend-web-hunter/e2e/harness/seed_authenticated_session.py
 ```
 
 Expect the line `[seed] saucedemo: session seeded under profile 'e2e'.`

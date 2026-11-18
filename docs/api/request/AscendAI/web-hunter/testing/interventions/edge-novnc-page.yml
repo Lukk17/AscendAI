@@ -1,0 +1,29 @@
+info:
+  name: edge-novnc-page
+  type: http
+  seq: 67
+
+http:
+  method: GET
+  url: "{{protocol}}://{{baseUrl}}:7021/novnc/{{novncHost}}/vnc.html"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("novncHost was passed with --env-var as a copy host name", function () {
+            expect(bru.getEnvVar("novncHost")).to.match(/^[0-9a-f]{12}$/);
+        });
+        test("Status code is 200", function () {
+            expect(res.getStatus()).to.equal(200);
+        });
+        test("the edge proxy served the noVNC page of that copy", function () {
+            expect(String(res.getBody())).to.contain("noVNC");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: false
+  maxRedirects: 0

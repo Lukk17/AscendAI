@@ -62,6 +62,8 @@ The object store, on host port `4566`, publishes no Prometheus metrics on any pa
 
 Every scrape job sets a `service` label (e.g. `service="ascend-ai-agent"`), which is what the dashboards filter on.
 
+The six application jobs find their targets through DNS service discovery (`dns_sd_configs` of type `A`) on the compose service name, so every running copy of a service is its own target with its own `instance` label. ascend-web-hunter runs as `WEB_HUNTER_REPLICAS` copies behind the edge proxy `ascend-web-hunter-edge`, and Prometheus scrapes each copy directly on port 7021, never through the proxy. A copy that is added or removed appears in or leaves the target list at the next DNS refresh.
+
 #### OTLP log shipping
 
 The OpenTelemetry collector ([otel-collector/otel-collector-config.yaml](otel-collector/otel-collector-config.yaml)) watches the Docker socket and starts one `filelog` receiver per running container of the six application services, matched on the compose label `com.docker.compose.service` and one port per service. Each receiver reads that container's `json-file` log and sets the resource attributes `service` (the compose service name), `source` (`docker`) and `container_name`, then ships the batch to Loki over OTLP HTTP. Loki indexes `service` and `source` (see `otlp_config` in [loki/loki-config.yaml](loki/loki-config.yaml)), so `{service="<compose service>", source="docker"}` selects a service's logs, and every other attribute stays structured metadata.

@@ -45,7 +45,7 @@ docker compose up -d --build --force-recreate ascend-web-hunter
 Tail the logs:
 
 ```bash
-docker logs --tail 80 -f ascend-web-hunter
+docker compose logs --tail 80 -f ascend-web-hunter
 ```
 
 Hit the health endpoint to verify:
@@ -55,6 +55,34 @@ curl http://localhost:7021/health
 ```
 
 Local development without Docker is in [docs/running.md](docs/running.md).
+
+#### Several copies
+
+The service runs as `WEB_HUNTER_REPLICAS` copies (default 1) behind the edge proxy `ascend-web-hunter-edge`, the one
+published port 7021. The proxy spreads requests over the copies and routes `/novnc/<host name>/` to the desktop of the
+copy that opened a window. The agent reaches every copy by the service name. To run two copies, set these two lines in
+the root `.env`, because several copies need the NoVNC address of the proxy:
+
+```text
+WEB_HUNTER_REPLICAS=2
+NOVNC_PUBLIC_URL=http://127.0.0.1:7021
+```
+
+Then recreate the service and the proxy, the same command in PowerShell and Unix shells:
+
+```bash
+docker compose up -d ascend-web-hunter ascend-web-hunter-edge
+```
+
+Check that every copy is healthy:
+
+```bash
+docker compose ps ascend-web-hunter
+```
+
+Each copy adds its own memory limit. A copy that stops does not drain: calls already running on it fail, and new calls go
+to the other copies. Why and how is in
+[ADR-021](docs/architecture/decisions/ADR-021-several-containers-behind-an-edge-proxy.md).
 
 ---
 
@@ -173,7 +201,7 @@ and `.env`. The most-used variables:
 | `REDIS_URL`          | `redis://127.0.0.1:6379/0`         | Redis for cookie persistence                         |
 | `READ_TOTAL_BUDGET`  | `90.0`                             | Wall-clock cap across the strategy chain (seconds)   |
 | `PLAYWRIGHT_HEADLESS`| `false`                            | Headless Chromium; flip to `true` in CI / no X       |
-| `PUBLIC_VNC_URL`     | `http://localhost:7900`            | NoVNC URL (or `http://ngrok:4040/api/tunnels`)       |
+| `PUBLIC_VNC_URL`     | `http://localhost:7900`            | NoVNC URL (or `http://ngrok-ascend-web-hunter:4040/api/tunnels`) |
 | `NOVNC_TIMEOUT_SECONDS` | `600`                           | NoVNC monitor task lifetime                          |
 | `NOVNC_MAX_CONCURRENT_FLOWS` | `4`                      | Maximum concurrent intervention windows per container |
 | `NOVNC_DISPLAY_SIZE` | `1920x1080`                      | Shared Xvfb display size, read by Xvfb and the service |

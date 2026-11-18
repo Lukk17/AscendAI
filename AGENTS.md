@@ -186,7 +186,7 @@ Compose is split into two project files. The second is reached only through the 
 
 The main file's `include:` also merges `compose.ascend-web-hunter.platform.yaml` over the scraping file. It only points `ascend-web-hunter` at the platform's `otel-collector`, so the scraping file alone exports no telemetry, and a value of `OTEL_EXPORTER_OTLP_ENDPOINT` in `.env` wins in both projects.
 
-Both files use the same three fixed container names, `searxng`, `ascend-web-hunter` and `ngrok-ascend-web-hunter`, so only one of the two projects runs at a time: the main stack (project `ascend-ai`, which already includes the scraping file) or the scraping file alone (project `ascend-scrapper`). Switching means `docker compose down` on the project you leave, which removes its containers. `stop` is not enough, because a stopped container still holds its name and the other project then refuses to create its containers with a name conflict. Running the scraping file alone on a host without its own Redis also needs `COMPOSE_PROFILES=redis` and `REDIS_URL=redis://redis:6379/0` in `.env`, which `.env.example` documents as commented-out lines. To leave the main stack and start the scraping stack alone, from the repo root:
+Both projects create the same containers with fixed names, `searxng` and `ngrok-ascend-web-hunter`, plus `ascend-scrapper-redis` and `clamav` while their profiles are on, and both publish the host ports 7021 (the edge proxy `ascend-web-hunter-edge`) and 9020 (SearXNG). `ascend-web-hunter` itself has no fixed container name: it runs as `WEB_HUNTER_REPLICAS` copies (default 1) of one compose service, and a command inside it names the service, for example `docker compose exec ascend-web-hunter <command>`, never a container. So only one of the two projects runs at a time: the main stack (project `ascend-ai`, which already includes the scraping file) or the scraping file alone (project `ascend-scrapper`). Switching means `docker compose down` on the project you leave, which removes its containers. `stop` is not enough, because a stopped container still holds its name and the other project then refuses to create its containers with a name conflict. Running the scraping file alone on a host without its own Redis also needs `COMPOSE_PROFILES=redis` and `REDIS_URL=redis://redis:6379/0` in `.env`, which `.env.example` documents as commented-out lines. To leave the main stack and start the scraping stack alone, from the repo root:
 
 ```bash
 docker compose down
@@ -226,8 +226,9 @@ A third, separate artifact exists for deploying the web-search stack to a machin
 | Service | Port | Purpose |
 |---|---|---|
 | SearXNG | 9020 (bound to 127.0.0.1) | Privacy-respecting meta search engine |
-| ascend-web-hunter | 7021 | Web search & scraping MCP |
-| ngrok-ascend-web-hunter | - | Ngrok tunnel for NoVNC CAPTCHA intervention |
+| ascend-web-hunter-edge | 7021 (bound to 127.0.0.1) | Edge proxy, the entry point of every ascend-web-hunter copy and the router of each NoVNC window to its copy |
+| ascend-web-hunter | - (7021 inside the stack) | Web search & scraping MCP, `WEB_HUNTER_REPLICAS` copies (default 1), no published port |
+| ngrok-ascend-web-hunter | - | Ngrok tunnel for NoVNC CAPTCHA intervention, pointed at the NoVNC listener of the edge proxy |
 | clamav | - | Optional malware scanner of file downloads, started only while `COMPOSE_PROFILES` holds `clamav` next to `web-download` |
 
 ## How to Build and Run

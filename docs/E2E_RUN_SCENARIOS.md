@@ -41,11 +41,14 @@ Before running any end-to-end test, ask which scenario or which service suite fr
 
 ## Compose projects and the shared container names
 
-Both compose files declare the same three container names: `searxng`, `ascend-web-hunter`, and
-`ngrok-ascend-web-hunter`. [compose.yaml](../compose.yaml) (project `ascend-ai`) pulls in
-[compose.ascend-web-hunter.yaml](../compose.ascend-web-hunter.yaml) via `include:`, so the full stack already
-contains those three containers. Running the scraping file as its own project (`ascend-scrapper`) at the same time
-fails on a name conflict, so only one of the two projects is ever up. Switching means `docker compose down` on the
+Both compose projects create the same containers with fixed names, `searxng` and `ngrok-ascend-web-hunter`, plus
+`ascend-scrapper-redis` and `clamav` while their profiles are on, and publish the same host ports 7021 (the edge proxy
+`ascend-web-hunter-edge`) and 9020 (SearXNG). `ascend-web-hunter` has no fixed container name: it runs as
+`WEB_HUNTER_REPLICAS` copies (default 1) of one compose service behind the edge proxy, and every command inside it names
+the service (`docker compose exec ascend-web-hunter ...`, with `--index <n>` for one copy). [compose.yaml](../compose.yaml)
+(project `ascend-ai`) pulls in [compose.ascend-web-hunter.yaml](../compose.ascend-web-hunter.yaml) via `include:`, so
+the full stack already contains those services. Running the scraping file as its own project (`ascend-scrapper`) at
+the same time fails on a name or port conflict, so only one of the two projects is ever up. Switching means `docker compose down` on the
 project being left, not `stop`, because a stopped container still holds its name.
 
 Bring the full stack up.
@@ -96,7 +99,7 @@ already holds that name). Every `docker exec redis ...` command a web-hunter spe
   do not run in this scenario.
 - Credentials present in `.env`, read from the enabled rows of the Bruno requests the specs run: `OPENAI_API_KEY` (the `openai` embedding provider every agent prompt sends, the memory insert canary of the platform metrics-and-targets spec, the agent chat provider in specs 2 and 8, audio-scribe specs 2 and 5, memory specs 2, 3, 5, and 6), `MINIMAX_API_KEY` (the agent chat provider in specs 1, 3, 4, and 5), `ASCEND_ANTHROPIC_API_KEY` (the agent chat provider in specs 6, 7, 9, 10, and 11), `HF_TOKEN` (audio-scribe spec 3), `SEARXNG_SECRET` (mandatory, the scraping stack refuses to start without it), `NGROK_AUTHTOKEN` (the `ngrok-ascend-web-hunter` container needs it to run cleanly even though nobody opens the tunnel in this scenario). `GEMINI_API_KEY` is not exercised by any spec in this scenario.
 - Extraction model for `ascend-web-hunter` spec 15, all read from the repository `.env` file and never exported in a shell: `EXTRACTION_LLM_BASE_URL=https://api.minimax.io/v1` (MiniMax's OpenAI-compatible endpoint, measured with one `curl` of its `/models` list at implementation time, which names `MiniMax-M2.7`), `EXTRACTION_LLM_MODEL=MiniMax-M2.7`, `EXTRACTION_LLM_API_KEY` set in `.env`, or left unset so the development compose file passes `MINIMAX_API_KEY` in its place. LM Studio is used only by tests that test LM Studio support, and spec 15 does not.
-- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the two network names `e2e-fake-site` and `e2e-fake-site-blocked`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site` set in the shell of that one command, then assert `docker exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` prints exactly `e2e-fake-site`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
+- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the two network names `e2e-fake-site` and `e2e-fake-site-blocked`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site` set in the shell of that one command, then assert `docker compose exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` prints exactly `e2e-fake-site`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
 
 ```bash
 docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
@@ -139,7 +142,7 @@ docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e
     open), then specs 2, 4, 5, 9, 21 in parallel, then spec 6, then spec 12 (same site as spec 6, and spec 7's reset deletes only the named
     keys of its own domains, so it leaves this capture alone), then spec 7 (fully automated, its
     `409 novnc_busy` rows re-run after it closes its own earlier windows), then spec 3, then spec 8, then spec 17 (`17-session-import-test.md`, after spec 8 and before spec 10), then spec 10 alone,
-    then spec 20 (`20-concurrent-interventions-test.md`) of `open-several-novnc-windows-at-once` alone, then spec 19 alone
+    then spec 20 (`20-concurrent-interventions-test.md`) of `open-several-novnc-windows-at-once` alone, Part A and then Part B, whose two recreates of `ascend-web-hunter` and `ascend-web-hunter-edge` (two copies, then back to one) the owner approves in one line each, then spec 19 alone
     (each wall row of either spec opens a NoVNC flow, so neither runs beside any spec that can answer a 428).
     Specs 11 and 22 do not run in this scenario.
 
@@ -152,7 +155,7 @@ docker compose up -d ascend-web-hunter
 ```
 
 ```bash
-docker exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
+docker compose exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
 ```
 
 The `printenv` prints nothing. Then remove the deterministic fake site container:
@@ -345,7 +348,7 @@ docker rm -f e2e-fake-site
   the tunnel, same as Scenario 3.
 - Every `docker exec redis ...` command the web-hunter specs call for targets `ascend-scrapper-redis`, per
   [Compose projects and the shared container names](#compose-projects-and-the-shared-container-names).
-- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the two network names `e2e-fake-site` and `e2e-fake-site-blocked`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site` set in the shell of that one command, then assert `docker exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` prints exactly `e2e-fake-site`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
+- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the two network names `e2e-fake-site` and `e2e-fake-site-blocked`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site` set in the shell of that one command, then assert `docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` prints exactly `e2e-fake-site`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
 
 ```bash
 docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
@@ -369,7 +372,7 @@ spec 16 (its reset empties the fake site request log, so spec 13, which asserts 
 it), then spec 18 (its reset also empties that log and it asserts on it, so it runs before spec 13), then spec 23 (`23-downloads-test.md`) alone (its reset also empties that log and deletes the fake site's tier memory and session, and its step 6 opens a NoVNC window), then specs 2, 4, 5, 9, 13, 21 in parallel, then spec 6, then spec 12 (same site as spec 6, and spec 7's reset deletes only the
 named keys of its own domains, so it leaves this capture alone), then spec 7 (fully automated, its `409 novnc_busy` rows re-run after it closes its
 own earlier windows), then spec 3, then spec 8, then spec 17 (`17-session-import-test.md`, after spec 8 and before spec 10), then spec 10 alone, then spec 20
-(`20-concurrent-interventions-test.md`) of `open-several-novnc-windows-at-once` alone, then spec 19 alone (each wall row of either spec opens a NoVNC flow, so
+(`20-concurrent-interventions-test.md`) of `open-several-novnc-windows-at-once` alone, Part A and then Part B, whose two recreates of `ascend-web-hunter` and `ascend-web-hunter-edge` (two copies, then back to one, with `-f compose.ascend-web-hunter.yaml` on this project) the owner approves in one line each, then spec 19 alone (each wall row of either spec opens a NoVNC flow, so
 neither runs beside any spec that can answer a 428), then spec 11 (`11-captcha-solve-and-capture`)
 last with its Part 2 (two windows solved out of order, `e2e-h2` before `e2e-h1`) and its Part 3 (a download behind a fake site gate the human opens with one click), human-gated. The runner posts each exact `vnc_url` string from spec 11's responses into the chat
 verbatim, waits for the human to confirm they solved each hCaptcha challenge and submitted the form, and only then
@@ -387,7 +390,7 @@ docker compose -f compose.ascend-web-hunter.yaml up -d ascend-web-hunter
 ```
 
 ```bash
-docker exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
+docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
 ```
 
 The `printenv` prints nothing. Then remove the deterministic fake site container:
@@ -429,7 +432,7 @@ docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-a
 
 Web-hunter's own chain, same as [Scenario 5's run order](#run-order-4) through spec 19, with spec 12 in its place
 after spec 6, specs 13 and 21 in the parallel group and specs 16, 18 and 23 after spec 1, in that order and each alone, spec 17 after spec 8 and before spec 10, spec 20
-(`20-concurrent-interventions-test.md`) alone after spec 10 and spec 19 alone after spec 20. Specs 11 and 22 do not run.
+(`20-concurrent-interventions-test.md`) alone after spec 10, Part A and then Part B, whose two recreates of `ascend-web-hunter` and `ascend-web-hunter-edge` (two copies, then back to one, with `-f compose.ascend-web-hunter.yaml` on this project) the owner approves in one line each, and spec 19 alone after spec 20. Specs 11 and 22 do not run.
 
 ### Post-sweep
 
@@ -440,7 +443,7 @@ docker compose -f compose.ascend-web-hunter.yaml up -d ascend-web-hunter
 ```
 
 ```bash
-docker exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
+docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
 ```
 
 The `printenv` prints nothing. Then remove the deterministic fake site container:
@@ -642,7 +645,7 @@ Resets: specs 1 through 6 need none. Spec 7's own Reset state restarts the `asce
 - LM Studio: not applicable.
 - Human at keyboard: only for specs 11 and 22. Leave both out when nobody is at the keyboard. Spec 22 also needs the human's own LinkedIn account, ideally a second account.
 - Credentials in `.env`: `SEARXNG_SECRET` (mandatory), `NGROK_AUTHTOKEN`. `VNC_PASSWORD` is optional in this dev stack and worth setting before a human opens the tunnel for spec 11 or 22. Set it for spec 22 in every case, because the human types a real password into that window.
-- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the two network names `e2e-fake-site` and `e2e-fake-site-blocked`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site` set in the shell of that one command, then assert `docker exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` prints exactly `e2e-fake-site`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
+- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the two network names `e2e-fake-site` and `e2e-fake-site-blocked`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site` set in the shell of that one command, then assert `docker compose exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` (with `-f compose.ascend-web-hunter.yaml` after `docker compose` on the scraping file alone) prints exactly `e2e-fake-site`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
 
 On the `ascend-ai` project:
 
@@ -681,7 +684,7 @@ docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-a
 | 23 | [23-downloads-test.md](../apps/ascend-web-hunter/e2e/testing/23-downloads-test.md) |
 
 Run order: [Scenario 5's run order](#run-order-4) with specs 16, 18 and 23 after spec 1, in that order and each alone, spec 17 after spec 8 and before spec 10, spec 21 in the parallel group, spec 20
-(`20-concurrent-interventions-test.md`) alone after spec 10 and spec 19 alone after spec 20, whichever project is up. Spec 14 needs the full `ascend-ai` stack and spec 15 the scenario preconditions, so neither runs in this suite. Spec 11, when it runs, goes last with its Parts 2 and 3, alone, on the main session, with its `vnc_url` values pasted verbatim and the human's confirmation before each capture check. Spec 22, when it runs, goes after spec 11, alone, on the main session, never beside spec 20 or spec 7, because its Step 7 restarts the `ascend-web-hunter` container.
+(`20-concurrent-interventions-test.md`) alone after spec 10, Part A and then Part B, whose two recreates of `ascend-web-hunter` and `ascend-web-hunter-edge` (two copies, then back to one, with `-f compose.ascend-web-hunter.yaml` on the scraping project) the owner approves in one line each, and spec 19 alone after spec 20, whichever project is up. Spec 14 needs the full `ascend-ai` stack and spec 15 the scenario preconditions, so neither runs in this suite. Spec 11, when it runs, goes last with its Parts 2 and 3, alone, on the main session, with its `vnc_url` values pasted verbatim and the human's confirmation before each capture check. Spec 22, when it runs, goes after spec 11, alone, on the main session, never beside spec 20 or spec 7, because its Step 7 restarts the `ascend-web-hunter` container.
 
 Resets: each spec's own Reset state names the Redis keys it wipes. The conflicts between specs 3, 6, 7, 8, 10, 11, 12, 17 and 22 over shared `session:*` keys are why the order is fixed, and [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Parallelism and execution order" gives the reason for each. On the scraping project with the bundled Redis, every `docker exec redis` command targets `ascend-scrapper-redis`.
 
@@ -697,10 +700,16 @@ On the `ascend-scrapper` project alone:
 docker compose -f compose.ascend-web-hunter.yaml up -d ascend-web-hunter
 ```
 
-Then, on either project:
+Then, on the main stack:
 
 ```bash
-docker exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
+docker compose exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
+```
+
+On the scraping file alone:
+
+```bash
+docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
 ```
 
 The `printenv` prints nothing. Then remove the deterministic fake site container:

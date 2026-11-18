@@ -19,6 +19,7 @@
 | [ADR-011](../decisions/ADR-011-caller-selectable-starting-tier.md) | A caller may name the tier the chain starts at | Accepted | A caller can now pick a worse tier than the service would have picked |
 | [ADR-012](../decisions/ADR-012-connect-time-address-pinning.md) | Pin the validated address through to connect time | Accepted | Amended 2026-11-07 and 2026-11-09: every tier is pinned, the browser tiers through the route handler and a local pinned tunnel, their only way out. Amended 2026-11-16: stored cookies are matched per hop by domain, path and Secure flag |
 | [ADR-020](../decisions/ADR-020-file-downloads.md) | File downloads, stored per tenant with presigned links | Accepted | A download costs a pinned fetch in the common case, but the links only open when `OBJECT_STORE_S3_PUBLIC_ENDPOINT` is an address the owner's browser reaches. Amended 2026-11-16: stored logins serve only the tenant `default` |
+| [ADR-021](../decisions/ADR-021-several-containers-behind-an-edge-proxy.md) | Several copies behind one edge proxy | Accepted | One setting scales the service and the default of one copy behaves as before, but each copy adds its own memory and a stopping copy does not drain |
 
 ---
 

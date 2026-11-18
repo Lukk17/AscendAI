@@ -67,8 +67,45 @@ two add their own lines.
   downloads in one calendar month, refused with `download_budget_exceeded` and a detail that names it.
 - `DOWNLOAD_KEPT_MAX_BYTES` (default `10000000000`): the most bytes one tenant may keep. A keep above it is refused
   with `download_budget_exceeded` and no `Retry-After`, until kept files are deleted.
+- The edge proxy `ascend-web-hunter-edge` (Caddy 2.11.9, Alpine variant, pinned by digest) in the development compose
+  file and the standalone bundle, recorded as ADR-021. It is the only service that publishes the API port, spreads
+  requests round robin over every copy it finds under the service name, keeps the caller's `Host` header, writes
+  `X-Forwarded-For`, routes `/novnc/<host name>/` to the desktop of that copy and answers 404 for any other `/novnc/`
+  path. Its second listener on 7900, never published, carries only NoVNC and is the Ngrok target. Its configuration is
+  `infra/web-hunter-edge/Caddyfile`, with a byte identical copy in `deploy-standalone/edge/Caddyfile`. It runs with a
+  read only root, every capability dropped except `NET_BIND_SERVICE`, at most 64 processes, on its own network
+  `web-hunter-edge` that only the copies and Ngrok join, so it reaches only the copies, with 0.25 CPU and 128M, the
+  starting shape, until its memory is measured with two copies. Its name lookups never leave Docker (`dns_search: .`
+  and `ndots:1`), so a `/novnc/<name>/` name that is no container answers 502 instead of reaching a device the host's
+  DNS knows. A request that already passed the proxy answers 404 on the `/novnc/` route, so the route cannot loop
+  through the proxy itself. It waits for request headers at most `WEB_HUNTER_EDGE_READ_HEADER_TIMEOUT_SECONDS`, and
+  writes one access line per request on its NoVNC listener with the `X-Forwarded-For` of Ngrok.
+- `WEB_HUNTER_REPLICAS` (default `1`), the number of ascend-web-hunter copies in both compose files.
+- `FORWARDED_ALLOW_IPS`, `*` in both compose files behind the edge proxy, so the rate limit keys on the caller in front
+  of the proxy. A native run keeps uvicorn's own default `127.0.0.1,::1`.
+- `WEB_HUNTER_EDGE_DNS_REFRESH_SECONDS` and `WEB_HUNTER_EDGE_TRY_DURATION_SECONDS` (default `5` each), how often the
+  edge proxy looks up the copies and how long it tries other copies for one request.
+- `WEB_HUNTER_EDGE_STREAM_TIMEOUT_SECONDS` (default `900`), after which the edge proxy closes a NoVNC WebSocket on its
+  `/novnc/` routes and its NoVNC listener. The API listener has no such limit.
+- `WEB_HUNTER_EDGE_READ_HEADER_TIMEOUT_SECONDS` (default `10`), how long the edge proxy waits for the request headers
+  of one request before it closes the connection.
+- `NGROK_DOMAIN`, optional: a fixed ngrok domain the tunnel starts on with `--url https://<NGROK_DOMAIN>`, so
+  `NOVNC_PUBLIC_URL=https://<NGROK_DOMAIN>` serves the window of every copy across restarts.
+- Part B, "Two copies", of the e2e spec `20-concurrent-interventions-test.md`, with the Bruno requests
+  `edge-mcp-initialize-stateless.yml`, `edge-mcp-session-interventions.yml`, `edge-novnc-page.yml`,
+  `edge-novnc-unknown-name.yml` and `edge-ready.yml`.
 
 ### Changed
+- The `ascend-web-hunter` service of both compose files has no fixed container name, no fixed host name and no
+  published port. Each copy's host name is its short container ID. Commands inside it use `docker compose exec`,
+  `cp`, `logs` and `ps` with the service name, and `--index <n>` for one copy.
+- `WEB_HUNTER_HOST_PORT` is the host port of the edge proxy, and `WEB_HUNTER_API_PORT` also sets the edge proxy's API
+  listener.
+- The Ngrok tunnel points at `ascend-web-hunter-edge:7900` instead of the one container's port 7900.
+- The Ngrok container is on the network `web-hunter-edge` only, no longer on the default network, so only the copies
+  and the edge proxy reach its agent API on port 4040, which can open a public tunnel to any address.
+- Prometheus finds every copy through DNS service discovery on the service name and scrapes each as its own target
+  with its own `instance` label.
 - The service follows `ascend-python-common==2.1.0`, which adds advisory readiness probes.
 - `OBJECT_STORE_S3_PUBLIC_ENDPOINT` is also the address download links are signed for. With `web-download` in
   `ASCEND_MODULES` and the setting empty, the service refuses to start.

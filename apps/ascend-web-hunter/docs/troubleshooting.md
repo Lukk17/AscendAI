@@ -69,18 +69,18 @@ resolves to the IPv6 address first, as measured on a Windows host, the asyncio R
 Redis that listens on IPv4 only and the cookie store falls back to memory. `127.0.0.1` behaves the same on
 Windows, Linux and macOS, which is why it is the default.
 
-`docker exec` is identical in both shells.
+`docker compose exec` is identical in both shells.
 
 Bash:
 
 ```bash
-docker exec ascend-web-hunter redis-cli -u "$REDIS_URL" PING
+docker compose exec ascend-web-hunter redis-cli -u "$REDIS_URL" PING
 ```
 
 PowerShell:
 
 ```powershell
-docker exec ascend-web-hunter redis-cli -u "$env:REDIS_URL" PING
+docker compose exec ascend-web-hunter redis-cli -u "$env:REDIS_URL" PING
 ```
 
 If Redis is intentionally optional, the service still works (cookies fall back to an in-process dict), but

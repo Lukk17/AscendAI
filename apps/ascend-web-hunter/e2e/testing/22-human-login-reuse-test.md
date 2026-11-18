@@ -99,7 +99,7 @@ container writes the password file at boot only when `VNC_PASSWORD` is set, and 
 passwordless. The command prints `set` or `unset`, never the value, and is identical in both shells.
 
 ```bash
-docker exec ascend-web-hunter sh -c 'test -s /run/vnc/passwd && echo set || echo unset'
+docker compose exec ascend-web-hunter sh -c 'test -s /run/vnc/passwd && echo set || echo unset'
 ```
 
 Record the printed word in the run record. On `unset` the run goes on, and the record carries this one sentence of

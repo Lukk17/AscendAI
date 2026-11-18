@@ -10,12 +10,26 @@ ascend-web-hunter runs as the `ascend-web-hunter` service in `compose.ascend-web
 The scrapper file is reached only through that `include:`. Every compose command runs against the main file with
 no `-f` flag, and the merge puts both stacks in one Docker Desktop group.
 
+The service runs as `WEB_HUNTER_REPLICAS` copies (default 1) with no fixed container name, no fixed host name and no
+published port. Each copy's host name is its 12 character short container ID. The edge proxy `ascend-web-hunter-edge`
+(Caddy) is the one published entry point: it spreads requests over the copies it finds under the service name, routes
+`/novnc/<host name>/` to port 7900 of that copy, and its second listener on 7900, never published, is the Ngrok target.
+The edge proxy is on its own network `web-hunter-edge` and on no other. The copies join that network beside their
+other networks, and Ngrok joins it alone, so only the copies and the edge proxy reach the Ngrok agent API on port 4040.
+The proxy's name lookups never leave Docker and a request that already passed it answers 404 on the NoVNC route, so the
+route reaches port 7900 of a copy and nothing else. The agent and Prometheus reach the copies directly by the service
+name on the default network. See [ADR-021](../decisions/ADR-021-several-containers-behind-an-edge-proxy.md), D2 and D9.
+
 ```mermaid
 graph TB
-    subgraph "ascend-scrapper compose network"
-        WebHunter["ascend-web-hunter<br/>:7021"]
+    subgraph "ascend-scrapper default network"
+        WebHunter["ascend-web-hunter copies<br/>:7021 API, :7900 NoVNC<br/>WEB_HUNTER_REPLICAS<br/>(also on web-hunter-edge)"]
         SearXNG["searxng<br/>:9020"]
-        Ngrok["ngrok-ascend-web-hunter<br/>(tunnel)"]
+    end
+
+    subgraph "network web-hunter-edge"
+        Edge["ascend-web-hunter-edge<br/>:7021 published, :7900"]
+        Ngrok["ngrok-ascend-web-hunter<br/>(tunnel, agent API :4040)"]
     end
 
     subgraph "ascend-ai compose network"
@@ -23,11 +37,16 @@ graph TB
         Redis["Redis<br/>:6379"]
     end
 
+    Host["Host callers<br/>(Bruno, e2e, browser)"]
+
+    Host -->|"127.0.0.1:7021"| Edge
+    Edge -->|"round robin, /novnc/host name/"| WebHunter
     Agent -->|"MCP POST /mcp"| WebHunter
     Agent -->|"REST GET/POST"| WebHunter
     WebHunter -->|"search HTML"| SearXNG
-    WebHunter -->|"session cookies"| Redis
-    Ngrok -->|"public tunnel"| WebHunter
+    WebHunter -->|"sessions, flows, claims, locks"| Redis
+    Ngrok -->|"public tunnel to :7900"| Edge
+    WebHunter -->|"tunnel address, :4040"| Ngrok
 ```
 
 Redis is an external prerequisite shared across both compose projects; the scraper stack reaches it via the

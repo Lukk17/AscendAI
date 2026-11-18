@@ -1,0 +1,28 @@
+info:
+  name: edge-ready
+  type: http
+  seq: 69
+
+http:
+  method: GET
+  url: "{{protocol}}://{{baseUrl}}:7021/ready"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 200", function () {
+            expect(res.getStatus()).to.equal(200);
+        });
+        test("a ready copy answered through the edge proxy", function () {
+            const b = res.getBody();
+            expect(b.status).to.equal("ready");
+            expect(b.service).to.equal("ascend-web-hunter");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: false
+  maxRedirects: 0

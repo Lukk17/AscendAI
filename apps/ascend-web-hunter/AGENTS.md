@@ -196,8 +196,10 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 
 - `SEARXNG_BASE_URL` - SearXNG endpoint (default: `http://searxng:8080`)
 - `API_HOST` - Bind address, read by supervisord (default: `0.0.0.0`)
-- `API_PORT` - Service port (default: 7021)
-- `WEB_HUNTER_HOST_PORT` - Host port of the service (default: 7021)
+- `API_PORT` - Service port (default: 7021). Compose passes `WEB_HUNTER_API_PORT`, which also sets the API listener of the edge proxy `ascend-web-hunter-edge`
+- `WEB_HUNTER_HOST_PORT` - Host port of the edge proxy `ascend-web-hunter-edge`, the only published port of the service (default: 7021)
+- `WEB_HUNTER_REPLICAS` - Number of ascend-web-hunter copies behind the edge proxy, consumed by compose as `deploy.replicas` (default: `1`)
+- `FORWARDED_ALLOW_IPS` - Addresses whose `X-Forwarded-For` header uvicorn trusts, so the rate limit keys on the caller in front of the edge proxy, consumed by uvicorn (default: `127.0.0.1,::1` natively, `*` in both compose files)
 - `LOG_LEVEL` - Logging level (default: `INFO`)
 - `LOG_FORMAT` - Log format, `json` or `color` (default: `json`)
 - `OTEL_EXPORTER_OTLP_ENDPOINT` - OTLP trace export endpoint, export whenever it is set, unset by default
@@ -352,28 +354,46 @@ Two more are consumed by sibling containers rather than by this service, and bot
 `SEARXNG_SECRET` (SearXNG's session key, which is why `infra/searxng/settings.yml` carries no `secret_key`) and
 `NGROK_AUTHTOKEN`.
 
+Five optional ones are consumed by sibling containers too:
+
+- `NGROK_DOMAIN` - Fixed ngrok domain the ngrok account holds, host name only. Set, the tunnel starts on `https://<NGROK_DOMAIN>` and keeps it across restarts. Consumed by the Ngrok container (default: unset, a random address)
+- `WEB_HUNTER_EDGE_DNS_REFRESH_SECONDS` - Seconds between two lookups of the copies by the edge proxy, consumed by `ascend-web-hunter-edge` (default: `5`)
+- `WEB_HUNTER_EDGE_TRY_DURATION_SECONDS` - Seconds the edge proxy tries other copies for one request when a copy cannot be reached, consumed by `ascend-web-hunter-edge` (default: `5`)
+- `WEB_HUNTER_EDGE_STREAM_TIMEOUT_SECONDS` - Seconds after which the edge proxy closes a NoVNC WebSocket on its NoVNC routes and its NoVNC listener, counted from when the WebSocket opened. A WebSocket opened when a flow starts outlives the flow, and a noVNC tab opened earlier may be closed during a later flow and needs a reload. It must stay above `NOVNC_TIMEOUT_SECONDS` plus `NOVNC_FLOW_LEASE_GRACE_SECONDS` whenever either of them changes. Consumed by `ascend-web-hunter-edge` (default: `900`)
+- `WEB_HUNTER_EDGE_READ_HEADER_TIMEOUT_SECONDS` - Seconds the edge proxy waits for the request headers of one request before it closes the connection, consumed by `ascend-web-hunter-edge` (default: `10`)
+
 The full reference, including every timeout and threshold, is [docs/configuration.md](docs/configuration.md).
 
 ## Deployment
 
 Two compose files run this service and they are deliberately different:
 
-- `../../compose.ascend-web-hunter.yaml` at the repo root. Development. Builds from source, publishes SearXNG
-  on loopback so the service can run natively against it, and leaves `OTEL_EXPORTER_OTLP_ENDPOINT` empty by
+- `../../compose.ascend-web-hunter.yaml` at the repo root. Development. Builds from source, publishes the edge
+  proxy on `127.0.0.1:7021` and SearXNG on loopback so the service can run natively against it, and leaves `OTEL_EXPORTER_OTLP_ENDPOINT` empty by
   default, so run alone (project `ascend-scrapper`) it exports no telemetry. The main stack includes it together
   with `../../compose.ascend-web-hunter.platform.yaml`, which sets the endpoint to the platform collector
   `http://otel-collector:4317`. A value in the root `.env` wins in both projects.
 - [`deploy-standalone/compose.yaml`](deploy-standalone/README.md). Standalone single-host deployment. Pulls published images pinned to
-  a version tag, publishes port 7021 for the service and `FLOCI_HOST_PORT` (default 4566) for its bundled Floci and
-  nothing else, no telemetry. It runs downloads (`ASCEND_MODULES` defaults to `web-download` there) and has no
+  a version tag, publishes port 7021 on every interface for the edge proxy and `FLOCI_HOST_PORT` (default 4566) for
+  its bundled Floci and nothing else, no telemetry. It runs downloads (`ASCEND_MODULES` defaults to `web-download` there) and has no
   `clamav` service.
 
 The full list of intended differences is in [deploy-standalone/README.md](deploy-standalone/README.md). Anything not on that list should be
 identical in both files.
 
+In both files the service runs as `WEB_HUNTER_REPLICAS` copies (default 1) of one compose service, with no fixed container name,
+no fixed host name and no published port. Each copy has its short container ID as host name. The edge proxy
+`ascend-web-hunter-edge` (Caddy, configuration in `../../infra/web-hunter-edge/Caddyfile`) is the only entry point: it spreads
+every request over the copies it finds under the service name and routes `/novnc/<host name>/` to the NoVNC server of that copy.
+Its second listener, port 7900, never published, carries only NoVNC and is the target of the Ngrok tunnel. It sits on its own
+network `web-hunter-edge`, which only the copies (beside their other networks) and Ngrok (on no other network, so the rest of the stack cannot
+reach its agent API on port 4040) join, and it never resolves a name outside Docker, so it reaches only the copies. Several copies need
+`NOVNC_PUBLIC_URL`. A command inside the service names it, `docker compose exec ascend-web-hunter <command>`, with
+`--index <n>` for one copy. See [ADR-021](docs/architecture/decisions/ADR-021-several-containers-behind-an-edge-proxy.md).
+
 The development file and the main stack (`../../compose.yaml`, project `ascend-ai`, which pulls the development file in through
-`include:`) use the same three fixed container names, `searxng`, `ascend-web-hunter` and `ngrok-ascend-web-hunter`,
-so only one of the two projects runs at a time. Switching means `docker compose down` on the project you leave, which removes its
+`include:`) create the same containers with fixed names, `searxng` and `ngrok-ascend-web-hunter`, plus `ascend-scrapper-redis` and
+`clamav` while their profiles are on, and publish the same host ports 7021 and 9020, so only one of the two projects runs at a time. Switching means `docker compose down` on the project you leave, which removes its
 containers. `stop` is not enough, because a stopped container still holds its name and the other project then refuses to create
 its containers with a name conflict. Running the development file alone (project `ascend-scrapper`) on a host without its own
 Redis also needs `COMPOSE_PROFILES=redis` and `REDIS_URL=redis://redis:6379/0` in the root `.env`, which the root `.env.example`
@@ -398,8 +418,9 @@ docker compose up -d
 ```
 
 **Sync rule.** [`deploy-standalone/searxng/settings.yml`](deploy-standalone/searxng/settings.yml) is a byte-identical copy of
-`../../infra/searxng/settings.yml`, so `diff` between them is the whole check. When you change one, change the other in the same
-commit. The same applies to environment variables: a new variable in the scrapper stack goes into the root
+`../../infra/searxng/settings.yml`, and [`deploy-standalone/edge/Caddyfile`](deploy-standalone/edge/Caddyfile) is a byte-identical
+copy of `../../infra/web-hunter-edge/Caddyfile`, so a `diff` of each pair is the whole check. When you change one file of a pair,
+change the other in the same commit. The same applies to environment variables: a new variable in the scrapper stack goes into the root
 `.env.example`, into [`deploy-standalone/.env.example`](deploy-standalone/.env.example), and into the configuration table in
 [deploy-standalone/README.md](deploy-standalone/README.md).
 

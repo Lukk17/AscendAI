@@ -22,5 +22,6 @@
 | [ADR-018](ADR-018-flaresolverr-tier-removed.md) | The FlareSolverr tier, its settings, its container and its references are removed; the value `3-flaresolverr` is refused and never reused. | Accepted |
 | [ADR-019](ADR-019-crawl-jobs.md) | Polling crawl jobs over a shared Redis frontier: Lua-claimed URLs, per-domain politeness, Floci results with incremental recrawl, several instances sharing one crawl. | Accepted |
 | [ADR-020](ADR-020-file-downloads.md) | File downloads through the read path's pinned fetch, browser tiers and human help, stored per tenant by content hash with presigned links, a 24 hour retention with a lifecycle safety rule, kept files in their own bucket, and a malware scan that stays off. | Accepted |
+| [ADR-021](ADR-021-several-containers-behind-an-edge-proxy.md) | Several copies of the service from `WEB_HUNTER_REPLICAS` behind one Caddy edge proxy that spreads requests, keeps the caller address and routes `/novnc/<host name>/` to the desktop of that copy, with the Ngrok tunnel on its NoVNC listener only. | Accepted |
 
 For monorepo-level decisions see [`../../../../../docs/architecture/decisions/`](../../../../../docs/architecture/decisions/).
