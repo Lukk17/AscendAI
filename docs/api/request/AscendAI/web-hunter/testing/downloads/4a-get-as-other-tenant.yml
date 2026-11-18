@@ -1,0 +1,42 @@
+info:
+  name: 4a-get-as-other-tenant
+  type: http
+  seq: 45
+
+http:
+  method: GET
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads/{{dlDownloadId}}"
+  headers:
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantB}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        function problem(code, status) {
+            expect(res.getHeader("content-type")).to.contain("application/problem+json");
+            const b = res.getBody();
+            expect(b.code).to.equal(code);
+            expect(b.status).to.equal(status);
+            expect(b.type).to.equal("https://ascend.ai/errors/" + code.replace(/_/g, "-"));
+            expect(b.detail).to.be.a("string").and.not.empty;
+            expect(b.instance).to.be.a("string").and.not.empty;
+            expect(b.traceId).to.match(/^[0-9a-f]{32}$/);
+        }
+
+        test("dlDownloadId was passed with --env-var", function () {
+            expect(bru.getEnvVar("dlDownloadId")).to.match(/^[0-9a-f]{64}$/);
+        });
+
+        test("tenant b cannot read the download of tenant a", function () {
+            expect(res.getStatus()).to.equal(404);
+            problem("download_not_found", 404);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

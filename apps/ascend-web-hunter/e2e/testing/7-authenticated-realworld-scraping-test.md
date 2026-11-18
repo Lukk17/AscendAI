@@ -95,8 +95,10 @@ solve leaves behind. This spec has no human step and runs fully automated.
 | aj | `https://ar.wikipedia.org/wiki/مصر` | Arabic article (infobox canary `جمهورية مصر العربية`, measured 2026-10-26) | success (`"جمهورية مصر العربية"`) | **gated** |
 | **Tier-pinned live check (moved from task 6.2)** | | | | |
 | ak | `https://nowsecure.nl` | tier `4a-patchright` | success or intervention | best-effort |
+| File download (ADR-020) | | | | |
+| al | `https://www.ti.com/lit/ds/symlink/lm358.pdf` | public datasheet PDF through `POST /api/v2/web/downloads` as tenant `e2e-dl-realworld` (measured 2026-11-11: HTTP 200, `application/pdf`, 4150801 bytes, no redirect, body starts `%PDF-1.4`) | `201`, `family` `pdf` | gated |
 
-> **Gated rows** (a, b, c, d, e, q, aa, ab, ac, ad, ae, af, ag, ah, ai, aj) hard-assert their verdict. **Best-effort rows** assert only that the response is a
+> **Gated rows** (a, b, c, d, e, q, aa, ab, ac, ad, ae, af, ag, ah, ai, aj, al) hard-assert their verdict. **Best-effort rows** assert only that the response is a
 > *valid terminal verdict* - either (`200` + `success` + content) **or** (`428` + `human_intervention_required` +
 > `vnc_url`) - never gated on which; a malformed/5xx/empty response fails them. The login behavior is fully covered by
 > Part 2 (saucedemo, a real login + real session); LinkedIn/indeed stay here as best-effort rows (real scripted login
@@ -241,6 +243,14 @@ curl -fsS http://127.0.0.1:7021/api/v2/session/interventions
 Expect a body with `active_flows` `0` and `max_concurrent_flows` at least `4`. This is the one cap rule of
 spec 7.
 
+Check downloads are on for row al. The list answers 200 only while `ASCEND_MODULES` holds `web-download`, otherwise 404.
+
+```bash
+curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:7021/api/v2/web/downloads -H "X-Ascend-Tenant: e2e-dl-realworld"
+```
+
+Expect `200`.
+
 Part 2 (saucedemo) needs no credentials: saucedemo's public demo credentials are hardcoded in the harness.
 
 ## Reset state
@@ -248,7 +258,7 @@ Part 2 (saucedemo) needs no credentials: saucedemo's public demo credentials are
 Delete the keys this spec writes, so the before/after pairs start from a genuine **blocked** state and every matrix
 row climbs the tier ladder from its first tier (otherwise a stale session, clearance or remembered tier hides the
 regression). The keys are named exactly, one `DEL` per key family, for the registrable domain of every site of the
-matrix and of Part 2: `example.com`, `wikipedia.org`, `toscrape.com`, `ycombinator.com`, `wp.pl`, `reddit.com`, `stackoverflow.com`, `github.com`, `bbc.com`, `justjoin.it`, `glassdoor.com`, `nowsecure.nl`, `indeed.com`, `g2.com`, `linkedin.com`, `allegro.pl`, `amazon.pl`, `amazon.com`, `amazon.co.uk`, `amazon.se`, `amazon.de`, `amazon.fr`, `amazon.it`, `amazon.es`, `amazon.co.jp`, `friendlycaptcha.com`, `mtcaptcha.com`, `hcaptcha.com`, `saucedemo.com`. Matrix rows and Part 2 Call 1 read under profile `default`, Part 2's seed
+matrix and of Part 2: `example.com`, `wikipedia.org`, `toscrape.com`, `ycombinator.com`, `wp.pl`, `reddit.com`, `stackoverflow.com`, `github.com`, `bbc.com`, `justjoin.it`, `glassdoor.com`, `nowsecure.nl`, `indeed.com`, `g2.com`, `linkedin.com`, `allegro.pl`, `amazon.pl`, `amazon.com`, `amazon.co.uk`, `amazon.se`, `amazon.de`, `amazon.fr`, `amazon.it`, `amazon.es`, `amazon.co.jp`, `friendlycaptcha.com`, `mtcaptcha.com`, `hcaptcha.com`, `ti.com`, `saucedemo.com`. Matrix rows and Part 2 Call 1 read under profile `default`, Part 2's seed
 and Call 2 under profile `e2e`. The commands are identical in PowerShell and Unix shells.
 
 Close this spec's open windows first, as "Closing this spec's windows" under Run describes, because a window still
@@ -257,23 +267,37 @@ open can save a session after the delete.
 Saved sessions and clearances:
 
 ```bash
-docker exec redis redis-cli DEL session:example.com:default session:wikipedia.org:default session:toscrape.com:default session:ycombinator.com:default session:wp.pl:default session:reddit.com:default session:stackoverflow.com:default session:github.com:default session:bbc.com:default session:justjoin.it:default session:glassdoor.com:default session:nowsecure.nl:default session:indeed.com:default session:g2.com:default session:linkedin.com:default session:allegro.pl:default session:amazon.pl:default session:amazon.com:default session:amazon.co.uk:default session:amazon.se:default session:amazon.de:default session:amazon.fr:default session:amazon.it:default session:amazon.es:default session:amazon.co.jp:default session:friendlycaptcha.com:default session:mtcaptcha.com:default session:hcaptcha.com:default session:saucedemo.com:default session:saucedemo.com:e2e
+docker exec redis redis-cli DEL session:example.com:default session:wikipedia.org:default session:toscrape.com:default session:ycombinator.com:default session:wp.pl:default session:reddit.com:default session:stackoverflow.com:default session:github.com:default session:bbc.com:default session:justjoin.it:default session:glassdoor.com:default session:nowsecure.nl:default session:indeed.com:default session:g2.com:default session:linkedin.com:default session:allegro.pl:default session:amazon.pl:default session:amazon.com:default session:amazon.co.uk:default session:amazon.se:default session:amazon.de:default session:amazon.fr:default session:amazon.it:default session:amazon.es:default session:amazon.co.jp:default session:friendlycaptcha.com:default session:mtcaptcha.com:default session:hcaptcha.com:default session:ti.com:default session:saucedemo.com:default session:saucedemo.com:e2e
 ```
 
 Remembered tiers (`tier_memory:<domain>`):
 
 ```bash
-docker exec redis redis-cli DEL tier_memory:example.com tier_memory:wikipedia.org tier_memory:toscrape.com tier_memory:ycombinator.com tier_memory:wp.pl tier_memory:reddit.com tier_memory:stackoverflow.com tier_memory:github.com tier_memory:bbc.com tier_memory:justjoin.it tier_memory:glassdoor.com tier_memory:nowsecure.nl tier_memory:indeed.com tier_memory:g2.com tier_memory:linkedin.com tier_memory:allegro.pl tier_memory:amazon.pl tier_memory:amazon.com tier_memory:amazon.co.uk tier_memory:amazon.se tier_memory:amazon.de tier_memory:amazon.fr tier_memory:amazon.it tier_memory:amazon.es tier_memory:amazon.co.jp tier_memory:friendlycaptcha.com tier_memory:mtcaptcha.com tier_memory:hcaptcha.com tier_memory:saucedemo.com
+docker exec redis redis-cli DEL tier_memory:example.com tier_memory:wikipedia.org tier_memory:toscrape.com tier_memory:ycombinator.com tier_memory:wp.pl tier_memory:reddit.com tier_memory:stackoverflow.com tier_memory:github.com tier_memory:bbc.com tier_memory:justjoin.it tier_memory:glassdoor.com tier_memory:nowsecure.nl tier_memory:indeed.com tier_memory:g2.com tier_memory:linkedin.com tier_memory:allegro.pl tier_memory:amazon.pl tier_memory:amazon.com tier_memory:amazon.co.uk tier_memory:amazon.se tier_memory:amazon.de tier_memory:amazon.fr tier_memory:amazon.it tier_memory:amazon.es tier_memory:amazon.co.jp tier_memory:friendlycaptcha.com tier_memory:mtcaptcha.com tier_memory:hcaptcha.com tier_memory:ti.com tier_memory:saucedemo.com
 ```
 
 Window results (`novnc_window_result:<domain>:<profile>`, kept about 14 days and not removed by
 `session/clear`):
 
 ```bash
-docker exec redis redis-cli DEL novnc_window_result:example.com:default novnc_window_result:wikipedia.org:default novnc_window_result:toscrape.com:default novnc_window_result:ycombinator.com:default novnc_window_result:wp.pl:default novnc_window_result:reddit.com:default novnc_window_result:stackoverflow.com:default novnc_window_result:github.com:default novnc_window_result:bbc.com:default novnc_window_result:justjoin.it:default novnc_window_result:glassdoor.com:default novnc_window_result:nowsecure.nl:default novnc_window_result:indeed.com:default novnc_window_result:g2.com:default novnc_window_result:linkedin.com:default novnc_window_result:allegro.pl:default novnc_window_result:amazon.pl:default novnc_window_result:amazon.com:default novnc_window_result:amazon.co.uk:default novnc_window_result:amazon.se:default novnc_window_result:amazon.de:default novnc_window_result:amazon.fr:default novnc_window_result:amazon.it:default novnc_window_result:amazon.es:default novnc_window_result:amazon.co.jp:default novnc_window_result:friendlycaptcha.com:default novnc_window_result:mtcaptcha.com:default novnc_window_result:hcaptcha.com:default novnc_window_result:saucedemo.com:default novnc_window_result:saucedemo.com:e2e
+docker exec redis redis-cli DEL novnc_window_result:example.com:default novnc_window_result:wikipedia.org:default novnc_window_result:toscrape.com:default novnc_window_result:ycombinator.com:default novnc_window_result:wp.pl:default novnc_window_result:reddit.com:default novnc_window_result:stackoverflow.com:default novnc_window_result:github.com:default novnc_window_result:bbc.com:default novnc_window_result:justjoin.it:default novnc_window_result:glassdoor.com:default novnc_window_result:nowsecure.nl:default novnc_window_result:indeed.com:default novnc_window_result:g2.com:default novnc_window_result:linkedin.com:default novnc_window_result:allegro.pl:default novnc_window_result:amazon.pl:default novnc_window_result:amazon.com:default novnc_window_result:amazon.co.uk:default novnc_window_result:amazon.se:default novnc_window_result:amazon.de:default novnc_window_result:amazon.fr:default novnc_window_result:amazon.it:default novnc_window_result:amazon.es:default novnc_window_result:amazon.co.jp:default novnc_window_result:friendlycaptcha.com:default novnc_window_result:mtcaptcha.com:default novnc_window_result:hcaptcha.com:default novnc_window_result:ti.com:default novnc_window_result:saucedemo.com:default novnc_window_result:saucedemo.com:e2e
 ```
 
 Each `DEL` prints the number of keys it removed, `0` or more. Any count is fine.
+
+Downloads of row al (tenant `e2e-dl-realworld`), deleted through the REST delete so the row stores the file anew. Bash:
+
+```bash
+curl -fsS "http://127.0.0.1:7021/api/v2/web/downloads?limit=100" -H "X-Ascend-Tenant: e2e-dl-realworld" | python3 -c "import json,sys; [print(i['download_id']) for i in json.load(sys.stdin)['items']]" | while read -r id; do curl -fsS -X DELETE "http://127.0.0.1:7021/api/v2/web/downloads/${id}" -H "X-Ascend-Tenant: e2e-dl-realworld"; done
+```
+
+PowerShell:
+
+```powershell
+(Invoke-RestMethod "http://127.0.0.1:7021/api/v2/web/downloads?limit=100" -Headers @{"X-Ascend-Tenant"="e2e-dl-realworld"}).items | ForEach-Object { Invoke-WebRequest -Method Delete "http://127.0.0.1:7021/api/v2/web/downloads/$($_.download_id)" -Headers @{"X-Ascend-Tenant"="e2e-dl-realworld"} | Out-Null }
+```
+
+Expect no output, and the list of the tenant then holds no item.
 
 The reader's in-process read cache keeps a successful read for `READ_CACHE_TTL_SECONDS` (300 s) and Redis cannot
 reach it. Start this spec at least 300 s after a previous read of any of its addresses (an earlier run of this spec,
@@ -374,13 +398,13 @@ never closed.
 PowerShell:
 
 ```powershell
-(Invoke-RestMethod http://127.0.0.1:7021/api/v2/session/interventions).flows | Where-Object { $_.domain -in @('example.com','wikipedia.org','toscrape.com','ycombinator.com','wp.pl','reddit.com','stackoverflow.com','github.com','bbc.com','justjoin.it','glassdoor.com','nowsecure.nl','indeed.com','g2.com','linkedin.com','allegro.pl','amazon.pl','amazon.com','amazon.co.uk','amazon.se','amazon.de','amazon.fr','amazon.it','amazon.es','amazon.co.jp','friendlycaptcha.com','mtcaptcha.com','hcaptcha.com','saucedemo.com') } | Select-Object flow_id, domain
+(Invoke-RestMethod http://127.0.0.1:7021/api/v2/session/interventions).flows | Where-Object { $_.domain -in @('example.com','wikipedia.org','toscrape.com','ycombinator.com','wp.pl','reddit.com','stackoverflow.com','github.com','bbc.com','justjoin.it','glassdoor.com','nowsecure.nl','indeed.com','g2.com','linkedin.com','allegro.pl','amazon.pl','amazon.com','amazon.co.uk','amazon.se','amazon.de','amazon.fr','amazon.it','amazon.es','amazon.co.jp','friendlycaptcha.com','mtcaptcha.com','hcaptcha.com','ti.com','saucedemo.com') } | Select-Object flow_id, domain
 ```
 
 Unix:
 
 ```bash
-curl -fsS http://127.0.0.1:7021/api/v2/session/interventions | python3 -c 'import json,sys; [print(f["flow_id"], f["domain"]) for f in json.load(sys.stdin)["flows"] if f["domain"] in ("example.com","wikipedia.org","toscrape.com","ycombinator.com","wp.pl","reddit.com","stackoverflow.com","github.com","bbc.com","justjoin.it","glassdoor.com","nowsecure.nl","indeed.com","g2.com","linkedin.com","allegro.pl","amazon.pl","amazon.com","amazon.co.uk","amazon.se","amazon.de","amazon.fr","amazon.it","amazon.es","amazon.co.jp","friendlycaptcha.com","mtcaptcha.com","hcaptcha.com","saucedemo.com")]'
+curl -fsS http://127.0.0.1:7021/api/v2/session/interventions | python3 -c 'import json,sys; [print(f["flow_id"], f["domain"]) for f in json.load(sys.stdin)["flows"] if f["domain"] in ("example.com","wikipedia.org","toscrape.com","ycombinator.com","wp.pl","reddit.com","stackoverflow.com","github.com","bbc.com","justjoin.it","glassdoor.com","nowsecure.nl","indeed.com","g2.com","linkedin.com","allegro.pl","amazon.pl","amazon.com","amazon.co.uk","amazon.se","amazon.de","amazon.fr","amazon.it","amazon.es","amazon.co.jp","friendlycaptcha.com","mtcaptcha.com","hcaptcha.com","ti.com","saucedemo.com")]'
 ```
 
 Expect one line per open window of this spec's sites, and no line when none is open. Close each listed window with
@@ -417,7 +441,7 @@ Expect the body to list no flow for this spec's sites.
 
 ## Expected
 
-- **Part 1:** gated rows (a, b, c, d, e, q, aa, ab, ac, ad, ae, af, ag, ah, ai, aj) match their verdict exactly - a-e are `200`/`success` (+ canary where
+- **Part 1:** gated rows (a, b, c, d, e, q, aa, ab, ac, ad, ae, af, ag, ah, ai, aj, al) match their verdict exactly - a-e are `200`/`success` (+ canary where
   noted), q is the `400` hard-fail. Best-effort rows each return a valid terminal verdict (`200`/`success`/content
   **or** `428`/`human_intervention_required`/`vnc_url`); which one is recorded, not failed. A `409` with
   `code="novnc_busy"` is not a verdict: the runner reads its `Retry-After` header and `holder_url` from the
@@ -428,6 +452,9 @@ Expect the body to list no flow for this spec's sites.
   `content` contains the row's product-identity canary (`er-cbn1` for u, `B09D14YFR9` for v, `9780132350884` for
   w/x/y) and none of the row's interstitial / block-page markers. A `200`/`success` carrying an interstitial fails
   the row.
+- Part 1, download row (al): HTTP `201` with a `Location` header, `family` `pdf`, `deduplicated` false,
+  `size_bytes` greater than 0 and a 64 character `sha256` equal to `download_id`. A `200` with `deduplicated` true
+  means the reset left the tenant's download behind and is a FAIL of the run setup.
 - **Part 1, tier-pinned row (ak):** read with tier `4a-patchright`; a valid terminal verdict as above
   (HTTP `200`/`success`/content **or** HTTP `428`/`human_intervention_required`/`vnc_url`), never a 5xx.
 - **Part 2 - login reuse:** Call 1 (anon) content has **no** auth-only inventory markers; Call 2 (after login)
@@ -450,13 +477,13 @@ These are the same commands as "Closing this spec's windows" under Run.
 PowerShell:
 
 ```powershell
-(Invoke-RestMethod http://127.0.0.1:7021/api/v2/session/interventions).flows | Where-Object { $_.domain -in @('example.com','wikipedia.org','toscrape.com','ycombinator.com','wp.pl','reddit.com','stackoverflow.com','github.com','bbc.com','justjoin.it','glassdoor.com','nowsecure.nl','indeed.com','g2.com','linkedin.com','allegro.pl','amazon.pl','amazon.com','amazon.co.uk','amazon.se','amazon.de','amazon.fr','amazon.it','amazon.es','amazon.co.jp','friendlycaptcha.com','mtcaptcha.com','hcaptcha.com','saucedemo.com') } | Select-Object flow_id, domain
+(Invoke-RestMethod http://127.0.0.1:7021/api/v2/session/interventions).flows | Where-Object { $_.domain -in @('example.com','wikipedia.org','toscrape.com','ycombinator.com','wp.pl','reddit.com','stackoverflow.com','github.com','bbc.com','justjoin.it','glassdoor.com','nowsecure.nl','indeed.com','g2.com','linkedin.com','allegro.pl','amazon.pl','amazon.com','amazon.co.uk','amazon.se','amazon.de','amazon.fr','amazon.it','amazon.es','amazon.co.jp','friendlycaptcha.com','mtcaptcha.com','hcaptcha.com','ti.com','saucedemo.com') } | Select-Object flow_id, domain
 ```
 
 Unix:
 
 ```bash
-curl -fsS http://127.0.0.1:7021/api/v2/session/interventions | python3 -c 'import json,sys; [print(f["flow_id"], f["domain"]) for f in json.load(sys.stdin)["flows"] if f["domain"] in ("example.com","wikipedia.org","toscrape.com","ycombinator.com","wp.pl","reddit.com","stackoverflow.com","github.com","bbc.com","justjoin.it","glassdoor.com","nowsecure.nl","indeed.com","g2.com","linkedin.com","allegro.pl","amazon.pl","amazon.com","amazon.co.uk","amazon.se","amazon.de","amazon.fr","amazon.it","amazon.es","amazon.co.jp","friendlycaptcha.com","mtcaptcha.com","hcaptcha.com","saucedemo.com")]'
+curl -fsS http://127.0.0.1:7021/api/v2/session/interventions | python3 -c 'import json,sys; [print(f["flow_id"], f["domain"]) for f in json.load(sys.stdin)["flows"] if f["domain"] in ("example.com","wikipedia.org","toscrape.com","ycombinator.com","wp.pl","reddit.com","stackoverflow.com","github.com","bbc.com","justjoin.it","glassdoor.com","nowsecure.nl","indeed.com","g2.com","linkedin.com","allegro.pl","amazon.pl","amazon.com","amazon.co.uk","amazon.se","amazon.de","amazon.fr","amazon.it","amazon.es","amazon.co.jp","friendlycaptcha.com","mtcaptcha.com","hcaptcha.com","ti.com","saucedemo.com")]'
 ```
 
 Expect one line per open window of this spec's sites, and no line when none is open. Close each listed window with
@@ -496,18 +523,32 @@ Then delete the keys this run wrote, the same three `DEL` commands as Reset stat
 shells.
 
 ```bash
-docker exec redis redis-cli DEL session:example.com:default session:wikipedia.org:default session:toscrape.com:default session:ycombinator.com:default session:wp.pl:default session:reddit.com:default session:stackoverflow.com:default session:github.com:default session:bbc.com:default session:justjoin.it:default session:glassdoor.com:default session:nowsecure.nl:default session:indeed.com:default session:g2.com:default session:linkedin.com:default session:allegro.pl:default session:amazon.pl:default session:amazon.com:default session:amazon.co.uk:default session:amazon.se:default session:amazon.de:default session:amazon.fr:default session:amazon.it:default session:amazon.es:default session:amazon.co.jp:default session:friendlycaptcha.com:default session:mtcaptcha.com:default session:hcaptcha.com:default session:saucedemo.com:default session:saucedemo.com:e2e
+docker exec redis redis-cli DEL session:example.com:default session:wikipedia.org:default session:toscrape.com:default session:ycombinator.com:default session:wp.pl:default session:reddit.com:default session:stackoverflow.com:default session:github.com:default session:bbc.com:default session:justjoin.it:default session:glassdoor.com:default session:nowsecure.nl:default session:indeed.com:default session:g2.com:default session:linkedin.com:default session:allegro.pl:default session:amazon.pl:default session:amazon.com:default session:amazon.co.uk:default session:amazon.se:default session:amazon.de:default session:amazon.fr:default session:amazon.it:default session:amazon.es:default session:amazon.co.jp:default session:friendlycaptcha.com:default session:mtcaptcha.com:default session:hcaptcha.com:default session:ti.com:default session:saucedemo.com:default session:saucedemo.com:e2e
 ```
 
 ```bash
-docker exec redis redis-cli DEL tier_memory:example.com tier_memory:wikipedia.org tier_memory:toscrape.com tier_memory:ycombinator.com tier_memory:wp.pl tier_memory:reddit.com tier_memory:stackoverflow.com tier_memory:github.com tier_memory:bbc.com tier_memory:justjoin.it tier_memory:glassdoor.com tier_memory:nowsecure.nl tier_memory:indeed.com tier_memory:g2.com tier_memory:linkedin.com tier_memory:allegro.pl tier_memory:amazon.pl tier_memory:amazon.com tier_memory:amazon.co.uk tier_memory:amazon.se tier_memory:amazon.de tier_memory:amazon.fr tier_memory:amazon.it tier_memory:amazon.es tier_memory:amazon.co.jp tier_memory:friendlycaptcha.com tier_memory:mtcaptcha.com tier_memory:hcaptcha.com tier_memory:saucedemo.com
+docker exec redis redis-cli DEL tier_memory:example.com tier_memory:wikipedia.org tier_memory:toscrape.com tier_memory:ycombinator.com tier_memory:wp.pl tier_memory:reddit.com tier_memory:stackoverflow.com tier_memory:github.com tier_memory:bbc.com tier_memory:justjoin.it tier_memory:glassdoor.com tier_memory:nowsecure.nl tier_memory:indeed.com tier_memory:g2.com tier_memory:linkedin.com tier_memory:allegro.pl tier_memory:amazon.pl tier_memory:amazon.com tier_memory:amazon.co.uk tier_memory:amazon.se tier_memory:amazon.de tier_memory:amazon.fr tier_memory:amazon.it tier_memory:amazon.es tier_memory:amazon.co.jp tier_memory:friendlycaptcha.com tier_memory:mtcaptcha.com tier_memory:hcaptcha.com tier_memory:ti.com tier_memory:saucedemo.com
 ```
 
 ```bash
-docker exec redis redis-cli DEL novnc_window_result:example.com:default novnc_window_result:wikipedia.org:default novnc_window_result:toscrape.com:default novnc_window_result:ycombinator.com:default novnc_window_result:wp.pl:default novnc_window_result:reddit.com:default novnc_window_result:stackoverflow.com:default novnc_window_result:github.com:default novnc_window_result:bbc.com:default novnc_window_result:justjoin.it:default novnc_window_result:glassdoor.com:default novnc_window_result:nowsecure.nl:default novnc_window_result:indeed.com:default novnc_window_result:g2.com:default novnc_window_result:linkedin.com:default novnc_window_result:allegro.pl:default novnc_window_result:amazon.pl:default novnc_window_result:amazon.com:default novnc_window_result:amazon.co.uk:default novnc_window_result:amazon.se:default novnc_window_result:amazon.de:default novnc_window_result:amazon.fr:default novnc_window_result:amazon.it:default novnc_window_result:amazon.es:default novnc_window_result:amazon.co.jp:default novnc_window_result:friendlycaptcha.com:default novnc_window_result:mtcaptcha.com:default novnc_window_result:hcaptcha.com:default novnc_window_result:saucedemo.com:default novnc_window_result:saucedemo.com:e2e
+docker exec redis redis-cli DEL novnc_window_result:example.com:default novnc_window_result:wikipedia.org:default novnc_window_result:toscrape.com:default novnc_window_result:ycombinator.com:default novnc_window_result:wp.pl:default novnc_window_result:reddit.com:default novnc_window_result:stackoverflow.com:default novnc_window_result:github.com:default novnc_window_result:bbc.com:default novnc_window_result:justjoin.it:default novnc_window_result:glassdoor.com:default novnc_window_result:nowsecure.nl:default novnc_window_result:indeed.com:default novnc_window_result:g2.com:default novnc_window_result:linkedin.com:default novnc_window_result:allegro.pl:default novnc_window_result:amazon.pl:default novnc_window_result:amazon.com:default novnc_window_result:amazon.co.uk:default novnc_window_result:amazon.se:default novnc_window_result:amazon.de:default novnc_window_result:amazon.fr:default novnc_window_result:amazon.it:default novnc_window_result:amazon.es:default novnc_window_result:amazon.co.jp:default novnc_window_result:friendlycaptcha.com:default novnc_window_result:mtcaptcha.com:default novnc_window_result:hcaptcha.com:default novnc_window_result:ti.com:default novnc_window_result:saucedemo.com:default novnc_window_result:saucedemo.com:e2e
 ```
 
 Each `DEL` prints the number of keys it removed. Any count is fine.
+
+Delete the download of row al with the same commands as Reset state.
+
+```bash
+curl -fsS "http://127.0.0.1:7021/api/v2/web/downloads?limit=100" -H "X-Ascend-Tenant: e2e-dl-realworld" | python3 -c "import json,sys; [print(i['download_id']) for i in json.load(sys.stdin)['items']]" | while read -r id; do curl -fsS -X DELETE "http://127.0.0.1:7021/api/v2/web/downloads/${id}" -H "X-Ascend-Tenant: e2e-dl-realworld"; done
+```
+
+PowerShell:
+
+```powershell
+(Invoke-RestMethod "http://127.0.0.1:7021/api/v2/web/downloads?limit=100" -Headers @{"X-Ascend-Tenant"="e2e-dl-realworld"}).items | ForEach-Object { Invoke-WebRequest -Method Delete "http://127.0.0.1:7021/api/v2/web/downloads/$($_.download_id)" -Headers @{"X-Ascend-Tenant"="e2e-dl-realworld"} | Out-Null }
+```
+
+Expect no output, and the list of the tenant then holds no item.
 
 Last, remove the report directory with the folder run's results file and every re-run file in it. The Expected
 checks have read them by now.
@@ -543,7 +584,8 @@ The login-and-seed harness is a Playwright script under `e2e/harness/`.
   `amazon.com`, `amazon.co.uk` and `amazon.se` from the retail anti-bot rows, and the five rows aa to ae for five
   Amazon marketplaces: `amazon.de`, `amazon.fr`, `amazon.it`, `amazon.es` and `amazon.co.jp`), and
   `session:saucedemo.com:e2e` plus `novnc_window_result:saucedemo.com:e2e` for Part 2. Reset and cleanup delete
-  exactly these keys.
+  exactly these keys. Row al stores one download of the tenant `e2e-dl-realworld`, and reset and cleanup delete
+  it through the REST delete. No other spec uses that tenant.
 - Conflicts with: test 6 and test 3 (they share `wikipedia.org`, `toscrape.com` and `example.com` keys and read
   cache entries with the matrix), and any test sharing a target domain's key. Row u's
   428 holds one NoVNC window slot test 11's human may need until this spec closes it, and the matrix must not run

@@ -10,10 +10,13 @@ Copy this file to `../runs/<UTC-timestamp>_21-platform-contract-tasks.md` before
 
 - [ ] Bruno CLI present (`bru --version` returns a version)
 - [ ] ascend-web-hunter `/health` returns HTTP 200 with `status` `ok`, `service` `ascend-web-hunter` and a non-empty `version`
+- [ ] Redis reachable (`docker exec redis redis-cli PING` returns `PONG`)
 
 ### Reset state
 
-- [ ] None required
+- [ ] Baseline recorded: output of `docker exec redis redis-cli --scan --pattern "session:example.com:*"` copied into this record
+- [ ] Baseline recorded: output of `docker exec redis redis-cli --scan --pattern "session:169.254.169.254:*"` copied into this record
+- [ ] Baseline recorded: output of `docker exec redis redis-cli --scan --pattern "session:e2e-fake-site-blocked:*"` copied into this record
 
 ### Run
 
@@ -43,8 +46,9 @@ Copy this file to `../runs/<UTC-timestamp>_21-platform-contract-tasks.md` before
 - [ ] `health-foreign-host.yml`: `GET /health` with a foreign `Host`, HTTP 200
 - [ ] `origin-refused.yml`: 4xx and no `mcp-session-id`
 - [ ] `oversized-body.yml`: HTTP 413 and no `mcp-session-id`
-- [ ] `tools-list-after-oversize.yml`: HTTP 200, exactly 11 tools, the eleven `src/api/mcp/mcp_server.py` registers (`session_cancel_intervention` among them)
+- [ ] `tools-list-after-oversize.yml`: HTTP 200, the 11 core tools `src/api/mcp/mcp_server.py` registers (`session_cancel_intervention` among them), every other tool one of the 8 download tools, and the count 11 (`web-download` off) or 19 with all 8 download tools present (`web-download` on), never a partial set
 - [ ] `read-blocked-name.yml`: a read of `fake_site_blocked_url`, HTTP 400 with the full problem body of design D23 (`Content-Type` `application/problem+json`, `code` `unsafe_uri`, `type` `https://ascend.ai/errors/unsafe-uri`, `status` 400, an `instance`, a 32 hex `traceId`)
+- [ ] No session key written: after the run the three scans of `session:example.com:*`, `session:169.254.169.254:*` and `session:e2e-fake-site-blocked:*` each print exactly the keys of their baseline, no new key
 
 ### Post-run cleanup
 

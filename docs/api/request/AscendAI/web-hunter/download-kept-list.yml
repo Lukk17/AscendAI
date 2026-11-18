@@ -1,0 +1,34 @@
+info:
+  name: download-kept-list
+  type: http
+  seq: 15
+
+http:
+  method: GET
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads/kept?limit=20"
+  headers:
+    - name: X-Ascend-Tenant
+      value: default
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 200", function () {
+            expect(res.getStatus()).to.equal(200);
+        });
+        test("list answers the kept items and a cursor", function () {
+            const b = res.getBody();
+            expect(b.items).to.be.an("array");
+            expect(b).to.have.property("next_cursor");
+            b.items.forEach(function (item) {
+                expect(item.kept_at).to.be.a("string").and.not.empty;
+            });
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

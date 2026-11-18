@@ -36,15 +36,18 @@ A `cf_clearance` cookie saved while the page is still a wall is a FAIL of the ca
 cookie on its own while the page stays HTTP 403 "Just a moment", and such a cookie opens nothing, so the cookie alone
 proves nothing. A NoVNC window saves only once its page verdict is accepted.
 
-A 428 on Call 2 is a FAIL. It is register defect F54 in
-[../../../../docs/DEFECT_REGISTER.md](../../../../docs/DEFECT_REGISTER.md) until its fix lands: a stored session
-routes the read straight to the browser tiers, whose fingerprint is not the one the `cf_clearance` cookie was
-issued to, so Cloudflare challenges it again and the read ends at the human window. Record the response body
+A 428 on Call 2 is a FAIL. It is a regression of register defect F54 in
+[../../../../docs/DEFECT_REGISTER.md](../../../../docs/DEFECT_REGISTER.md). A stored session of any producer starts
+the read at the first browser tier, `4-playwright_stealth`, which is the intended rule of the 2026-10-20 and
+2026-11-09 amendments of
+[../../docs/architecture/decisions/ADR-010-producer-aware-session-replay.md](../../docs/architecture/decisions/ADR-010-producer-aware-session-replay.md).
+That tier must pass with the stored `cf_clearance` and serve the page, so a 428 means the stored clearance was not
+reused and Cloudflare challenged the read again until it ended at the human window. Record the response body
 verbatim in the run record so the register entry can cite it.
 
 Why this site and not the democaptcha form spec 11 uses: the democaptcha form renders its hCaptcha widget on every
 load regardless of cookies, so a second read of it always carries a block signature and can never show reuse
-(register A60). A Cloudflare-protected page serves plain content once the browser holds its clearance, so the wall
+(register F55). A Cloudflare-protected page serves plain content once the browser holds its clearance, so the wall
 disappears when the clearance is reused, and the test needs nobody at the keyboard unless Call 1 answers 428.
 
 ### Contract (how the service signals each verdict)
@@ -299,7 +302,7 @@ Unix:
 - Call 2: HTTP `200`, `status="success"`, one of `content`, `text` or `markdown` is a string of at least 50
   characters, the body carries no `vnc_url`, and the `responseTime` from step 5 is smaller than Call 1's from step
   2, a comparison the human branch does not make. Both values go into the run record. No `428`. A `428` on Call 2 is a FAIL and is register defect F54 in
-  [../../../../docs/DEFECT_REGISTER.md](../../../../docs/DEFECT_REGISTER.md) until its fix lands. Record the
+  [../../../../docs/DEFECT_REGISTER.md](../../../../docs/DEFECT_REGISTER.md). Record the
   response body verbatim under Additional tasks I did.
 - Clean up the records this test created, so the next run starts cold again. When Call 1 or Call 2 answered 428,
   its NoVNC flow is still open and can save the session later, so first close the `scrapingcourse.com` windows the

@@ -63,7 +63,7 @@ be run on its own.
    browser-tier Cloudflare, Playwright JS-rendered) against real sites.
 7. [7-authenticated-realworld-scraping-test.md](7-authenticated-realworld-scraping-test.md). Real-world URL matrix
    plus automated saucedemo login-reuse. Two parts, both automated, no human step. Runs after test 6 because both
-   read `wikipedia.org` and `toscrape.com`.
+   read `wikipedia.org` and `toscrape.com`. Row al downloads a public datasheet PDF (needs `web-download`).
 8. [8-session-clear-test.md](8-session-clear-test.md). `POST /api/v2/web/session/clear` against a seeded and an
    unseeded session. Redis-only, no egress - cheapest test in the suite alongside 1 and 4. Do not run in parallel
    with test 10.
@@ -80,7 +80,8 @@ be run on its own.
     `session:democaptcha.com:default`. Asserts the capture only, since the form renders its widget on every load and
     a second read of it can never show reuse (register A60). Part 2 opens two windows at once (profiles `e2e-h1`
     then `e2e-h2`) and solves them out of order (`e2e-h2` first), asserting the listing frees exactly that flow's
-    slot each time and each profile's session holds `hmt_id` with the other key unchanged. Runs last of all, alone,
+    slot each time and each profile's session holds `hmt_id` with the other key unchanged. Part 3 downloads the
+    fake site's `/gate/canary.pdf` behind a gate a human opens with one click. Runs last of all, alone,
     on the main session, and only on a human's go.
 12. [12-clearance-reuse-test.md](12-clearance-reuse-test.md). Stored Cloudflare clearance reused on a second read
     of the same site, fully automated: a cold read of `scrapingcourse.com` stores `cf_clearance`, and a read of the
@@ -139,7 +140,12 @@ be run on its own.
     saved record holds `li_at` by name, the feed reads logged in before and after a restart of the
     ascend-web-hunter container, and a second login window ends `already_authenticated`. Main session only,
     runs alone, on a human's go.
-    Twenty two specs in all, twenty of them automated (specs 11 and 22 need a human).
+23. [23-downloads-test.md](23-downloads-test.md). File downloads on the shared fake site for the tenants
+    `e2e-dl-a` and `e2e-dl-b`: the canary PDF stored with `fetch_path` `direct`, the signed link, deduplication by
+    content, tenant isolation, a redirect to the blocked name refused, a walled file answering 428, and the kept file
+    life cycle. Needs `web-download` in `ASCEND_MODULES`. Step 6 opens one NoVNC window, so not beside 20 or 21, and
+    its reset empties the fake site request log and deletes the fake site's tier memory and session.
+    Twenty three specs in all, twenty one of them automated (specs 11 and 22 need a human).
 
 ## Cross-cutting conventions
 

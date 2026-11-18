@@ -12,6 +12,7 @@ boxes as you go. Record each best-effort row's actual verdict and any skip under
 - [ ] `bru --version` returns a version string.
 - [ ] `curl -fsS http://127.0.0.1:7021/health` returns HTTP 200 with `status` `ok`, `service` `ascend-web-hunter` and a non-empty `version`.
 - [ ] `GET /api/v2/session/interventions` reports `active_flows` `0` and `max_concurrent_flows` at least `4`, so spec 11's one window leaves at least three slots for this matrix, and spec 20 ([../20-concurrent-interventions-test.md](../20-concurrent-interventions-test.md)) is not running, because it fills every slot at any cap (the one cap rule of the spec).
+- [ ] `GET /api/v2/web/downloads` as `e2e-dl-realworld` answers 200, so downloads are on for row al.
 
 ### Reset state
 
@@ -19,6 +20,7 @@ boxes as you go. Record each best-effort row's actual verdict and any skip under
 - [ ] Deleted the exact `session:<domain>:default` keys (plus `session:saucedemo.com:e2e`) with one `DEL`, so the before/after pairs start genuinely blocked.
 - [ ] Deleted the exact `tier_memory:<domain>` keys with one `DEL`.
 - [ ] Deleted the exact `novnc_window_result:<domain>:default` keys (plus `novnc_window_result:saucedemo.com:e2e`) with one `DEL`.
+- [ ] Deleted every download of the tenant `e2e-dl-realworld` through the REST delete, and its list then held no item.
 - [ ] Started at least 300 s (`READ_CACHE_TTL_SECONDS`) after any earlier read of this spec's addresses.
 
 ### Part 2 - Login session reuse (saucedemo, AUTOMATED)
@@ -92,10 +94,15 @@ boxes as you go. Record each best-effort row's actual verdict and any skip under
 
 - [ ] ak `nowsecure.nl` with tier `4a-patchright` → HTTP 200 success or HTTP 428 with the human-help problem body recorded; a 5xx fails the row.
 
+### Part 1 - File download (gated: 201)
+
+- [ ] al `www.ti.com/lit/ds/symlink/lm358.pdf` as tenant `e2e-dl-realworld` → gated: HTTP 201 with a `Location` header, `family` `pdf`, `deduplicated` false, `size_bytes` greater than 0 and `sha256` equal to `download_id` (measured 2026-11-11: 4150801 bytes).
+
 ### Post-run cleanup
 
 - [ ] Closed each listed flow for this spec's sites with its own `DELETE /api/v2/session/interventions/<flow_id>` call, each answering `204` (a `404` only for a window that ended on its own), and the listing after it showed no flow for this spec's sites.
 - [ ] Then deleted the same three key families as Reset state, each with one `DEL` naming the exact keys.
+- [ ] Deleted the download of row al through the REST delete, as in Reset state.
 - [ ] Last, removed the `E2E_OUT` report directory.
 
 ### Contract

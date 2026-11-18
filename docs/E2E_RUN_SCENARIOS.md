@@ -13,8 +13,8 @@ more than one suite's runners share a host.
 
 It also defines one [service suite](#service-suites) per service, plus one Platform suite for the stack-wide observability specs: the way to run a single service's end-to-end specs alone, without running every other suite to test that one service.
 
-The repository ships 79 specs total across the seven suites (11 + 6 + 7 + 21 + 7 + 22 + 5). No single scenario below runs
-all 79 with nobody at the keyboard, because two specs need a human at NoVNC: `ascend-web-hunter` spec 11
+The repository ships 80 specs total across the seven suites (11 + 6 + 7 + 21 + 7 + 23 + 5). No single scenario below runs
+all 80 with nobody at the keyboard, because two specs need a human at NoVNC: `ascend-web-hunter` spec 11
 (`11-captcha-solve-and-capture`) to solve an hCaptcha challenge, and `ascend-web-hunter` spec 22
 (`22-human-login-reuse`) to log in to the human's own LinkedIn account. Scenarios 3 and 4 run every spec, and both need a human present for those two specs. No spec needs LM Studio: every enabled provider row in the Bruno requests the specs run selects a hosted provider. So Scenario 2 runs the same specs as Scenario 1, and Scenario 4 the same as Scenario 3. The LM Studio column records only whether LM Studio is running on the host during the sweep.
 
@@ -30,12 +30,12 @@ Before running any end-to-end test, ask which scenario or which service suite fr
 
 | Scenario | Stack | LM Studio | Human at keyboard | Spec count |
 | :------- | :---- | :-------- | :----------------- | :--------- |
-| 1 | Full (`ascend-ai`, includes the scraping stack) | Off | No | 77 |
-| 2 | Full (`ascend-ai`, includes the scraping stack) | On | No | 77 |
-| 3 | Full (`ascend-ai`, includes the scraping stack) | Off | Yes | 79 |
-| 4 | Full (`ascend-ai`, includes the scraping stack) | On | Yes | 79 |
-| 5 | Scraping only (`ascend-scrapper`) | Not applicable | Yes | 20 |
-| 6 | Scraping only (`ascend-scrapper`) | Not applicable | No | 18 |
+| 1 | Full (`ascend-ai`, includes the scraping stack) | Off | No | 78 |
+| 2 | Full (`ascend-ai`, includes the scraping stack) | On | No | 78 |
+| 3 | Full (`ascend-ai`, includes the scraping stack) | Off | Yes | 80 |
+| 4 | Full (`ascend-ai`, includes the scraping stack) | On | Yes | 80 |
+| 5 | Scraping only (`ascend-scrapper`) | Not applicable | Yes | 21 |
+| 6 | Scraping only (`ascend-scrapper`) | Not applicable | No | 19 |
 
 ---
 
@@ -88,6 +88,9 @@ already holds that name). Every `docker exec redis ...` command a web-hunter spe
   standalone (it cannot be, its containers are already part of `ascend-ai`).
 - Local-dev prerequisites: PostgreSQL `:5432` (database `ascend_ai`, user `postgres`, password `local`), Redis
   `:6379`, Qdrant `:6333`, and S3-compatible object storage (Floci) `:4566`, all up before `docker compose up`.
+- Modules: `COMPOSE_PROFILES` in `.env` holds `web-download`, which the development compose file passes to
+  `ascend-web-hunter` as `ASCEND_MODULES`. `ascend-web-hunter` spec 23 (`23-downloads`), row al of spec 7 and
+  Part 3 of spec 11 call the download routes, which answer 404 without it. `DOWNLOAD_SCAN_MODE` stays `off`.
 - LM Studio: off. No spec needs it. Memory specs 2, 3, 5, and 6 embed through the `openai` provider, which every insert and search request under [docs/api/request/AscendAI/memory/testing](api/request/AscendAI/memory/testing) pins, so `MEM0_DEFAULT_PROVIDER=lmstudio` never applies to them.
 - Human at keyboard: not needed. `ascend-web-hunter` specs 11 and 22 (the only human-gated specs in the repository)
   do not run in this scenario.
@@ -108,9 +111,9 @@ docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e
 | ascend-memory | 1-7 | 7 |
 | ascend-ocr | 1-21 | 21 |
 | ascend-weather-mcp | 1-7 | 7 |
-| ascend-web-hunter | 1-10, 12-17, 18-21 | 20 |
+| ascend-web-hunter | 1-10, 12-17, 18-21, 23 | 21 |
 | platform | tasks 17.3, 17.4, 17.5, 17.6, 17.7 | 5 |
-| Total | | 77 |
+| Total | | 78 |
 
 ### Skipped specs
 
@@ -130,8 +133,10 @@ docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e
 4. Memory runs its full chain, specs 1 through 7, in any order or in parallel, since the six writing specs use disjoint user ids and spec 7 reads only.
 5. Web-hunter's own chain: spec 1, then spec 16 (its reset empties the fake site request log, so
     specs 13, 14 and 15, which assert on that log, never overlap it), then spec 18 (its reset also empties that log
-    and it asserts on it, so it runs before specs 13, 14 and 15), then specs 2, 4, 5, 9, 21 in
-    parallel, then spec 6, then spec 12 (same site as spec 6, and spec 7's reset deletes only the named
+    and it asserts on it, so it runs before specs 13, 14 and 15), then spec 23 (`23-downloads-test.md`) alone (its
+    reset also empties that log and deletes the fake site's tier memory and session, and its step 6 opens a NoVNC
+    window, so it runs beside none of specs 13, 14, 15, 16, 18 and 19 nor beside spec 21, which expects no window
+    open), then specs 2, 4, 5, 9, 21 in parallel, then spec 6, then spec 12 (same site as spec 6, and spec 7's reset deletes only the named
     keys of its own domains, so it leaves this capture alone), then spec 7 (fully automated, its
     `409 novnc_busy` rows re-run after it closes its own earlier windows), then spec 3, then spec 8, then spec 17 (`17-session-import-test.md`, after spec 8 and before spec 10), then spec 10 alone,
     then spec 20 (`20-concurrent-interventions-test.md`) of `open-several-novnc-windows-at-once` alone, then spec 19 alone
@@ -182,9 +187,9 @@ docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e
 | ascend-memory | 1-7 | 7 |
 | ascend-ocr | 1-21 | 21 |
 | ascend-weather-mcp | 1-7 | 7 |
-| ascend-web-hunter | 1-10, 12-17, 18-21 | 20 |
+| ascend-web-hunter | 1-10, 12-17, 18-21, 23 | 21 |
 | platform | tasks 17.3, 17.4, 17.5, 17.6, 17.7 | 5 |
-| Total | | 77 |
+| Total | | 78 |
 
 ### Skipped specs
 
@@ -231,9 +236,9 @@ docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e
 | ascend-memory | 1-7 | 7 |
 | ascend-ocr | 1-21 | 21 |
 | ascend-weather-mcp | 1-7 | 7 |
-| ascend-web-hunter | 1-22 | 22 |
+| ascend-web-hunter | 1-23 | 23 |
 | platform | tasks 17.3, 17.4, 17.5, 17.6, 17.7 | 5 |
-| Total | | 79 |
+| Total | | 80 |
 
 ### Skipped specs
 
@@ -245,7 +250,8 @@ Same as [Scenario 1's run order](#run-order) through web-hunter's spec 19, then 
 
 6. Spec 11 (`11-captcha-solve-and-capture`) runs last across the entire sweep, after every other suite and
    web-hunter's own specs 1 through 10 and 12 have finished, with its Part 2 (two windows solved out of order,
-   `e2e-h2` before `e2e-h1`). The runner posts the exact `vnc_url` strings from spec
+   `e2e-h2` before `e2e-h1`) and its Part 3 (a download behind a fake site gate the human opens with one click,
+   then the same download answers 201). The runner posts the exact `vnc_url` strings from spec
    11's Call 1 and Part 2 responses into the chat verbatim, waits for the human to confirm they solved each hCaptcha challenge
    and submitted the form, and only then checks `session:democaptcha.com:default` and then
    `session:democaptcha.com:e2e-h2` and `session:democaptcha.com:e2e-h1` in Redis for the `hmt_id` cookie
@@ -289,9 +295,9 @@ docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e
 | ascend-memory | 1-7 | 7 |
 | ascend-ocr | 1-21 | 21 |
 | ascend-weather-mcp | 1-7 | 7 |
-| ascend-web-hunter | 1-22 | 22 |
+| ascend-web-hunter | 1-23 | 23 |
 | platform | tasks 17.3, 17.4, 17.5, 17.6, 17.7 | 5 |
-| Total | | 79 |
+| Total | | 80 |
 
 ### Skipped specs
 
@@ -300,7 +306,7 @@ None. Like Scenario 3, this scenario runs every spec the repository ships.
 ### Run order
 
 Same as [Scenario 2's run order](#run-order-1) through web-hunter's spec 19, then the same closing step as
-[Scenario 3's steps 6 and 7](#run-order-2): spec 11 with its Part 2, human-gated, `vnc_url` strings pasted verbatim, human confirmation
+[Scenario 3's steps 6 and 7](#run-order-2): spec 11 with its Parts 2 and 3, human-gated, `vnc_url` strings pasted verbatim, human confirmation
 before each capture check, then spec 22 alone on the main session.
 
 ### Post-sweep
@@ -322,7 +328,12 @@ docker rm -f e2e-fake-site
 - Local-dev prerequisites: none of PostgreSQL or Qdrant are needed, since no suite in this scenario
   touches the agent, memory, OCR, audio, or weather containers. Redis is needed, but supplied by the bundled
   `redis` service (container name `ascend-scrapper-redis`), not the host's external-prerequisite Redis: set
-  `COMPOSE_PROFILES=redis` and `REDIS_URL=redis://redis:6379/0` in `.env` when no host Redis runs.
+  `COMPOSE_PROFILES=redis` and `REDIS_URL=redis://redis:6379/0` in `.env` when no host Redis runs. The object store
+  (Floci) `:4566` on the host is needed by specs 16 and 23, row al of spec 7 and Part 3 of spec 11.
+- Modules: `COMPOSE_PROFILES` in `.env` holds `web-download` (`COMPOSE_PROFILES=web-download`, or
+  `COMPOSE_PROFILES=redis,web-download` with the bundled Redis), which the scraping compose file passes to
+  `ascend-web-hunter` as `ASCEND_MODULES`. Spec 23, row al of spec 7 and Part 3 of spec 11 call the download routes,
+  which answer 404 without it. `DOWNLOAD_SCAN_MODE` stays `off`.
 - LM Studio: not applicable. `ascend-web-hunter` has no LM Studio dependency.
 - Telemetry: none. The OpenTelemetry collector lives only in the `ascend-ai` project, so the scraping file alone leaves
   `OTEL_EXPORTER_OTLP_ENDPOINT` empty and `ascend-web-hunter` builds no exporter. Leave the variable out of `.env`
@@ -344,8 +355,8 @@ docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-a
 
 | Suite | Specs run | Count |
 | :---- | :-------- | :---- |
-| ascend-web-hunter | 1-13, 16-22 | 20 |
-| Total | | 20 |
+| ascend-web-hunter | 1-13, 16-23 | 21 |
+| Total | | 21 |
 
 ### Skipped specs
 
@@ -355,12 +366,12 @@ None. Only the web-hunter suite runs in this scenario, and it runs in full.
 
 Web-hunter's own chain, unmodified by any cross-suite constraint since no other suite is running: spec 1, then
 spec 16 (its reset empties the fake site request log, so spec 13, which asserts on that log, never overlaps
-it), then spec 18 (its reset also empties that log and it asserts on it, so it runs before spec 13), then specs 2, 4, 5, 9, 13, 21 in parallel, then spec 6, then spec 12 (same site as spec 6, and spec 7's reset deletes only the
+it), then spec 18 (its reset also empties that log and it asserts on it, so it runs before spec 13), then spec 23 (`23-downloads-test.md`) alone (its reset also empties that log and deletes the fake site's tier memory and session, and its step 6 opens a NoVNC window), then specs 2, 4, 5, 9, 13, 21 in parallel, then spec 6, then spec 12 (same site as spec 6, and spec 7's reset deletes only the
 named keys of its own domains, so it leaves this capture alone), then spec 7 (fully automated, its `409 novnc_busy` rows re-run after it closes its
 own earlier windows), then spec 3, then spec 8, then spec 17 (`17-session-import-test.md`, after spec 8 and before spec 10), then spec 10 alone, then spec 20
 (`20-concurrent-interventions-test.md`) of `open-several-novnc-windows-at-once` alone, then spec 19 alone (each wall row of either spec opens a NoVNC flow, so
 neither runs beside any spec that can answer a 428), then spec 11 (`11-captcha-solve-and-capture`)
-last with its Part 2 (two windows solved out of order, `e2e-h2` before `e2e-h1`), human-gated. The runner posts each exact `vnc_url` string from spec 11's responses into the chat
+last with its Part 2 (two windows solved out of order, `e2e-h2` before `e2e-h1`) and its Part 3 (a download behind a fake site gate the human opens with one click), human-gated. The runner posts each exact `vnc_url` string from spec 11's responses into the chat
 verbatim, waits for the human to confirm they solved each hCaptcha challenge and submitted the form, and only then
   checks `session:democaptcha.com:default`, `session:democaptcha.com:e2e-h2` and `session:democaptcha.com:e2e-h1` in Redis for the `hmt_id` cookie (the capture check), which closes the
   spec. Spec 22 (`22-human-login-reuse`) runs after spec 11, alone, on the main session, with its `vnc_url` pasted
@@ -406,8 +417,8 @@ docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-a
 
 | Suite | Specs run | Count |
 | :---- | :-------- | :---- |
-| ascend-web-hunter | 1-10, 12, 13, 16-21 | 18 |
-| Total | | 18 |
+| ascend-web-hunter | 1-10, 12, 13, 16-21, 23 | 19 |
+| Total | | 19 |
 
 ### Skipped specs
 
@@ -417,7 +428,7 @@ docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-a
 ### Run order
 
 Web-hunter's own chain, same as [Scenario 5's run order](#run-order-4) through spec 19, with spec 12 in its place
-after spec 6, specs 13 and 21 in the parallel group and specs 16 and 18 after spec 1, spec 17 after spec 8 and before spec 10, spec 20
+after spec 6, specs 13 and 21 in the parallel group and specs 16, 18 and 23 after spec 1, in that order and each alone, spec 17 after spec 8 and before spec 10, spec 20
 (`20-concurrent-interventions-test.md`) alone after spec 10 and spec 19 alone after spec 20. Specs 11 and 22 do not run.
 
 ### Post-sweep
@@ -626,7 +637,8 @@ Resets: specs 1 through 6 need none. Spec 7's own Reset state restarts the `asce
 ### ascend-web-hunter service suite
 
 - Compose: either project. On the scraping project alone (`ascend-scrapper`), this service suite is [Scenario 5](#scenario-5-human-captcha-scraping-compose-only) with specs 11 and 22 or [Scenario 6](#scenario-6-automated-scraping-compose-only) without them, and their preconditions apply unchanged, including the bundled `ascend-scrapper-redis` when the host has no Redis. When the `ascend-ai` project is already up, run the same specs against the three containers it includes (`searxng`, `ascend-web-hunter`, `ngrok-ascend-web-hunter`) with no project switch. Never have both projects up, per [Compose projects and the shared container names](#compose-projects-and-the-shared-container-names).
-- External prerequisites: Redis `:6379` on the host, or the bundled Redis on the scraping project. PostgreSQL and Qdrant are not used. The object store `:4566` on the host is used by spec 16 for the crawl result objects.
+- External prerequisites: Redis `:6379` on the host, or the bundled Redis on the scraping project. PostgreSQL and Qdrant are not used. The object store `:4566` on the host is used by spec 16 for the crawl result objects, and by spec 23, row al of spec 7 and Part 3 of spec 11 for the downloads.
+- Modules: `COMPOSE_PROFILES` in `.env` holds `web-download`, which the compose file passes to `ascend-web-hunter` as `ASCEND_MODULES`, so spec 23, row al of spec 7 and Part 3 of spec 11 reach the download routes. Next to the bundled Redis it reads `COMPOSE_PROFILES=redis,web-download`.
 - LM Studio: not applicable.
 - Human at keyboard: only for specs 11 and 22. Leave both out when nobody is at the keyboard. Spec 22 also needs the human's own LinkedIn account, ideally a second account.
 - Credentials in `.env`: `SEARXNG_SECRET` (mandatory), `NGROK_AUTHTOKEN`. `VNC_PASSWORD` is optional in this dev stack and worth setting before a human opens the tunnel for spec 11 or 22. Set it for spec 22 in every case, because the human types a real password into that window.
@@ -666,9 +678,10 @@ docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-a
 | 20 | [20-concurrent-interventions-test.md](../apps/ascend-web-hunter/e2e/testing/20-concurrent-interventions-test.md) |
 | 21 | [21-platform-contract-test.md](../apps/ascend-web-hunter/e2e/testing/21-platform-contract-test.md) |
 | 22 | [22-human-login-reuse-test.md](../apps/ascend-web-hunter/e2e/testing/22-human-login-reuse-test.md) |
+| 23 | [23-downloads-test.md](../apps/ascend-web-hunter/e2e/testing/23-downloads-test.md) |
 
-Run order: [Scenario 5's run order](#run-order-4) with specs 16 and 18 after spec 1, spec 17 after spec 8 and before spec 10, spec 21 in the parallel group, spec 20
-(`20-concurrent-interventions-test.md`) alone after spec 10 and spec 19 alone after spec 20, whichever project is up. Spec 14 needs the full `ascend-ai` stack and spec 15 the scenario preconditions, so neither runs in this suite. Spec 11, when it runs, goes last with its Part 2, alone, on the main session, with its `vnc_url` values pasted verbatim and the human's confirmation before each capture check. Spec 22, when it runs, goes after spec 11, alone, on the main session, never beside spec 20 or spec 7, because its Step 7 restarts the `ascend-web-hunter` container.
+Run order: [Scenario 5's run order](#run-order-4) with specs 16, 18 and 23 after spec 1, in that order and each alone, spec 17 after spec 8 and before spec 10, spec 21 in the parallel group, spec 20
+(`20-concurrent-interventions-test.md`) alone after spec 10 and spec 19 alone after spec 20, whichever project is up. Spec 14 needs the full `ascend-ai` stack and spec 15 the scenario preconditions, so neither runs in this suite. Spec 11, when it runs, goes last with its Parts 2 and 3, alone, on the main session, with its `vnc_url` values pasted verbatim and the human's confirmation before each capture check. Spec 22, when it runs, goes after spec 11, alone, on the main session, never beside spec 20 or spec 7, because its Step 7 restarts the `ascend-web-hunter` container.
 
 Resets: each spec's own Reset state names the Redis keys it wipes. The conflicts between specs 3, 6, 7, 8, 10, 11, 12, 17 and 22 over shared `session:*` keys are why the order is fixed, and [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Parallelism and execution order" gives the reason for each. On the scraping project with the bundled Redis, every `docker exec redis` command targets `ascend-scrapper-redis`.
 
@@ -748,7 +761,7 @@ These apply whenever more than one suite's runners share the host, which is ever
 - Weather spec 7 runs last within the weather suite, because it restarts the `ascend-weather-mcp` container,
   clearing the geocoding cache specs 2 through 6 rely on having warmed.
 - Memory specs 2, 3, 5, and 6 run in every full-stack scenario. Their Bruno requests pin the `openai` provider, so they need `OPENAI_API_KEY` and never LM Studio. `MEM0_DEFAULT_PROVIDER=lmstudio` applies only to a caller that omits `provider`.
-- Web-hunter's own chain never breaks inside a full-stack sweep: spec 1, then specs 2, 4, 5, 9, 21 in parallel, then
+- Web-hunter's own chain never breaks inside a full-stack sweep: spec 1, then specs 16, 18 and 23 one at a time, then specs 2, 4, 5, 9, 21 in parallel, then
   spec 6, then spec 12 (same site as spec 6), then spec 7 (fully automated, its
   busy rows re-run after it closes its own earlier windows), then spec 3, then spec 8, then spec 10 alone, then spec 11
   (`11-captcha-solve-and-capture`) last and only on the human's go, with the `vnc_url` pasted verbatim into the
@@ -765,7 +778,7 @@ parallel lane pauses for and resumes after.
 
 A full automated sweep across every suite, measured on 2026-09-10 with five parallel runners, covered 46 specs and
 took about two hours wall-clock end to end. This figure is reported as measured on that date rather than
-reconciled against today's seven-suite total of 79 (or any single scenario's spec count above): the suites have
+reconciled against today's seven-suite total of 80 (or any single scenario's spec count above): the suites have
 since been corrected and extended (see the `07469b9` and `23597ac` commits), so a spec added or corrected after
 2026-09-10 is not represented in that two-hour figure.
 
@@ -781,7 +794,7 @@ since been corrected and extended (see the `07469b9` and `23597ac` commits), so 
 | [apps/ascend-memory/e2e/README.md](../apps/ascend-memory/e2e/README.md) | ascend-memory's 7 specs and its provider dependency |
 | [apps/ascend-ocr/e2e/README.md](../apps/ascend-ocr/e2e/README.md) | ascend-ocr's 21 specs and the engine-bound exclusivity rule |
 | [apps/ascend-weather-mcp/e2e/README.md](../apps/ascend-weather-mcp/e2e/README.md) | ascend-weather-mcp's 7 specs |
-| [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) | ascend-web-hunter's 22 specs, including the human-gated specs 11 and 22, the automated reuse proof in spec 12, the deterministic formats of spec 13, the quarantine-lane routing of spec 14, the AI-run schema extraction of spec 15, the session import of spec 17, the tier ladder guard of spec 18, the challenge verdicts of spec 19 and the platform contract of spec 21 |
+| [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) | ascend-web-hunter's 23 specs, including the human-gated specs 11 and 22, the automated reuse proof in spec 12, the deterministic formats of spec 13, the quarantine-lane routing of spec 14, the AI-run schema extraction of spec 15, the session import of spec 17, the tier ladder guard of spec 18, the challenge verdicts of spec 19, the platform contract of spec 21 and the file downloads of spec 23 |
 | [e2e/platform/README.md](../e2e/platform/README.md) | platform's 5 specs: metrics and targets, logs reach Loki, actuator exposure, AI traffic observability, error to trace |
 | [.agents/skills/e2e-runbooks/SKILL.md](../.agents/skills/e2e-runbooks/SKILL.md) | The general spec / tasks-template / runs methodology and the default concurrency cap |
 | [docs/E2E_COST.md](E2E_COST.md) | Per-provider dollar cost of a sweep, rolled up from each run record's token fields |

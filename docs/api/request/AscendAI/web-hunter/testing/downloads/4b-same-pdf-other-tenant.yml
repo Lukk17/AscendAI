@@ -1,0 +1,37 @@
+info:
+  name: 4b-same-pdf-other-tenant
+  type: http
+  seq: 46
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantB}}"
+  body:
+    type: json
+    data: |-
+      {
+        "url": "http://{{fake_site_allowed_url}}:7031/files/canary.pdf",
+        "expected_type": "pdf"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 201, not deduplicated across tenants", function () {
+            expect(res.getStatus()).to.equal(201);
+            expect(res.getBody().download_id).to.equal(bru.getEnvVar("dlDownloadId"));
+            expect(res.getBody().deduplicated).to.equal(false);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

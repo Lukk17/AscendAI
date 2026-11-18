@@ -132,6 +132,7 @@ build/
 develop-eggs/
 dist/
 downloads/
+!docs/api/request/AscendAI/web-hunter/testing/downloads/
 eggs/
 .eggs/
 lib/

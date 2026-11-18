@@ -20,3 +20,13 @@ variables:
     value: e2e-crawl-a
   - name: job_id
     value: ""
+  - name: dlTenantA
+    value: e2e-dl-a
+  - name: dlTenantB
+    value: e2e-dl-b
+  - name: dlDownloadId
+    value: ""
+  - name: dlTenantRealworld
+    value: e2e-dl-realworld
+  - name: dlTenantGate
+    value: e2e-dl-gate

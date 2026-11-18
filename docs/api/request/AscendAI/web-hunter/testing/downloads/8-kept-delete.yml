@@ -1,0 +1,29 @@
+info:
+  name: 8-kept-delete
+  type: http
+  seq: 54
+
+http:
+  method: DELETE
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads/kept/{{dlDownloadId}}"
+  headers:
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantA}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("dlDownloadId was passed with --env-var", function () {
+            expect(bru.getEnvVar("dlDownloadId")).to.match(/^[0-9a-f]{64}$/);
+        });
+        test("Status code is 204 on the first and on a repeated delete", function () {
+            expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

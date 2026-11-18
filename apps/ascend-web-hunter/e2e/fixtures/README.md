@@ -113,11 +113,16 @@ a sitemap address enters the crawl at depth 1), `/oversized-declared` (large bod
 chunk per second, no `Content-Length`), `/pdf-link-blocked` (its own canary
 sentence plus a `.pdf` link to `http://e2e-fake-site-blocked:7031/files/canary.pdf`).
 
+Two paths serve the download specs (spec 23 and the download part of spec 11). Both are content paths, so the request log records them:
+
+- `/walled-file.pdf` answers HTTP 200 `text/html; charset=utf-8` with the `/turnstile-wall` page, read from `../fake-site/pages/turnstile-wall.html` and not copied, so a download of it meets a wall where a file was asked for.
+- `/gate/canary.pdf` answers, without the cookie `e2e_gate=open`, the `/turnstile-wall` page plus one button that sends `POST /gate/open`. That call sets the cookie `e2e_gate=open` for the fake site host with the path `/` and answers 303 back to `/gate/canary.pdf`. With the cookie the path answers the bytes of `canary.pdf` with `application/pdf`, SHA-256 `2bc862e020ebc64fff60bafefa8361b8338520452966184963061cb427851241`.
+
 The challenge pages above live as one file each under `../fake-site/pages/`
 (served unchanged by `../fake-site/app.py` with the status and headers named
 here) and are judged by the unit test
 `tests/reader/cloudflare/test_fake_site_verdicts.py`, which runs `assess` over
 every file: wall verdicts for `/wall-ko` (`captcha`), `/wall-tr` (`login`),
-`/wall-vendor-thin`, `/wall-header`, `/wall-oversized` and `/turnstile-wall`,
-content verdicts for `/captcha-wall`, `/article-ja`, `/article-ar`,
+`/wall-vendor-thin`, `/wall-header`, `/wall-oversized` and `/turnstile-wall`, and the
+wall pages of `/walled-file.pdf` and `/gate/canary.pdf` without the cookie, content verdicts for `/captcha-wall`, `/article-ja`, `/article-ar`,
 `/prose-captcha` and `/rich-403`.

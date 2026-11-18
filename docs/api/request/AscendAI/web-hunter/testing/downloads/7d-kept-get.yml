@@ -1,0 +1,30 @@
+info:
+  name: 7d-kept-get
+  type: http
+  seq: 53
+
+http:
+  method: GET
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads/kept/{{dlDownloadId}}"
+  headers:
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantA}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("dlDownloadId was passed with --env-var", function () {
+            expect(bru.getEnvVar("dlDownloadId")).to.match(/^[0-9a-f]{64}$/);
+        });
+        test("Status code is 200 with the kept storage key", function () {
+            expect(res.getStatus()).to.equal(200);
+            expect(res.getBody().storage.key).to.equal("tenant/e2e-dl-a/files/" + bru.getEnvVar("dlDownloadId") + "/content");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

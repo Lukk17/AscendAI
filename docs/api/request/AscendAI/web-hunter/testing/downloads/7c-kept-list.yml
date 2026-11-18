@@ -1,0 +1,28 @@
+info:
+  name: 7c-kept-list
+  type: http
+  seq: 52
+
+http:
+  method: GET
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads/kept?limit=100"
+  headers:
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantA}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 200 and the kept list holds the PDF", function () {
+            expect(res.getStatus()).to.equal(200);
+            const ids = res.getBody().items.map(function (item) { return item.download_id; });
+            expect(ids).to.include(bru.getEnvVar("dlDownloadId"));
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

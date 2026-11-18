@@ -1,0 +1,51 @@
+info:
+  name: download-file
+  type: http
+  seq: 11
+
+http:
+  method: POST
+  # Manual-use sample: a public datasheet. Needs web-download in ASCEND_MODULES,
+  # otherwise every download route answers 404. Run it first: it sets downloadId.
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads"
+  headers:
+    - name: X-Ascend-Tenant
+      value: default
+  body:
+    type: json
+    data: |-
+      {
+        "url": "https://www.ti.com/lit/ds/symlink/lm317.pdf",
+        "expected_type": "pdf"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 201 for a new file or 200 for a file the tenant holds", function () {
+            expect([200, 201]).to.include(res.getStatus());
+        });
+        test("record carries a fresh link and the content hash", function () {
+            const b = res.getBody();
+            expect(b.download_id).to.match(/^[0-9a-f]{64}$/);
+            expect(b.sha256).to.equal(b.download_id);
+            expect(["pdf", "image", "archive", "text", "office"]).to.include(b.family);
+            expect(b.download_url).to.be.a("string").and.not.empty;
+            expect(b.link_expires_at).to.be.a("string").and.not.empty;
+        });
+        test("the record names the PDF family and whether it was deduplicated", function () {
+            const b = res.getBody();
+            expect(b.family).to.equal("pdf");
+            expect(b.deduplicated).to.equal(res.getStatus() === 200);
+        });
+    - type: post-response
+      code: |-
+        bru.setVar("downloadId", res.getBody().download_id);
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

@@ -1,0 +1,31 @@
+info:
+  name: 7a-keep
+  type: http
+  seq: 50
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads/{{dlDownloadId}}/keep"
+  headers:
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantA}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("dlDownloadId was passed with --env-var", function () {
+            expect(bru.getEnvVar("dlDownloadId")).to.match(/^[0-9a-f]{64}$/);
+        });
+        test("Status code is 201 with a Location header", function () {
+            expect(res.getStatus()).to.equal(201);
+            expect(res.getHeader("location")).to.equal("/api/v2/web/downloads/kept/" + bru.getEnvVar("dlDownloadId"));
+            expect(res.getBody().kept_at).to.be.a("string").and.not.empty;
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

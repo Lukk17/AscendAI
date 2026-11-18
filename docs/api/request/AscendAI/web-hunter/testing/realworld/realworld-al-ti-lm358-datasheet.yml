@@ -1,0 +1,44 @@
+info:
+  name: realworld-al-ti-lm358-datasheet
+  type: http
+  seq: 37
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantRealworld}}"
+  body:
+    type: json
+    data: |-
+      {
+        "url": "https://www.ti.com/lit/ds/symlink/lm358.pdf",
+        "expected_type": "pdf"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 201 with a Location header", function () {
+            expect(res.getStatus()).to.equal(201);
+            expect(res.getHeader("location")).to.equal("/api/v2/web/downloads/" + res.getBody().download_id);
+        });
+        test("the record is a new pdf", function () {
+            const b = res.getBody();
+            expect(b.family).to.equal("pdf");
+            expect(b.deduplicated).to.equal(false);
+            expect(b.size_bytes).to.be.above(0);
+            expect(b.sha256).to.match(/^[0-9a-f]{64}$/);
+            expect(b.download_id).to.equal(b.sha256);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

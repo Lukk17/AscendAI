@@ -53,6 +53,17 @@ CANARY_TABLE_ROWS = [
     ("SKU-3318", "Helix Finch perch", "12.75"),
 ]
 
+WALLED_FILE_PATH = "/walled-file.pdf"
+GATE_PATH = "/gate/canary.pdf"
+GATE_OPEN_PATH = "/gate/open"
+GATE_COOKIE = "e2e_gate"
+GATE_COOKIE_OPEN = "open"
+GATE_FILE = "canary.pdf"
+GATE_BUTTON = (
+    f'<form id="gate-open" action="{GATE_OPEN_PATH}" method="post">'
+    '<button type="submit">I am human, open the file</button></form>'
+)
+
 request_log: list[dict[str, Any]] = []
 gone_pages: set[str] = set()
 _state: dict[str, int] = {"product_layout": 1}
@@ -118,6 +129,10 @@ PAGES: dict[str, Any] = {}
 
 def _page_file(name: str) -> str:
     return (PAGES_DIR / name).read_text(encoding="utf-8")
+
+
+def gate_wall_page(wall_html: str) -> str:
+    return wall_html.replace("</body>", f"{GATE_BUTTON}</body>", 1)
 
 
 def build_pages() -> None:
@@ -226,6 +241,7 @@ def build_pages() -> None:
     PAGES["/wall-vendor-thin"] = _page_file("wall-vendor-thin.html")
     PAGES["/wall-oversized"] = _page_file("wall-oversized.html")
     PAGES["/turnstile-wall"] = _page_file("turnstile-wall.html")
+    PAGES[WALLED_FILE_PATH] = PAGES["/turnstile-wall"]
 
 
 build_pages()
@@ -369,6 +385,8 @@ async def content_handler(request: Request) -> Response:
     if path == "/product":
         response = page("Product", product_body(_state["product_layout"]))
         return _finish(request, path, response, response.body)
+    if path == GATE_PATH:
+        return await _serve_gate(request, path)
     if path in PAGES:
         response, page_body = _serve_page(path)
         return _finish(request, path, response, page_body)
@@ -380,6 +398,21 @@ async def content_handler(request: Request) -> Response:
         response, file_body = await _serve_file(path[len("/files/") :])
         return _finish(request, path, response, file_body)
     return _finish(request, path, PlainTextResponse("not found", status_code=404), b"not found")
+
+
+async def _serve_gate(request: Request, path: str) -> Response:
+    if request.cookies.get(GATE_COOKIE) == GATE_COOKIE_OPEN:
+        response, file_body = await _serve_file(GATE_FILE)
+        return _finish(request, path, response, file_body)
+    html = gate_wall_page(PAGES["/turnstile-wall"])
+    return _finish(request, path, HTMLResponse(html), html.encode())
+
+
+async def gate_open_handler(request: Request) -> Response:
+    response = Response(status_code=303, headers={"location": GATE_PATH})
+    response.set_cookie(GATE_COOKIE, GATE_COOKIE_OPEN, path="/")
+    _log_request(request, GATE_OPEN_PATH, 0)
+    return response
 
 
 async def requests_handler(_request: Request) -> Response:
@@ -419,4 +452,5 @@ app = Starlette()
 app.add_route("/__requests", requests_handler, methods=["GET"])
 app.add_route("/__reset", reset_handler, methods=["POST"])
 app.add_route("/__state", state_handler, methods=["POST"])
+app.add_route(GATE_OPEN_PATH, gate_open_handler, methods=["POST"])
 app.add_route("/{path:path}", content_handler)
