@@ -11,6 +11,8 @@ workflow does not read; if the two ever disagree, this file wins for release pur
 ## [0.9.5] - <release date>
 
 ### Changed
+- The service pins `ascend-python-common==2.1.0`, which adds information-only readiness probes
+  (`advisory_probes`). This service passes none, so its `/ready` body is unchanged.
 - The service follows the shared library version set through `ascend-python-common==2.0.0`
   (FastAPI 0.147.0, Starlette 1.9.0, uvicorn 0.54.0, FastMCP 4.1.1, MCP SDK 2.3.0,
   httpx2 2.14.0). The service's own `fastapi`, `fastmcp`, `uvicorn` and `httpx2` pins are gone.

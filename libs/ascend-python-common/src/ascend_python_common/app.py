@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
@@ -90,6 +91,7 @@ class ServiceDefinition:
     routers: Sequence[APIRouter | Any] = ()
     error_registry: ErrorRegistry = field(default_factory=ErrorRegistry)
     probes: Mapping[str, ProbeCallable] = field(default_factory=dict)
+    advisory_probes: Mapping[str, ProbeCallable] = field(default_factory=dict)
     lifespan: AbstractAsyncContextManager[None] | None = None
     tool_rate_limits: dict[str, str] | None = None
     rate_limit_storage_uri: str = DEFAULT_STORAGE_URI
@@ -178,20 +180,21 @@ def create_service_app(definition: ServiceDefinition) -> FastAPI:
 
     @app.get("/ready")
     async def ready() -> JSONResponse:
-        results = await check_readiness(
-            definition.probes,
-            definition.settings.READINESS_PROBE_TIMEOUT_SECONDS,
+        probe_timeout_seconds = definition.settings.READINESS_PROBE_TIMEOUT_SECONDS
+        results, advisory_results = await asyncio.gather(
+            check_readiness(definition.probes, probe_timeout_seconds),
+            check_readiness(definition.advisory_probes, probe_timeout_seconds),
         )
-        status_code = 200 if is_ready(results) else 503
-        return JSONResponse(
-            status_code=status_code,
-            content={
-                "status": "ready" if is_ready(results) else "not-ready",
-                "service": definition.name,
-                "version": version,
-                "checks": checks_body(results),
-            },
-        )
+        ready_now = is_ready(results)
+        content: dict[str, object] = {
+            "status": "ready" if ready_now else "not-ready",
+            "service": definition.name,
+            "version": version,
+            "checks": checks_body(results),
+        }
+        if definition.advisory_probes:
+            content["advisory"] = checks_body(advisory_results)
+        return JSONResponse(status_code=200 if ready_now else 503, content=content)
 
     Instrumentator(
         should_group_status_codes=False,

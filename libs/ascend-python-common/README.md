@@ -155,11 +155,49 @@ Path of one refused request. `GET /does-not-exist` matches no route, so the rout
 
 ---
 
+### Readiness
+
+`/health` answers 200 without touching a dependency. `/ready` runs every probe a service passes in `ServiceDefinition`, all at the same time, each under the `READINESS_PROBE_TIMEOUT_SECONDS` budget. A probe that raises or runs out of time is shown as `error`, never with the exception text.
+
+There are two kinds of probe:
+
+1. `probes` decide the verdict. When each of them answers `ok` or `skipped`, `/ready` answers 200 with `status` `ready`. Otherwise it answers 503 with `status` `not-ready`. They are shown under `checks`.
+2. `advisory_probes` are information only. They are shown under `advisory` and never change `status` or the HTTP code, whatever they answer. Use them for a dependency the service can still serve without, for example an object store that only one feature needs.
+
+A service that passes no advisory probes gets a body with no `advisory` key at all.
+
+```python
+app = create_service_app(
+    ServiceDefinition(
+        name="sample-service",
+        distribution="sample-service",
+        settings=settings,
+        mcp=mcp,
+        probes={"redis": redis_probe},
+        advisory_probes={"object_store": object_store_probe},
+    )
+)
+```
+
+The `/ready` body when the core probe is fine and the advisory probe fails, answered with HTTP 200:
+
+```json
+{
+  "status": "ready",
+  "service": "sample-service",
+  "version": "1.0.0",
+  "checks": {"redis": {"status": "ok"}},
+  "advisory": {"object_store": {"status": "error"}}
+}
+```
+
+---
+
 ### Modules
 
 | File | What it holds |
 |---|---|
-| [src/ascend_python_common/app.py](src/ascend_python_common/app.py) | `ServiceDefinition` and `create_service_app`, the `/mcp`-only route, lifespan order |
+| [src/ascend_python_common/app.py](src/ascend_python_common/app.py) | `ServiceDefinition` (with `probes` and `advisory_probes`) and `create_service_app`, the `/mcp`-only route, lifespan order |
 | [src/ascend_python_common/settings.py](src/ascend_python_common/settings.py) | `ServiceSettings`, `McpFetchSettings`, `CsvTuple`, upper-casing `LogLevel` |
 | [src/ascend_python_common/log_config.py](src/ascend_python_common/log_config.py) | `configure_logging`, JSON or color format, `trace_id` and `span_id` fields, MCP session token masking |
 | [src/ascend_python_common/request_context.py](src/ascend_python_common/request_context.py) | Request id and MCP session digest as pure ASGI middleware plus the FastMCP log context middleware |
@@ -170,7 +208,7 @@ Path of one refused request. `GET /does-not-exist` matches no route, so the rout
 | [src/ascend_python_common/errors/handlers.py](src/ascend_python_common/errors/handlers.py) | REST handler registration |
 | [src/ascend_python_common/errors/mcp.py](src/ascend_python_common/errors/mcp.py) | FastMCP middleware mapping registered exceptions to tool errors |
 | [src/ascend_python_common/errors/refusals.py](src/ascend_python_common/errors/refusals.py) | Refusal logging and the `ascend_service_errors_total` counter |
-| [src/ascend_python_common/readiness.py](src/ascend_python_common/readiness.py) | Probe types, the aggregator, `/health` and `/ready` bodies |
+| [src/ascend_python_common/readiness.py](src/ascend_python_common/readiness.py) | Probe types, the aggregator, the `checks` and `advisory` sections of the `/ready` body |
 | [src/ascend_python_common/rate_limit.py](src/ascend_python_common/rate_limit.py) | The limiter on `ServiceDefinition.rate_limit_storage_uri` (`memory://` by default, Redis for shared budgets), REST wiring with the library's own route lookup for included routers, FastMCP per-tool limiting under the same service-name key prefix with in-memory fallback |
 | [src/ascend_python_common/route_lookup.py](src/ascend_python_common/route_lookup.py) | Route handler and template resolution through Starlette's own matching, into included routers and mounts |
 | [src/ascend_python_common/security_headers.py](src/ascend_python_common/security_headers.py) | Pure ASGI response headers |

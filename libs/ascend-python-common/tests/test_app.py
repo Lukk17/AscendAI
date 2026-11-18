@@ -14,7 +14,7 @@ from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from limits.storage import MemoryStorage
 from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Match
 from starlette.types import Message, Receive, Scope, Send
 
@@ -61,6 +61,7 @@ def _definition(
     *,
     name: str = "test-service",
     probes: dict[str, Any] | None = None,
+    advisory_probes: dict[str, Any] | None = None,
     registry: ErrorRegistry | None = None,
     lifespan: Any = None,
     banner: Any = None,
@@ -76,10 +77,15 @@ def _definition(
         routers=routers,
         error_registry=registry if registry is not None else ErrorRegistry(),
         probes=probes if probes is not None else {"ok": _ok_probe},
+        advisory_probes=advisory_probes if advisory_probes is not None else {},
         lifespan=lifespan,
         tool_rate_limits=tool_rate_limits,
         startup_banner=banner,
     )
+
+
+async def _error_probe() -> ProbeResult:
+    return ProbeResult(status="error", details={"reason": "store down"})
 
 
 def test_health_answers_ok_with_service_and_version() -> None:
@@ -246,6 +252,154 @@ def test_readiness_probe_budget_defaults_to_three_seconds() -> None:
     # then
     assert env_isolated
     assert settings.READINESS_PROBE_TIMEOUT_SECONDS == 3.0
+
+
+def test_failing_advisory_probe_with_core_ok_answers_200_ready() -> None:
+    # given
+    app = create_service_app(
+        _definition(probes={"db": _ok_probe}, advisory_probes={"object_store": _error_probe})
+    )
+    client = TestClient(app)
+    # when
+    response = client.get("/ready")
+    # then
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["checks"] == {"db": {"status": "ok"}}
+    assert body["advisory"] == {"object_store": {"status": "error", "reason": "store down"}}
+
+
+def test_timed_out_advisory_probe_is_reported_as_error_and_keeps_200_ready() -> None:
+    # given
+    settings = _Settings(READINESS_PROBE_TIMEOUT_SECONDS=0.05)
+
+    async def _hangs() -> ProbeResult:
+        await asyncio.sleep(5.0)
+        return ProbeResult(status="ok")
+
+    app = create_service_app(
+        _definition(
+            probes={"db": _ok_probe},
+            advisory_probes={"download_scanner": _hangs},
+            settings=settings,
+        )
+    )
+    client = TestClient(app)
+    # when
+    response = client.get("/ready")
+    # then
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["advisory"] == {"download_scanner": {"status": "error"}}
+
+
+def test_raising_advisory_probe_is_reported_as_error_without_exception_text() -> None:
+    # given
+    secret = "advisory-secret-7q2m"
+
+    async def _raising() -> ProbeResult:
+        raise ValueError(secret)
+
+    app = create_service_app(
+        _definition(probes={"db": _ok_probe}, advisory_probes={"object_store": _raising})
+    )
+    client = TestClient(app)
+    # when
+    response = client.get("/ready")
+    # then
+    assert response.status_code == 200
+    assert response.json()["advisory"] == {"object_store": {"status": "error"}}
+    assert secret not in response.text
+
+
+def test_ok_advisory_probes_appear_in_their_own_section_after_checks() -> None:
+    # given
+    async def _skipped() -> ProbeResult:
+        return ProbeResult(status="skipped", details={"reason": "scan mode off"})
+
+    app = create_service_app(
+        _definition(
+            probes={"db": _ok_probe},
+            advisory_probes={"object_store": _sync_ok_probe, "download_scanner": _skipped},
+        )
+    )
+    client = TestClient(app)
+    # when
+    response = client.get("/ready")
+    # then
+    assert response.status_code == 200
+    body = response.json()
+    assert list(body) == ["status", "service", "version", "checks", "advisory"]
+    assert body == {
+        "status": "ready",
+        "service": "test-service",
+        "version": package_version("ascend-python-common"),
+        "checks": {"db": {"status": "ok"}},
+        "advisory": {
+            "object_store": {"status": "ok"},
+            "download_scanner": {"status": "skipped", "reason": "scan mode off"},
+        },
+    }
+
+
+def test_failing_core_probe_answers_503_not_ready_whatever_the_advisory_probes_say() -> None:
+    # given
+    app = create_service_app(
+        _definition(probes={"db": _error_probe}, advisory_probes={"object_store": _ok_probe})
+    )
+    client = TestClient(app)
+    # when
+    response = client.get("/ready")
+    # then
+    assert response.status_code == 503
+    body = response.json()
+    assert body["status"] == "not-ready"
+    assert body["checks"] == {"db": {"status": "error", "reason": "store down"}}
+    assert body["advisory"] == {"object_store": {"status": "ok"}}
+
+
+def test_ready_without_advisory_probes_answers_the_body_without_an_advisory_section() -> None:
+    # given
+    definition = ServiceDefinition(
+        name="test-service",
+        distribution="ascend-python-common",
+        settings=_Settings(),
+        mcp=_server(),
+        probes={"db": _ok_probe},
+    )
+    client = TestClient(create_service_app(definition))
+    expected = JSONResponse(
+        content={
+            "status": "ready",
+            "service": "test-service",
+            "version": package_version("ascend-python-common"),
+            "checks": {"db": {"status": "ok"}},
+        }
+    )
+    # when
+    response = client.get("/ready")
+    # then
+    assert response.status_code == 200
+    assert response.content == expected.body
+
+
+def test_advisory_probes_run_at_the_same_time_as_core_probes() -> None:
+    # given
+    async def _slow() -> ProbeResult:
+        await asyncio.sleep(0.5)
+        return ProbeResult(status="ok")
+
+    app = create_service_app(_definition(probes={"db": _slow}, advisory_probes={"object_store": _slow}))
+    client = TestClient(app)
+    # when
+    started = time.monotonic()
+    response = client.get("/ready")
+    elapsed = time.monotonic() - started
+    # then
+    assert response.status_code == 200
+    assert elapsed < 0.9
 
 
 def test_unknown_path_answers_problem_404_with_request_id_echo() -> None:

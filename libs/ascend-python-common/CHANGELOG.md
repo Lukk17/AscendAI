@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/). Newest entry on top.
 
+## [2.1.0] - <release date>
+
+### Added
+- `ServiceDefinition.advisory_probes`, a mapping of probe name to probe next to `probes` (owner decision 92,
+  2026-11-16). Advisory probes run at the same time as the other probes under the same
+  `READINESS_PROBE_TIMEOUT_SECONDS` budget and are shown in their own `advisory` section of the `/ready` body. A
+  failing, raising or timed-out advisory probe never changes `status` or the HTTP code. A service that passes no
+  advisory probes answers the same `/ready` body as in 2.0.0, with no `advisory` key.
+
 ## [2.0.0] - <release date>
 
 ### Changed
