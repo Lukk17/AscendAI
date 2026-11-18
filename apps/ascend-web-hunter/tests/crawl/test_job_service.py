@@ -7,10 +7,7 @@ from ascend_python_common.uri_guard import UnsafeUriError
 from fakeredis.aioredis import FakeRedis
 
 from src.config.config import settings
-from src.crawl.job_service import (
-    CrawlJobService,
-    resolve_tenant,
-)
+from src.crawl.job_service import CrawlJobService
 from src.crawl.keys import (
     RUNNABLE_KEY,
     job_key,
@@ -19,8 +16,9 @@ from src.crawl.keys import (
     runnable_member,
     seen_key,
 )
-from src.crawl.models import CrawlRequest, InvalidTenantError, JobRecord
+from src.crawl.models import CrawlRequest, JobRecord
 from src.reader.schema_extraction import canonical_schema
+from src.tenant import InvalidTenantError, resolve_tenant
 
 
 @pytest.fixture

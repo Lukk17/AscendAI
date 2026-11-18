@@ -1,9 +1,16 @@
+import tempfile
+from pathlib import Path
+from typing import Final, Literal
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ascend_python_common.settings import CsvTuple, RateLimit, ServiceSettings
 from pydantic import Field, field_validator, model_validator
 
+from src.download.families import DOWNLOAD_MODULE, FILE_FAMILIES
 from src.session.profile_pattern import PROFILE_PATTERN, is_valid_profile
+
+DOWNLOAD_TEMP_FOLDER: Final[str] = "ascend-web-hunter-downloads"
 
 
 class Settings(ServiceSettings):
@@ -679,7 +686,10 @@ class Settings(ServiceSettings):
     )
     OBJECT_STORE_S3_PUBLIC_ENDPOINT: str = Field(
         default="http://localhost:4566",
-        description="The address ascend-ocr signs its result addresses with.",
+        description=(
+            "The address ascend-ocr signs its result addresses with and download links are signed for. "
+            "Required while the module web-download is on."
+        ),
     )
     OBJECT_STORE_S3_ACCESS_KEY: str = Field(
         default="",
@@ -688,6 +698,174 @@ class Settings(ServiceSettings):
     OBJECT_STORE_S3_SECRET_KEY: str = Field(
         default="",
         description="Secret key of the store.",
+    )
+
+    ASCEND_MODULES: CsvTuple = Field(
+        default=(),
+        description="Comma-separated list of the switched-on modules. web-download turns file downloads on.",
+    )
+    DOWNLOAD_MAX_BYTES: int = Field(
+        default=104857600,
+        ge=1,
+        description="Largest downloaded file in bytes, on the direct fetch and on the browser route.",
+    )
+    DOWNLOAD_TIMEOUT_SECONDS: float = Field(
+        default=300.0,
+        gt=0,
+        description="Wall clock of one download, all automated steps together.",
+    )
+    DOWNLOAD_MAX_CONCURRENT: int = Field(
+        default=2,
+        ge=1,
+        description="Downloads running at once in one process. One more answers 503 too_many_downloads.",
+    )
+    DOWNLOAD_BUSY_RETRY_AFTER_SECONDS: int = Field(
+        default=10,
+        gt=0,
+        description="The Retry-After of a too_many_downloads refusal.",
+    )
+    RATE_LIMIT_DOWNLOAD: RateLimit = Field(
+        default="60/minute",
+        description="Rate limit of web_download_file and POST /api/v2/web/downloads, one budget for both.",
+    )
+    DOWNLOAD_LIST_DEFAULT_LIMIT: int = Field(
+        default=20,
+        ge=1,
+        description="Page size of the download and kept file lists when the call names no limit.",
+    )
+    DOWNLOAD_LIST_MAX_LIMIT: int = Field(
+        default=100,
+        ge=1,
+        description="Largest limit of the download and kept file lists.",
+    )
+    DOWNLOAD_FILE_NAME_MAX_LENGTH: int = Field(
+        default=200,
+        ge=1,
+        description="Longest file name in characters. A longer caller name is refused, a server name is cut.",
+    )
+    DOWNLOAD_ZIP_MAX_ENTRIES: int = Field(
+        default=10000,
+        ge=1,
+        description="Most entries a downloaded zip may hold. A zip with more is refused unread.",
+    )
+    DOWNLOAD_ZIP_MAX_ENTRY_BYTES: int = Field(
+        default=419430400,
+        ge=1,
+        description=(
+            "Largest unpacked size one entry of a downloaded zip may declare, and while the scan is on "
+            "may really unpack to. A zip with a larger entry is refused before the scan. The clamav service "
+            "takes its clamd MaxFileSize from it."
+        ),
+    )
+    DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES: int = Field(
+        default=8388608,
+        ge=1,
+        description=(
+            "Largest central directory of a downloaded zip in bytes. "
+            "A zip with a larger one is refused unread."
+        ),
+    )
+    DOWNLOAD_WATCHDOG_INTERVAL_SECONDS: float = Field(
+        default=0.5,
+        gt=0,
+        description="How often the size watchdog of the browser download step reads the partial file.",
+    )
+    DOWNLOAD_BUDGET_COUNTER_EXPIRY_DAYS: int = Field(
+        default=40,
+        ge=31,
+        description="Days after the start of its month that a monthly budget counter expires.",
+    )
+    DOWNLOAD_LINK_TTL_SECONDS: int = Field(
+        default=86400,
+        ge=1,
+        le=86400,
+        description="Lifetime of a presigned download link, at most 24 hours.",
+    )
+    DOWNLOAD_TEMP_DIR: str = Field(
+        default="",
+        description=(
+            "Folder under which the service owns the subfolder ascend-web-hunter-downloads, where the "
+            "download streams land. Empty means the system temp path."
+        ),
+    )
+    DOWNLOAD_ALLOWED_FAMILIES: CsvTuple = Field(
+        default=FILE_FAMILIES,
+        description="File families a download may store: pdf, image, archive, text, office.",
+    )
+    DOWNLOAD_S3_BUCKET: str = Field(
+        default="web-hunter-downloads",
+        min_length=1,
+        description="Bucket of the temporary downloads and nothing else.",
+    )
+    DOWNLOAD_KEPT_S3_BUCKET: str = Field(
+        default="web-hunter-files",
+        min_length=1,
+        description="Bucket of the kept files and nothing else. Must differ from DOWNLOAD_S3_BUCKET.",
+    )
+    DOWNLOAD_SCAN_MODE: Literal["off", "clamav"] = Field(
+        default="off",
+        description="Malware scan of new downloads: off, or clamav through clamd.",
+    )
+    CLAMAV_HOST: str = Field(
+        default="clamav",
+        description="Host of clamd, read only while DOWNLOAD_SCAN_MODE is clamav.",
+    )
+    CLAMAV_PORT: int = Field(
+        default=3310,
+        ge=1,
+        le=65535,
+        description="Port of clamd, read only while DOWNLOAD_SCAN_MODE is clamav.",
+    )
+    CLAMAV_TIMEOUT_SECONDS: float = Field(
+        default=60.0,
+        gt=0,
+        description="Longest time one clamd scan may take.",
+    )
+    DOWNLOAD_MONTHLY_BUDGET_BYTES: int = Field(
+        default=10000000000,
+        gt=0,
+        description="Bytes one tenant may store through downloads in one calendar month.",
+    )
+    DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES: int = Field(
+        default=50000000000,
+        gt=0,
+        description="Bytes all tenants together may store through downloads in one calendar month.",
+    )
+    DOWNLOAD_KEPT_MAX_BYTES: int = Field(
+        default=10000000000,
+        gt=0,
+        description="Most bytes one tenant may hold in the kept files bucket.",
+    )
+    DOWNLOAD_BUDGET_TIME_ZONE: str = Field(
+        default="Europe/Warsaw",
+        description="Time zone of the month boundary of the download budget.",
+    )
+    DOWNLOAD_RETENTION_SECONDS: int = Field(
+        default=86400,
+        gt=0,
+        le=86400,
+        description="How long after its last download a downloaded file is deleted.",
+    )
+    DOWNLOAD_RETENTION_SWEEP_SECONDS: int = Field(
+        default=900,
+        gt=0,
+        description="Interval of the download retention sweep.",
+    )
+    DOWNLOAD_EXPIRY_RULE_DAYS: int = Field(
+        default=2,
+        ge=2,
+        description=(
+            "Days after its last write that the lifecycle rule deletes an object of DOWNLOAD_S3_BUCKET."
+        ),
+    )
+    DOWNLOAD_STORE_LOCK_SECONDS: float = Field(
+        default=300.0,
+        gt=0,
+        description=(
+            "Lease of the Redis lock that lets one download at a time find and store one new file of a "
+            "tenant, and the longest wait of a second download for it. Must exceed CLAMAV_TIMEOUT_SECONDS "
+            "while DOWNLOAD_SCAN_MODE is clamav."
+        ),
     )
 
     # Observability: per-domain metric label cardinality cap
@@ -815,6 +993,66 @@ class Settings(ServiceSettings):
         if self.CRAWL_SITEMAP_TIMEOUT_SECONDS >= self.CRAWL_CLAIM_LEASE_SECONDS:
             raise ValueError("CRAWL_SITEMAP_TIMEOUT_SECONDS must stay below CRAWL_CLAIM_LEASE_SECONDS")
         return self
+
+    @field_validator("DOWNLOAD_TEMP_DIR")
+    @classmethod
+    def _derive_download_temp_dir(cls, value: str) -> str:
+        if value.strip():
+            return value
+        return tempfile.gettempdir()
+
+    @field_validator("DOWNLOAD_ALLOWED_FAMILIES")
+    @classmethod
+    def _validate_download_families(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        unknown = sorted(set(value) - set(FILE_FAMILIES))
+        if unknown:
+            raise ValueError(
+                f"DOWNLOAD_ALLOWED_FAMILIES names unknown families {unknown}, "
+                f"the known ones are {', '.join(FILE_FAMILIES)}"
+            )
+        return value
+
+    @field_validator("DOWNLOAD_BUDGET_TIME_ZONE")
+    @classmethod
+    def _validate_download_budget_time_zone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"DOWNLOAD_BUDGET_TIME_ZONE {value!r} is not a known time zone") from exc
+        return value
+
+    @model_validator(mode="after")
+    def _validate_downloads(self) -> "Settings":
+        if self.DOWNLOAD_LIST_DEFAULT_LIMIT > self.DOWNLOAD_LIST_MAX_LIMIT:
+            raise ValueError("DOWNLOAD_LIST_DEFAULT_LIMIT must not exceed DOWNLOAD_LIST_MAX_LIMIT")
+        if self.DOWNLOAD_KEPT_S3_BUCKET == self.DOWNLOAD_S3_BUCKET:
+            raise ValueError(
+                "DOWNLOAD_KEPT_S3_BUCKET must differ from DOWNLOAD_S3_BUCKET, because the lifecycle rule "
+                "of the download bucket would delete kept files"
+            )
+        if (
+            self.DOWNLOAD_SCAN_MODE == "clamav"
+            and self.DOWNLOAD_STORE_LOCK_SECONDS <= self.CLAMAV_TIMEOUT_SECONDS
+        ):
+            raise ValueError(
+                "DOWNLOAD_STORE_LOCK_SECONDS must exceed CLAMAV_TIMEOUT_SECONDS while DOWNLOAD_SCAN_MODE is "
+                "clamav, because a new file is scanned while its lock is held"
+            )
+        if self.downloads_enabled and not self.OBJECT_STORE_S3_PUBLIC_ENDPOINT.strip():
+            raise ValueError(
+                "OBJECT_STORE_S3_PUBLIC_ENDPOINT is empty while the module web-download is on: download "
+                "links need the address of the object store that the owner's browser reaches"
+            )
+        return self
+
+    @property
+    def downloads_enabled(self) -> bool:
+        return DOWNLOAD_MODULE in self.ASCEND_MODULES
+
+    @property
+    def download_work_dir(self) -> Path:
+        """The subfolder of ``DOWNLOAD_TEMP_DIR`` the service owns and alone cleans."""
+        return Path(self.DOWNLOAD_TEMP_DIR) / DOWNLOAD_TEMP_FOLDER
 
 
 settings = Settings()

@@ -1,9 +1,11 @@
+import hashlib
 import time
 
 import pytest
 
 from src.observability.safe_address import (
     MAX_EXCEPTION_TEXT_LENGTH,
+    address_digest,
     address_without_query,
     exception_text_without_queries,
 )
@@ -114,3 +116,40 @@ def test_exception_text_cut_inside_a_query_keeps_no_query() -> None:
     # then
     assert "X-Amz-Signature" not in text
     assert text.endswith("https://example.com/doc")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://cdn.example.test/files/a.pdf?token=abc123",
+        "https://cdn.example.test/files/a.pdf#page=2",
+        "https://user:secret@cdn.example.test/files/a.pdf",
+        "https://[2001:db8::1]:8443/files/a.pdf",
+    ],
+)
+def test_address_digest_is_the_first_twelve_hex_characters_of_the_full_url_hash(url: str) -> None:
+    # when
+    digest = address_digest(url)
+
+    # then
+    expected = hashlib.sha256(url.encode()).hexdigest()[:12]
+    assert digest == expected
+
+
+def test_two_urls_that_differ_only_in_the_query_give_two_digests() -> None:
+    # when
+    first = address_digest("https://cdn.example.test/files/a.pdf?token=abc123")
+    second = address_digest("https://cdn.example.test/files/a.pdf?token=xyz789")
+
+    # then
+    assert first != second
+
+
+@pytest.mark.parametrize("text", ["http://[::1", "not a url at all", "", "https://host/\udcff"])
+def test_an_unparseable_string_still_gives_a_digest(text: str) -> None:
+    # when
+    digest = address_digest(text)
+
+    # then
+    assert len(digest) == 12
+    assert all(character in "0123456789abcdef" for character in digest)

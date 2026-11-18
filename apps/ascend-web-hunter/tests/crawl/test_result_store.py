@@ -92,7 +92,7 @@ class _FakeObjects:
     async def ensure_bucket(self, bucket: str) -> None:
         return None
 
-    async def set_expiry(self, bucket: str, prefix: str, days: int) -> None:
+    async def set_expiry(self, bucket: str, prefix: str, days: int, rule_id: str) -> None:
         self.expiry_calls.append((bucket, prefix, days))
 
     async def put_text(self, bucket: str, key: str, text: str) -> None:
@@ -260,8 +260,8 @@ async def test_refused_expiry_rule_warns_and_never_fails_a_page(
 ) -> None:
     # given a store that refuses the lifecycle rule
     class RefusingObjects(_FakeObjects):
-        async def set_expiry(self, bucket: str, prefix: str, days: int) -> None:
-            await super().set_expiry(bucket, prefix, days)
+        async def set_expiry(self, bucket: str, prefix: str, days: int, rule_id: str) -> None:
+            await super().set_expiry(bucket, prefix, days, rule_id)
             raise refusal
 
     objects = RefusingObjects()

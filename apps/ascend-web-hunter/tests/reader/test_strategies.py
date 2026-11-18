@@ -20,9 +20,11 @@ from src.reader.strategies.curl_cffi_fetcher import fetch_with_curl_cffi
 from src.reader.strategies.main_frame_response import MainFrameResponses
 from src.reader.strategies.playwright_strategy import PlaywrightStrategy
 from src.reader.strategies.trafilatura_strategy import TrafilaturaStrategy
+from src.session.stored_cookies import StoredCookies
 from tests.reader.crawlee_test_support import final_statistics
 from tests.reader.login_title_pages import SIGN_IN_HTML, WIKIPEDIA_LOGIN_ARTICLE_HTML
 from tests.reader.strategies.conftest import make_streaming
+from tests.stored_cookie_values import site_cookies
 
 SAMPLE_HTML = "<html><body><p>Text</p><script>bad</script></body></html>"
 
@@ -66,8 +68,8 @@ def _make_curl_session(response: _MockResponse) -> MagicMock:
 def patch_cookies_none() -> Any:
     with (
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_flat_cookies",
-            new=AsyncMock(return_value={}),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
+            new=AsyncMock(return_value=StoredCookies()),
         ),
         patch(
             "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",
@@ -101,8 +103,8 @@ async def test_curl_cffi_fetcher_uses_cached_cookies(pinned_public_host: Any) ->
     # when
     with (
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_flat_cookies",
-            new=AsyncMock(return_value={"cf_clearance": "x"}),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
+            new=AsyncMock(return_value=site_cookies({"cf_clearance": "x"}, "test.com")),
         ),
         patch(
             "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",

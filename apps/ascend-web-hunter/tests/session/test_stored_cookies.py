@@ -1,0 +1,196 @@
+from typing import Any
+
+import pytest
+
+from src.session.stored_cookies import StoredCookie, StoredCookies
+
+_NOW = 1_800_000_000.0
+
+
+def _names(cookies: StoredCookies, url: str) -> list[str]:
+    return [cookie.name for cookie in cookies.for_url(url, now=_NOW)]
+
+
+def _jar(*entries: dict[str, Any]) -> StoredCookies:
+    return StoredCookies.from_storage_state({"cookies": list(entries), "origins": []})
+
+
+def _entry(name: str, domain: str, **fields: Any) -> dict[str, Any]:
+    return {"name": name, "value": f"{name}-value", "domain": domain, "path": "/", **fields}
+
+
+def test_a_session_stored_for_one_owner_of_a_private_suffix_sends_nothing_to_another_owner() -> None:
+    # given
+    cookies = _jar(_entry("sid", "victim.github.io"), _entry("pref", ".victim.github.io"))
+
+    # when
+    sent = _names(cookies, "https://attacker.github.io/repo/file.zip")
+
+    # then
+    assert sent == []
+
+
+def test_a_host_only_cookie_goes_to_its_own_host_only() -> None:
+    # given
+    cookies = _jar(_entry("sid", "login.example.com"))
+
+    # when
+    on_login = _names(cookies, "https://login.example.com/account")
+    on_files = _names(cookies, "https://files.example.com/a.pdf")
+
+    # then
+    assert (on_login, on_files) == (["sid"], [])
+
+
+def test_a_secure_cookie_never_goes_over_plain_http() -> None:
+    # given
+    cookies = _jar(_entry("sid", ".example.com", secure=True), _entry("lang", ".example.com"))
+
+    # when
+    over_http = _names(cookies, "http://files.example.com/a.pdf")
+    over_https = _names(cookies, "https://files.example.com/a.pdf")
+
+    # then
+    assert (over_http, over_https) == (["lang"], ["sid", "lang"])
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://files.example.com/a.pdf", "https://example.com/a.pdf", "https://deep.files.example.com/"],
+)
+def test_a_domain_cookie_goes_to_its_domain_and_every_subdomain_over_https(url: str) -> None:
+    # given
+    cookies = _jar(_entry("sid", ".example.com", secure=True))
+
+    # when
+    sent = _names(cookies, url)
+
+    # then
+    assert sent == ["sid"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com.evil.org/a",
+        "https://notexample.com/a",
+        "https://com/a",
+        "https://user@evil.org/@example.com",
+    ],
+)
+def test_a_domain_cookie_never_goes_to_a_host_that_only_looks_alike(url: str) -> None:
+    # given
+    cookies = _jar(_entry("sid", ".example.com"))
+
+    # when
+    sent = _names(cookies, url)
+
+    # then
+    assert sent == []
+
+
+@pytest.mark.parametrize(
+    ("cookie_path", "request_path", "sent"),
+    [
+        ("/docs", "/docs", True),
+        ("/docs", "/docs/a.pdf", True),
+        ("/docs/", "/docs/a.pdf", True),
+        ("/docs", "/docsearch", False),
+        ("/docs", "/", False),
+        ("/", "", True),
+    ],
+)
+def test_a_cookie_goes_only_to_a_request_path_its_path_matches(
+    cookie_path: str, request_path: str, sent: bool
+) -> None:
+    # given
+    cookies = _jar(_entry("sid", "files.example.com", path=cookie_path))
+
+    # when
+    names = _names(cookies, f"https://files.example.com{request_path}")
+
+    # then
+    assert (names == ["sid"]) is sent
+
+
+def test_an_expired_cookie_is_not_sent_and_a_session_cookie_is() -> None:
+    # given
+    cookies = _jar(
+        _entry("old", "files.example.com", expires=_NOW - 1),
+        _entry("live", "files.example.com", expires=_NOW + 60),
+        _entry("session", "files.example.com", expires=-1),
+    )
+
+    # when
+    sent = _names(cookies, "https://files.example.com/a.pdf")
+
+    # then
+    assert sent == ["live", "session"]
+
+
+def test_a_domain_cookie_of_an_address_goes_to_that_address_only() -> None:
+    # given
+    cookies = _jar(_entry("sid", ".93.184.216.34"), _entry("sub", ".184.216.34"))
+
+    # when
+    sent = _names(cookies, "https://93.184.216.34/a.pdf")
+
+    # then
+    assert sent == ["sid"]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"name": "sid", "value": "v", "domain": ""},
+        {"name": "sid", "value": "v"},
+        {"name": "sid", "value": 3, "domain": "example.com"},
+        {"value": "v", "domain": "example.com"},
+        {"name": "sid", "value": "v", "domain": "."},
+    ],
+)
+def test_an_entry_without_a_domain_name_or_text_value_is_dropped(entry: dict[str, Any]) -> None:
+    # when
+    cookies = _jar(entry)
+
+    # then
+    assert not cookies
+
+
+def test_a_playwright_entry_keeps_its_attributes() -> None:
+    # when
+    cookie = StoredCookie.from_playwright(
+        {
+            "name": "sid",
+            "value": "v",
+            "domain": ".Example.COM",
+            "path": "relative",
+            "secure": True,
+            "expires": True,
+        }
+    )
+
+    # then
+    assert cookie == StoredCookie("sid", "v", "example.com", host_only=False, path="/", secure=True)
+
+
+def test_an_address_without_a_host_gets_no_cookie() -> None:
+    # given
+    cookies = _jar(_entry("sid", "example.com"))
+
+    # when
+    sent = cookies.for_url("file:///etc/passwd")
+
+    # then
+    assert sent == ()
+
+
+def test_the_current_time_is_used_when_none_is_given() -> None:
+    # given
+    cookies = _jar(_entry("past", "example.com", expires=1.0), _entry("future", "example.com", expires=4e9))
+
+    # when
+    sent = cookies.for_url("https://example.com/")
+
+    # then
+    assert [cookie.name for cookie in sent] == ["future"]

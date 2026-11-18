@@ -3,7 +3,6 @@ import time
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-import tldextract
 from ascend_python_common.uri_guard import UnsafeUriError, check_fetch_uri
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
@@ -26,6 +25,7 @@ from src.reader.web_reader import OutputFormat, TierName, WebReader
 from src.search.search_client import SearxngClient
 from src.session.profile import Profile, SessionHttpUrl, check_profile
 from src.session.session_manager import session_manager
+from src.session.site import registrable_site
 
 rest_router = APIRouter(prefix="/api/v1/web", tags=["web_v1"])
 rest_router_v2 = APIRouter(prefix="/api/v2/web", tags=["web_v2"])
@@ -81,9 +81,6 @@ class SessionStatusRequest(BaseModel):
 class SessionClearRequest(BaseModel):
     url: SessionHttpUrl
     profile: Profile | None = None
-
-
-_IMPORT_TLD_EXTRACT = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
 
 
 class PlaywrightCookie(BaseModel):
@@ -353,10 +350,9 @@ async def import_session(request: SessionImportRequest) -> dict[str, Any]:
     """
     url_str = str(request.url)
     parsed_host = urlparse(url_str).hostname or ""
-    extracted = _IMPORT_TLD_EXTRACT(parsed_host.lower())
-    if not extracted.domain or not extracted.suffix:
+    domain = registrable_site(parsed_host.lower())
+    if domain is None:
         raise UnsafeUriError(f"URL host has no registrable domain: {parsed_host}")
-    domain = f"{extracted.domain}.{extracted.suffix}"
 
     effective_profile = check_profile(request.profile or settings.SESSION_DEFAULT_PROFILE)
 

@@ -554,3 +554,102 @@ def test_document_routes_are_not_readiness_probes() -> None:
 
     # then
     assert probe_names == {"redis", "searxng", "searxng_breaker"}
+
+
+def _download_entries(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setattr(settings, "ASCEND_MODULES", ("web-download",))
+    sections = _stubbed_sections()
+    downloads = next(section for section in sections if section.title == "Downloads")
+    return {entry.label: entry for entry in downloads.entries}
+
+
+def test_the_banner_has_no_download_block_with_the_module_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.setattr(settings, "ASCEND_MODULES", ())
+
+    # when
+    titles = [section.title for section in _stubbed_sections()]
+
+    # then
+    assert "Downloads" not in titles
+
+
+def test_the_download_block_names_its_limits_and_buckets(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.setattr(settings, "RATE_LIMIT_DOWNLOAD", "30/minute")
+
+    # when
+    entries = _download_entries(monkeypatch)
+
+    # then
+    assert entries["Download buckets"].target == "web-hunter-downloads, web-hunter-files"
+    assert entries["Public link address"].value == settings.OBJECT_STORE_S3_PUBLIC_ENDPOINT
+    assert entries["Size limit"].value == "104857600 bytes"
+    assert entries["Zip entry size limit"].value == "419430400 bytes"
+    assert entries["Zip directory size limit"].value == "8388608 bytes"
+    assert entries["Timeout"].value == "300 seconds"
+    assert entries["Concurrent downloads"].value == "2"
+    assert entries["Rate limit"].value == "30/minute"
+    assert entries["Allowed families"].value == "pdf,image,archive,text,office"
+    assert entries["Monthly budget"].value == "10000000000 bytes"
+    assert entries["Monthly budget of all tenants"].value == "50000000000 bytes"
+    assert entries["Kept bytes limit"].value == "10000000000 bytes"
+    assert entries["Budget time zone"].value == "Europe/Warsaw"
+    assert entries["Scan mode"].value == "off"
+    assert entries["ClamAV"].status == NOT_CONFIGURED
+
+
+@pytest.mark.parametrize(("ready", "status"), [(None, "not checked yet"), (True, CONNECTED), (False, FAILED)])
+def test_the_download_block_says_whether_the_buckets_answered(
+    monkeypatch: pytest.MonkeyPatch, ready: bool | None, status: str
+) -> None:
+    # given
+    from src.download import download_store
+
+    monkeypatch.setattr(download_store.bucket_status, "ready", ready)
+
+    # when
+    entries = _download_entries(monkeypatch)
+
+    # then
+    assert entries["Download buckets"].status == status
+
+
+@pytest.mark.parametrize(
+    ("applied", "error", "status"),
+    [
+        (None, None, "not checked yet"),
+        (True, None, CONFIGURED),
+        (False, "ClientError", warning("not set, only the retention sweep deletes downloads: ClientError")),
+    ],
+)
+def test_the_download_block_says_whether_the_lifecycle_rule_was_set(
+    monkeypatch: pytest.MonkeyPatch, applied: bool | None, error: str | None, status: str
+) -> None:
+    # given
+    from src.download import download_store
+
+    monkeypatch.setattr(download_store, "expiry_rule_status", download_store.ExpiryRuleStatus(applied, error))
+
+    # when
+    entries = _download_entries(monkeypatch)
+
+    # then
+    assert entries["Download expiry rule"].status == status
+    assert entries["Download expiry rule"].target == "web-hunter-downloads/tenant/ after 2 days"
+
+
+def test_the_download_block_says_whether_clamd_answered(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.setattr(settings, "DOWNLOAD_SCAN_MODE", "clamav")
+
+    # when
+    answered = _download_entries(monkeypatch)["ClamAV"]
+    with patch("src.config.startup_banner.socket.create_connection", side_effect=OSError("refused")):
+        unreachable = service_banner_sections(REST_ROUTERS)
+    failed = {entry.label: entry for entry in unreachable[1].entries}["ClamAV"]
+    assert isinstance(failed, BannerCheck)
+
+    # then
+    assert (answered.target, answered.status) == ("clamav:3310", CONNECTED)
+    assert failed.status == FAILED

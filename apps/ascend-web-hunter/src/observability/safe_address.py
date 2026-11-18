@@ -1,3 +1,4 @@
+import hashlib
 import re
 from typing import Final
 from urllib.parse import urlsplit
@@ -7,6 +8,8 @@ from ascend_python_common.startup_banner import strip_user_info
 UNREADABLE_ADDRESS: Final[str] = "<unreadable address>"
 
 MAX_EXCEPTION_TEXT_LENGTH: Final[int] = 1000
+
+ADDRESS_DIGEST_LENGTH: Final[int] = 12
 
 _PATH_PARAMETERS_SEPARATOR: Final[str] = ";"
 
@@ -27,6 +30,11 @@ def address_without_query(url: str) -> str:
     path = parts.path.partition(_PATH_PARAMETERS_SEPARATOR)[0]
 
     return f"{parts.scheme.lower()}://{host}{shown_port}{path}"
+
+
+def address_digest(url: str) -> str:
+    """First hexadecimal characters of the SHA-256 of the full *url*, query, fragment and user info in."""
+    return hashlib.sha256(url.encode("utf-8", errors="surrogatepass")).hexdigest()[:ADDRESS_DIGEST_LENGTH]
 
 
 def _shown_address(match: re.Match[str]) -> str:

@@ -714,3 +714,19 @@ async def test_patchright_recorded_navigation_raises_post_render() -> None:
         strategy = PatchrightStrategy(lambda: "DefaultUA", _make_url_validator())
         with pytest.raises(UnsafeUriError):
             await strategy.get_html("https://example.com/article")
+
+
+@pytest.mark.asyncio
+async def test_patchright_context_refuses_downloads() -> None:
+    # given
+    page = _make_page()
+    browser, _ = _make_browser(page)
+    entered = _make_playwright(browser)
+
+    # when
+    with _base_patches(browser, entered):
+        strategy = PatchrightStrategy(lambda: "DefaultUA", _make_url_validator())
+        await strategy.get_html("https://example.com")
+
+    # then
+    assert browser.new_context.call_args.kwargs["accept_downloads"] is False

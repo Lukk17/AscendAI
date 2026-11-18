@@ -28,6 +28,7 @@ from src.reader.strategies.playwright_strategy import PlaywrightStrategy
 from src.session.session_manager import session_manager
 from src.validator.url_validator import URLValidator
 from tests.reader.novnc.test_flow_registry import FakeRedis
+from tests.stored_cookie_values import cookie_values
 
 _ARTICLE = (
     "<html><head><title>Shop</title></head><body><article><p>"
@@ -212,7 +213,7 @@ async def _store_login(url: str, profile: str, value: str = "LOGGED-IN") -> None
 
 
 async def _stored_cookies(url: str, profile: str) -> dict[str, str]:
-    return await cookie_manager.get_flat_cookies(url, profile)
+    return cookie_values(await cookie_manager.get_stored_cookies(url, profile))
 
 
 async def _run_monitor(flow: NoVNCFlow, scripted: _ScriptedBrowser, timeout_seconds: float = 0.5) -> None:
@@ -1393,3 +1394,15 @@ async def test_the_login_resolved_log_line_carries_no_query_fragment_or_user_inf
     assert "login resolved (now at https://www.shop-site.com/oauth/callback)" in caplog.text
     assert "SECRET" not in caplog.text
     assert "hunter2" not in caplog.text
+
+
+async def test_the_window_context_refuses_downloads() -> None:
+    # given
+    url = "https://www.shop-site.com/"
+    scripted = _ScriptedBrowser([_Step(url, _ARTICLE, [])])
+
+    # when
+    await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=0.05)
+
+    # then
+    assert scripted.browser.new_context.call_args.kwargs["accept_downloads"] is False

@@ -12,6 +12,8 @@ from unittest.mock import patch
 import httpx
 import pytest
 
+from src.config.config import settings
+from src.fetch.byte_fetch import FetchedFile
 from src.reader.document_router import (
     _HANDED_OVER_SPOOLS,
     _PENDING_OCR_DELETES,
@@ -187,6 +189,33 @@ async def test_pdf_non_markdown_is_routing_error(tmp_path: Path) -> None:
     assert result.error == "conversion_failed"
 
 
+async def test_a_fetched_file_is_handed_to_its_converter(tmp_path: Path) -> None:
+    # given
+    path = _write(tmp_path, _PDF_MAGIC)
+    seen: dict[str, Any] = {}
+
+    async def fetched(url: str, max_bytes: int, **kwargs: Any) -> FetchedFile:
+        seen["fetch"] = (url, max_bytes, kwargs["deadline_seconds"])
+        return FetchedFile(path=path, size_bytes=len(_PDF_MAGIC), sha256="0" * 64, final_url=url)
+
+    async def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"document": {"md_content": "# Fetched PDF text"}})
+
+    # when
+    with patch("src.reader.document_router.stream_to_file", new=fetched):
+        result = await route_document("https://cdn.example.com/doc.pdf", client=_stub_client(handle))
+
+    # then
+    assert result is not None
+    assert result.content == "# Fetched PDF text"
+    assert seen["fetch"] == (
+        "https://cdn.example.com/doc.pdf",
+        settings.DOCUMENT_MAX_BYTES,
+        settings.DOCUMENT_FETCH_TIMEOUT_SECONDS,
+    )
+    assert not path.exists()
+
+
 async def test_a_download_past_its_deadline_is_the_download_failed_routing_error() -> None:
     # given
     async def never_finishes(*_args: object, **_kwargs: object) -> Path:
@@ -196,7 +225,7 @@ async def test_a_download_past_its_deadline_is_the_download_failed_routing_error
 
     # when
     with (
-        patch("src.reader.document_router.stream_to_file", new=never_finishes),
+        patch("src.fetch.byte_fetch._stream", new=never_finishes),
         patch("src.reader.document_router.settings.DOCUMENT_FETCH_TIMEOUT_SECONDS", 0.05),
     ):
         result = await asyncio.wait_for(

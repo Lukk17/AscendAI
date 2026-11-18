@@ -23,6 +23,7 @@ from fastapi.routing import APIRoute
 from src.config.blocklist_loader import blocklist_loader
 from src.config.config import settings
 from src.crawl import result_store
+from src.download import download_store as download_store_module
 from src.observability.safe_address import address_without_query
 
 logger = logging.getLogger(__name__)
@@ -128,8 +129,79 @@ def _rest_endpoint_entries(routers: Sequence[APIRouter], local_url: str) -> tupl
     )
 
 
+def _download_buckets_entry() -> BannerCheck:
+    target = f"{settings.DOWNLOAD_S3_BUCKET}, {settings.DOWNLOAD_KEPT_S3_BUCKET}"
+    ready = download_store_module.bucket_status.ready
+    if ready is None:
+        status = "not checked yet"
+    elif ready:
+        status = CONNECTED
+    else:
+        status = FAILED
+    return BannerCheck(label="Download buckets", target=target, status=status)
+
+
+def _download_expiry_entry() -> BannerCheck:
+    target = (
+        f"{settings.DOWNLOAD_S3_BUCKET}/{download_store_module.TENANT_ROOT} "
+        f"after {settings.DOWNLOAD_EXPIRY_RULE_DAYS} days"
+    )
+    outcome = download_store_module.expiry_rule_status
+    if outcome.applied is None:
+        status = "not checked yet"
+    elif outcome.applied:
+        status = CONFIGURED
+    else:
+        status = warning(f"not set, only the retention sweep deletes downloads: {outcome.error}")
+    return BannerCheck(label="Download expiry rule", target=target, status=status)
+
+
+def _clamd_check_sync() -> BannerCheck:
+    target = f"{settings.CLAMAV_HOST}:{settings.CLAMAV_PORT}"
+    if settings.DOWNLOAD_SCAN_MODE == "off":
+        return BannerCheck(label="ClamAV", target="scan off", status=NOT_CONFIGURED)
+    try:
+        with socket.create_connection(
+            (settings.CLAMAV_HOST, settings.CLAMAV_PORT), timeout=settings.STARTUP_PROBE_TIMEOUT_SECONDS
+        ):
+            return BannerCheck(label="ClamAV", target=target, status=CONNECTED)
+    except OSError as exc:
+        logger.debug("TCP probe failed for %s: %s", target, type(exc).__name__)
+        return BannerCheck(label="ClamAV", target=target, status=FAILED)
+
+
+def _download_section() -> BannerSection:
+    return BannerSection(
+        title="Downloads",
+        entries=(
+            _download_buckets_entry(),
+            BannerLine(label="Public link address", value=settings.OBJECT_STORE_S3_PUBLIC_ENDPOINT),
+            BannerLine(label="Size limit", value=f"{settings.DOWNLOAD_MAX_BYTES} bytes"),
+            BannerLine(label="Zip entry size limit", value=f"{settings.DOWNLOAD_ZIP_MAX_ENTRY_BYTES} bytes"),
+            BannerLine(
+                label="Zip directory size limit", value=f"{settings.DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES} bytes"
+            ),
+            BannerLine(label="Timeout", value=f"{settings.DOWNLOAD_TIMEOUT_SECONDS:g} seconds"),
+            BannerLine(label="Concurrent downloads", value=str(settings.DOWNLOAD_MAX_CONCURRENT)),
+            BannerLine(label="Rate limit", value=settings.RATE_LIMIT_DOWNLOAD),
+            BannerLine(label="Allowed families", value=",".join(settings.DOWNLOAD_ALLOWED_FAMILIES)),
+            BannerLine(label="Monthly budget", value=f"{settings.DOWNLOAD_MONTHLY_BUDGET_BYTES} bytes"),
+            BannerLine(
+                label="Monthly budget of all tenants",
+                value=f"{settings.DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES} bytes",
+            ),
+            BannerLine(label="Kept bytes limit", value=f"{settings.DOWNLOAD_KEPT_MAX_BYTES} bytes"),
+            BannerLine(label="Budget time zone", value=settings.DOWNLOAD_BUDGET_TIME_ZONE),
+            BannerLine(label="Scan mode", value=settings.DOWNLOAD_SCAN_MODE),
+            _clamd_check_sync(),
+            _download_expiry_entry(),
+        ),
+    )
+
+
 def service_banner_sections(routers: Sequence[APIRouter]) -> list[BannerSection]:
     local_url = f"http://localhost:{settings.API_PORT}"
+    download_sections = [_download_section()] if settings.downloads_enabled else []
     return [
         BannerSection(
             title="External services",
@@ -142,6 +214,7 @@ def service_banner_sections(routers: Sequence[APIRouter]) -> list[BannerSection]
                 BannerLine(label="NoVNC display", value=settings.NOVNC_DISPLAY_SIZE),
             ),
         ),
+        *download_sections,
         BannerSection(
             title="REST endpoints",
             entries=_rest_endpoint_entries(routers, local_url),

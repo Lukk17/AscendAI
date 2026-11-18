@@ -1,0 +1,484 @@
+{
+  "consumer": {
+    "name": "ascend-agent"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "text": [
+          "Hand-written by add-file-download task 8.10. The consumer test of add-download-ingestion replaces this file."
+        ]
+      },
+      "description": "a read of one download with its storage location",
+      "key": "d0f1a001",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "download {downloadId} exists for tenant {tenantId}",
+          "params": {
+            "downloadId": "9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1",
+            "tenantId": "default"
+          }
+        }
+      ],
+      "request": {
+        "headers": {
+          "X-Ascend-Tenant": [
+            "default"
+          ]
+        },
+        "method": "GET",
+        "path": "/api/v2/web/downloads/9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "download_id": "9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1",
+            "file_name": "lm317.pdf",
+            "family": "pdf",
+            "content_type": "application/pdf",
+            "size_bytes": 1843200,
+            "sha256": "9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1",
+            "source_url": "https://www.ti.com/lit/ds/symlink/lm317.pdf",
+            "source_host": "www.ti.com",
+            "first_fetched_at": "2026-11-11T09:12:44Z",
+            "last_fetched_at": "2026-11-11T09:12:44Z",
+            "fetch_count": 1,
+            "fetch_path": "direct",
+            "scan": {
+              "status": "skipped"
+            },
+            "download_url": "http://localhost:4566/web-hunter-downloads/tenant/default/downloads/9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1/content?X-Amz-Signature=0",
+            "link_expires_at": "2026-11-12T09:12:44Z",
+            "storage": {
+              "bucket": "web-hunter-downloads",
+              "key": "tenant/default/downloads/9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1/content"
+            },
+            "deduplicated": false
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.download_id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "[0-9a-f]{64}"
+                }
+              ]
+            },
+            "$.sha256": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "[0-9a-f]{64}"
+                }
+              ]
+            },
+            "$.file_name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.family": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "pdf|image|archive|text|office"
+                }
+              ]
+            },
+            "$.content_type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.size_bytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.source_url": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.source_host": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.first_fetched_at": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})"
+                }
+              ]
+            },
+            "$.last_fetched_at": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})"
+                }
+              ]
+            },
+            "$.fetch_count": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.fetch_path": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "direct|browser_session|browser_download"
+                }
+              ]
+            },
+            "$.scan.status": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.download_url": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "https?://.+"
+                }
+              ]
+            },
+            "$.link_expires_at": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})"
+                }
+              ]
+            },
+            "$.storage.bucket": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.storage.key": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "tenant/[a-z0-9-]{1,64}/downloads/[0-9a-f]{64}/content"
+                }
+              ]
+            },
+            "$.deduplicated": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "boolean"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "text": [
+          "Hand-written by add-file-download task 8.10. The consumer test of add-download-ingestion replaces this file."
+        ]
+      },
+      "description": "a read of one kept file with its storage location",
+      "key": "d0f1a002",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "kept file {downloadId} exists for tenant {tenantId}",
+          "params": {
+            "downloadId": "9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1",
+            "tenantId": "default"
+          }
+        }
+      ],
+      "request": {
+        "headers": {
+          "X-Ascend-Tenant": [
+            "default"
+          ]
+        },
+        "method": "GET",
+        "path": "/api/v2/web/downloads/kept/9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "download_id": "9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1",
+            "file_name": "lm317.pdf",
+            "family": "pdf",
+            "content_type": "application/pdf",
+            "size_bytes": 1843200,
+            "sha256": "9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1",
+            "source_url": "https://www.ti.com/lit/ds/symlink/lm317.pdf",
+            "source_host": "www.ti.com",
+            "first_fetched_at": "2026-11-11T09:12:44Z",
+            "last_fetched_at": "2026-11-11T09:12:44Z",
+            "fetch_count": 1,
+            "fetch_path": "direct",
+            "scan": {
+              "status": "skipped"
+            },
+            "kept_at": "2026-11-11T09:15:02Z",
+            "download_url": "http://localhost:4566/web-hunter-files/tenant/default/files/9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1/content?X-Amz-Signature=0",
+            "link_expires_at": "2026-11-12T09:12:44Z",
+            "storage": {
+              "bucket": "web-hunter-files",
+              "key": "tenant/default/files/9f2c41ab77de5f3c0d1e2a4b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708e1/content"
+            }
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.download_id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "[0-9a-f]{64}"
+                }
+              ]
+            },
+            "$.sha256": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "[0-9a-f]{64}"
+                }
+              ]
+            },
+            "$.file_name": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.family": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "pdf|image|archive|text|office"
+                }
+              ]
+            },
+            "$.content_type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.size_bytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.source_url": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.source_host": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.first_fetched_at": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})"
+                }
+              ]
+            },
+            "$.last_fetched_at": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})"
+                }
+              ]
+            },
+            "$.fetch_count": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "integer"
+                }
+              ]
+            },
+            "$.fetch_path": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "direct|browser_session|browser_download"
+                }
+              ]
+            },
+            "$.scan.status": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.download_url": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "https?://.+"
+                }
+              ]
+            },
+            "$.link_expires_at": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})"
+                }
+              ]
+            },
+            "$.storage.bucket": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.storage.key": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "tenant/[a-z0-9-]{1,64}/files/[0-9a-f]{64}/content"
+                }
+              ]
+            },
+            "$.kept_at": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "ascend-web-hunter"
+  }
+}

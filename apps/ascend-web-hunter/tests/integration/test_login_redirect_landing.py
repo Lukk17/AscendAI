@@ -20,6 +20,7 @@ import pytest
 from src.api.exceptions import ChallengeDetectedException
 from src.reader.strategies.curl_cffi_fetcher import fetch_with_curl_cffi
 from src.reader.strategies.playwright_strategy import PlaywrightStrategy
+from src.session.stored_cookies import StoredCookies
 from src.validator.url_validator import url_validator
 
 _UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -87,8 +88,8 @@ def allow_localhost(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
             new=AsyncMock(return_value=None),
         ),
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_flat_cookies",
-            new=AsyncMock(return_value={}),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
+            new=AsyncMock(return_value=StoredCookies()),
         ),
         patch(
             "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",

@@ -841,3 +841,26 @@ async def test_camoufox_recorded_navigation_raises_post_render() -> None:
         strategy = CamoufoxStrategy(_make_url_validator())
         with pytest.raises(UnsafeUriError):
             await strategy.get_html("https://example.com/article")
+
+
+async def test_camoufox_context_refuses_downloads() -> None:
+    # given
+    page = _make_page()
+    _, _, entered = _make_browser(page)
+    context = MagicMock()
+    context.route = AsyncMock()
+    context.add_init_script = AsyncMock()
+    context.route_web_socket = None
+    context.new_page = AsyncMock(return_value=page)
+    context.close = AsyncMock()
+    context.cookies = AsyncMock(return_value=[])
+    page.context = context
+    new_context = AsyncMock(return_value=context)
+
+    # when
+    with _base_patches(entered, new_context):
+        strategy = CamoufoxStrategy(_make_url_validator())
+        await strategy.get_html("https://example.com")
+
+    # then
+    assert new_context.call_args.kwargs["accept_downloads"] is False

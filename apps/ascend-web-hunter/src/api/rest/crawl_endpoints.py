@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Header
 
 from src.config.config import settings
-from src.crawl.job_service import TENANT_HEADER, job_service, resolve_tenant
+from src.crawl.job_service import job_service
 from src.crawl.models import (
     CrawlJobList,
     CrawlJobView,
@@ -9,6 +9,7 @@ from src.crawl.models import (
     CrawlSubmission,
     JobNotFoundError,
 )
+from src.tenant import TENANT_HEADER, resolve_tenant
 
 crawl_router = APIRouter(prefix="/api/v1/crawl", tags=["crawl"])
 

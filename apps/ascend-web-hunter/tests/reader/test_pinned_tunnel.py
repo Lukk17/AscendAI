@@ -1323,3 +1323,181 @@ def test_the_missing_listener_error_names_the_proxy_host_without_its_credentials
     assert "proxy.example" in str(caught.value)
     assert "hunter2" not in str(caught.value)
     assert "user" not in str(caught.value)
+
+
+_MEBIBYTE: Final = 1024 * 1024
+
+
+async def _stream_mebibytes(count: int) -> _SiteHandler:
+    block = b"d" * _MEBIBYTE
+
+    async def _handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read(1)
+        for _ in range(count):
+            writer.write(block)
+            await writer.drain()
+
+    return _handler
+
+
+async def _count_until_close(reader: asyncio.StreamReader) -> int:
+    received = 0
+    with suppress(ConnectionResetError):
+        while chunk := await asyncio.wait_for(reader.read(_MEBIBYTE), _READ_TIMEOUT):
+            received += len(chunk)
+
+    return received
+
+
+async def _carry_through(port: int, site: _Site) -> int:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    await _send_connect(writer, f"127.0.0.1:{site.port}")
+    await _read_head(reader)
+    writer.write(b"g")
+    await writer.drain()
+    received = await _count_until_close(reader)
+    await _close(writer)
+
+    return received
+
+
+@pytest.fixture
+def downloads_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "ASCEND_MODULES", ("web-download",))
+
+
+def _port_of(proxy: dict[str, str]) -> int:
+    return int(proxy["server"].rsplit(":", 1)[1])
+
+
+@pytest.mark.usefixtures("downloads_on")
+async def test_the_download_listener_carries_70_mebibytes_at_the_default_cap(
+    site_factory: Callable[[_SiteHandler], Awaitable[_Site]],
+) -> None:
+    # given
+    tunnel = PinnedTunnel(lambda: _POLICY)
+    await tunnel.start()
+    site = await site_factory(await _stream_mebibytes(70))
+
+    # when
+    received = await _carry_through(_port_of(tunnel.download_proxy(None)), site)
+    await tunnel.stop()
+
+    # then
+    assert received == 70 * _MEBIBYTE
+
+
+@pytest.mark.usefixtures("downloads_on")
+async def test_the_browser_listener_closes_the_same_70_mebibytes_at_its_default_cap(
+    site_factory: Callable[[_SiteHandler], Awaitable[_Site]],
+) -> None:
+    # given
+    tunnel = PinnedTunnel(lambda: _POLICY)
+    await tunnel.start()
+    site = await site_factory(await _stream_mebibytes(70))
+
+    # when
+    received = await _carry_through(tunnel.port, site)
+    await tunnel.stop()
+
+    # then
+    assert received <= settings.BROWSER_RESPONSE_MAX_BYTES
+
+
+@pytest.mark.usefixtures("downloads_on")
+async def test_the_download_listener_closes_past_its_cap(
+    site_factory: Callable[[_SiteHandler], Awaitable[_Site]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    monkeypatch.setattr(settings, "DOWNLOAD_MAX_BYTES", 3 * _MEBIBYTE)
+    tunnel = PinnedTunnel(lambda: _POLICY)
+    await tunnel.start()
+    site = await site_factory(await _stream_mebibytes(10))
+
+    # when
+    with caplog.at_level(logging.WARNING, logger="src.reader.pinned_tunnel"):
+        received = await _carry_through(_port_of(tunnel.download_proxy(None)), site)
+    await tunnel.stop()
+
+    # then
+    assert 0 < received <= 3 * _MEBIBYTE
+    assert f"above the cap of {3 * _MEBIBYTE} bytes" in caplog.text
+
+
+@pytest.mark.usefixtures("downloads_on")
+async def test_the_download_listener_refuses_a_private_address(
+    site_factory: Callable[[_SiteHandler], Awaitable[_Site]],
+) -> None:
+    # given
+    strict = FetchPolicy(allowed_hosts=(), file_root=None, max_redirect_hops=3)
+    tunnel = PinnedTunnel(lambda: strict)
+    await tunnel.start()
+    site = await site_factory(_echo)
+    reader, writer = await asyncio.open_connection("127.0.0.1", _port_of(tunnel.download_proxy(None)))
+
+    # when
+    await _send_connect(writer, f"127.0.0.1:{site.port}")
+    status = await _read_status_line(reader)
+    await _close(writer)
+    await tunnel.stop()
+
+    # then
+    assert status.startswith(b"HTTP/1.1 403")
+    assert site.connections == 0
+
+
+async def test_no_download_listener_runs_while_the_module_is_off() -> None:
+    # given
+    tunnel = PinnedTunnel(lambda: _POLICY)
+    await tunnel.start()
+
+    # when / then
+    with pytest.raises(TunnelNotStartedError):
+        tunnel.download_proxy(None)
+    await tunnel.stop()
+
+
+@pytest.mark.usefixtures("downloads_on", "chain_settings")
+async def test_a_download_context_with_a_customer_proxy_gets_a_download_listener_of_its_own() -> None:
+    # given
+    tunnel = PinnedTunnel(lambda: _POLICY)
+    await tunnel.start()
+
+    # when
+    download_chained = tunnel.download_proxy({"server": "socks5://crawl-proxy:1080"})
+    browser_chained = tunnel.chained_proxy({"server": "socks5://crawl-proxy:1080"})
+    download_direct = tunnel.download_proxy(None)
+    await tunnel.stop()
+
+    # then
+    assert len({download_chained["server"], browser_chained["server"], download_direct["server"]}) == 3
+
+
+@pytest.mark.usefixtures("downloads_on")
+async def test_the_download_listener_sends_a_checked_connection_on_through_the_customer_proxy(
+    site_factory: Callable[[_SiteHandler], Awaitable[_Site]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    seen: list[bytes] = []
+    proxy = await site_factory(await _proxy_site(b"HTTP/1.1 200 Connected\r\n\r\n", seen))
+    server = f"http://127.0.0.1:{proxy.port}"
+    monkeypatch.setattr(settings, "PROXY_URL", server)
+    policy = FetchPolicy(allowed_hosts=("public.example",), file_root=None, max_redirect_hops=3)
+    tunnel = PinnedTunnel(lambda: policy)
+    await tunnel.start()
+    reader, writer = await asyncio.open_connection(
+        "127.0.0.1", _port_of(tunnel.download_proxy({"server": server}))
+    )
+
+    # when
+    await _send_connect(writer, "public.example:443")
+    status = await _read_status_line(reader)
+    await _close(writer)
+    await tunnel.stop()
+
+    # then
+    assert status.startswith(b"HTTP/1.1 200")
+    assert seen[0].startswith(b"CONNECT public.example:443 HTTP/1.1\r\n")

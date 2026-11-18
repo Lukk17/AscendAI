@@ -20,9 +20,16 @@ from ascend_python_common.uri_guard import FetchPolicy
 from curl_cffi.requests.exceptions import RequestException
 from curl_cffi.requests.headers import Headers
 
-from src.fetch.byte_fetch import DocumentTooLargeError, stream_to_file
+from src.fetch.byte_fetch import (
+    DocumentTooLargeError,
+    FetchedFile,
+    FetchRefusal,
+    RefusalKind,
+    stream_to_file,
+)
 from src.fetch.pinned_fetch import stopping_hops
 from src.reader.document_router import _download
+from tests.stored_cookie_values import site_cookies
 
 _SMALL_BODY = b"hello"
 _BIG_BODY = b"x" * 100
@@ -211,8 +218,8 @@ async def test_body_under_limit_is_written_whole(local_server: str, tmp_path: Pa
     result = await stream_to_file(f"{local_server}/small", 1024, policy=_policy())
 
     # then
-    assert result is not None
-    assert result.read_bytes() == _SMALL_BODY
+    assert isinstance(result, FetchedFile)
+    assert result.path.read_bytes() == _SMALL_BODY
 
 
 async def test_declared_length_above_limit_is_refused_before_reading(
@@ -253,12 +260,12 @@ async def test_redirect_is_followed_to_the_file(local_server: str, tmp_path: Pat
         1024,
         policy=_policy(),
         headers={"X-Test": "yes"},
-        cookies={"session": "abc"},
+        cookies=site_cookies({"session": "abc"}, "127.0.0.1"),
     )
 
     # then
-    assert result is not None
-    assert result.read_bytes() == _SMALL_BODY
+    assert isinstance(result, FetchedFile)
+    assert result.path.read_bytes() == _SMALL_BODY
 
 
 async def test_private_address_is_refused() -> None:
@@ -266,7 +273,8 @@ async def test_private_address_is_refused() -> None:
     result = await stream_to_file("http://169.254.169.254/secret", 1024, policy=_policy())
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.UNSAFE_URI
 
 
 async def test_transport_error_returns_no_file() -> None:
@@ -277,7 +285,8 @@ async def test_transport_error_returns_no_file() -> None:
     result = await stream_to_file("http://127.0.0.1:1/closed", 1024, policy=policy)
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.TRANSPORT
 
 
 async def test_a_failed_fetch_logs_no_signature_and_only_the_exception_type(
@@ -297,7 +306,8 @@ async def test_a_failed_fetch_logs_no_signature_and_only_the_exception_type(
     result = await stream_to_file(url, 1024, policy=policy)
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.TRANSPORT
     assert "X-Amz-Signature" not in caplog.text
     assert "byte_fetch failed for URL http://127.0.0.1:1/doc.pdf: OSError" in caplog.text
 
@@ -311,7 +321,8 @@ async def test_a_refused_address_logs_no_signature(caplog: pytest.LogCaptureFixt
     result = await stream_to_file("http://127.0.0.1:1/doc.pdf?X-Amz-Signature=secret", 1024, policy=policy)
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.UNSAFE_URI
     assert "X-Amz-Signature" not in caplog.text
     assert "SSRF guard refused http://127.0.0.1:1/doc.pdf" in caplog.text
 
@@ -326,7 +337,8 @@ async def test_a_gzip_file_cut_short_with_a_correct_length_is_a_failure(
     result = await stream_to_file(f"{local_server}/gzip-cut", 1024 * 1024, policy=_policy())
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.TRANSPORT
     assert _tmpdir_is_empty(tmp_path)
 
 
@@ -335,9 +347,9 @@ async def test_a_zlib_body_labelled_gzip_is_written_inflated(local_server: str) 
     result = await stream_to_file(f"{local_server}/zlib-as-gzip", 1024, policy=_policy())
 
     # then
-    assert result is not None
-    assert result.read_bytes() == _SMALL_BODY
-    result.unlink()
+    assert isinstance(result, FetchedFile)
+    assert result.path.read_bytes() == _SMALL_BODY
+    result.path.unlink()
 
 
 async def test_a_cancelled_download_leaves_no_partial_file_and_stays_cancelled(
@@ -386,7 +398,7 @@ class _HopSession:
     async def __aexit__(self, *_args: object) -> None:
         return None
 
-    async def request(self, _method: str, _url: str, **_kwargs: Any) -> Any:
+    async def get(self, _url: str, **_kwargs: Any) -> Any:
         if self._first is not None:
             self.first_stopped_when_second_was_sent = self._first.quit_now.is_set()
         answer = self._answers.pop(0)
@@ -424,9 +436,9 @@ async def test_a_redirect_answer_is_stopped_before_the_next_hop_is_sent() -> Non
     assert first.aclose.await_count == 1
     assert last.quit_now.is_set()
     assert last.aclose.await_count == 1
-    assert result is not None
-    assert result.read_bytes() == _SMALL_BODY
-    result.unlink()
+    assert isinstance(result, FetchedFile)
+    assert result.path.read_bytes() == _SMALL_BODY
+    result.path.unlink()
 
 
 async def test_an_unreadable_content_length_is_read_within_the_cap() -> None:
@@ -438,9 +450,9 @@ async def test_an_unreadable_content_length_is_read_within_the_cap() -> None:
         result = await stream_to_file("http://127.0.0.1:1/doc", 1024, policy=_policy())
 
     # then
-    assert result is not None
-    assert result.read_bytes() == _SMALL_BODY
-    result.unlink()
+    assert isinstance(result, FetchedFile)
+    assert result.path.read_bytes() == _SMALL_BODY
+    result.path.unlink()
 
 
 async def test_write_error_deletes_partial_file(local_server: str, tmp_path: Path, monkeypatch: Any) -> None:
@@ -465,7 +477,8 @@ async def test_write_error_deletes_partial_file(local_server: str, tmp_path: Pat
         result = await stream_to_file(f"{local_server}/small", 1024, policy=_policy())
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.TRANSPORT
     assert len(created) == 1
     assert _path_is_gone(created[0])
     assert _tmpdir_is_empty(tmp_path)
@@ -482,7 +495,8 @@ async def test_non_2xx_answer_is_never_written(
     result = await stream_to_file(f"{local_server}{path}", 1024, policy=_policy())
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.ANSWER
     assert _tmpdir_is_empty(tmp_path)
 
 
@@ -497,7 +511,8 @@ async def test_temp_file_creation_failure_reports_its_own_cause(
         result = await stream_to_file(f"{local_server}/small", 1024, policy=_policy())
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.TRANSPORT
     assert any(
         "byte_fetch failed for URL" in message and message.endswith(": OSError")
         for message in (record.getMessage() for record in caplog.records)
@@ -552,7 +567,7 @@ async def test_a_cut_answer_that_is_not_a_2xx_above_the_cap_is_a_plain_failure(
         result = await stream_to_file(url, _CAP_BYTES, policy=_policy())
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
     assert _tmpdir_is_empty(tmp_path)
 
 
@@ -565,7 +580,8 @@ async def test_a_transport_error_without_an_answer_returns_no_file() -> None:
         result = await stream_to_file("http://127.0.0.1:1/file.pdf", _CAP_BYTES, policy=_policy())
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.TRANSPORT
 
 
 async def test_a_gzip_file_lands_inflated(local_server: str, tmp_path: Path, monkeypatch: Any) -> None:
@@ -576,8 +592,8 @@ async def test_a_gzip_file_lands_inflated(local_server: str, tmp_path: Path, mon
     result = await stream_to_file(f"{local_server}/gzip-small", _CAP_BYTES, policy=_policy())
 
     # then
-    assert result is not None
-    assert result.read_bytes() == _SMALL_BODY
+    assert isinstance(result, FetchedFile)
+    assert result.path.read_bytes() == _SMALL_BODY
 
 
 async def test_a_gzip_bomb_raises_too_large_and_leaves_no_file(
@@ -602,7 +618,8 @@ async def test_an_unsupported_coding_returns_no_file(
     result = await stream_to_file(f"{local_server}/compress", _CAP_BYTES, policy=_policy())
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.TRANSPORT
     assert _tmpdir_is_empty(tmp_path)
 
 
@@ -662,5 +679,6 @@ async def test_a_teardown_failure_after_the_body_was_written_is_a_failed_downloa
         result = await stream_to_file(f"{local_server}/small", _CAP_BYTES, policy=_policy())
 
     # then
-    assert result is None
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.TRANSPORT
     assert _tmpdir_is_empty(tmp_path)

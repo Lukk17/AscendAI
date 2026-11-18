@@ -111,3 +111,67 @@ CRAWL_RESULT_EXPIRY_RULE_APPLIED = Gauge(
     "Whether this process set the crawl result bucket lifecycle rule: 1 set, 0 refused or unreachable",
     ["bucket"],
 )
+
+_KIBIBYTE = 1024
+_MEBIBYTE = 1024 * _KIBIBYTE
+
+DOWNLOADS_TOTAL = Counter(
+    "ascendwebhunter_downloads_total",
+    "Finished downloads by outcome and the step that produced the file",
+    ["outcome", "fetch_path"],
+)
+
+DOWNLOAD_BYTES = Histogram(
+    "ascendwebhunter_download_bytes",
+    "Size in bytes of each stored or deduplicated download",
+    buckets=(
+        64 * _KIBIBYTE,
+        256 * _KIBIBYTE,
+        _MEBIBYTE,
+        4 * _MEBIBYTE,
+        16 * _MEBIBYTE,
+        64 * _MEBIBYTE,
+        100 * _MEBIBYTE,
+    ),
+)
+
+DOWNLOAD_DURATION_SECONDS = Histogram(
+    "ascendwebhunter_download_duration_seconds",
+    "Wall-clock duration of each download by the step that produced the file",
+    ["fetch_path"],
+    buckets=(0.5, 1, 2, 5, 10, 30, 60, 120, 300),
+)
+
+DOWNLOADS_IN_FLIGHT = Gauge(
+    "ascendwebhunter_downloads_in_flight",
+    "Downloads running now in this process",
+)
+
+DOWNLOAD_SCANS_TOTAL = Counter(
+    "ascendwebhunter_download_scans_total",
+    "Malware scans of new downloads by result",
+    ["result"],
+)
+
+DOWNLOADS_EXPIRED_TOTAL = Counter(
+    "ascendwebhunter_downloads_expired_total",
+    "Downloads deleted by the retention sweep",
+)
+
+DOWNLOAD_KEEPS_TOTAL = Counter(
+    "ascendwebhunter_download_keeps_total",
+    "Keep calls by outcome",
+    ["outcome"],
+)
+
+DOWNLOAD_EXPIRY_RULE_APPLIED = Gauge(
+    "ascendwebhunter_download_expiry_rule_applied",
+    "Whether this process set the download bucket lifecycle rule: 1 set, 0 refused or unreachable",
+    ["bucket"],
+)
+
+DOWNLOAD_RETENTION_SWEEPS_TOTAL = Counter(
+    "ascendwebhunter_download_retention_sweeps_total",
+    "Retention sweep rounds by outcome",
+    ["outcome"],
+)

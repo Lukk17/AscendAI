@@ -73,7 +73,7 @@ async def conditional_probe(
         return ConditionalProbe(None, None, None)
     extra = _hop_extra(stream=True)
     try:
-        cookies = await cookie_manager.get_flat_cookies(url, profile)
+        cookies = await cookie_manager.get_stored_cookies(url, profile)
         headers = await _probe_headers(url, profile, etag, last_modified)
         async with requests.AsyncSession(impersonate="chrome120") as session:
             leave_bodies_undecoded(session)
@@ -128,7 +128,7 @@ async def fetch_robots_txt(url: str, profile: str | None) -> RobotsFetch:
     """
     policy = web_hunter_fetch_policy()
     first = await check_fetch_uri(url, policy)
-    cookies = await cookie_manager.get_flat_cookies(url, profile)
+    cookies = await cookie_manager.get_stored_cookies(url, profile)
     stored_ua = await cookie_manager.get_user_agent(url, profile)
     headers = {"User-Agent": stored_ua or CRAWL_USER_AGENT, **NO_COMPRESSION_HEADERS}
     extra = _hop_extra(stream=True)

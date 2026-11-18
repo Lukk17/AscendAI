@@ -27,7 +27,7 @@ from urllib.parse import urlparse, urlsplit, urlunsplit
 import httpx
 
 from src.config.config import settings
-from src.fetch.byte_fetch import DocumentTooLargeError, stream_to_file
+from src.fetch.byte_fetch import DocumentTooLargeError, FetchedFile, RefusalKind, stream_to_file
 from src.observability.safe_address import address_without_query
 from src.reader.browser_guard import web_hunter_fetch_policy
 
@@ -149,16 +149,21 @@ def _route_base(route: str, setting_name: str, value: str) -> str | None:
 
 
 async def _download(url: str) -> Path | None:
-    try:
-        async with asyncio.timeout(settings.DOCUMENT_FETCH_TIMEOUT_SECONDS):
-            return await stream_to_file(url, settings.DOCUMENT_MAX_BYTES, policy=web_hunter_fetch_policy())
-    except TimeoutError:
+    result = await stream_to_file(
+        url,
+        settings.DOCUMENT_MAX_BYTES,
+        policy=web_hunter_fetch_policy(),
+        deadline_seconds=settings.DOCUMENT_FETCH_TIMEOUT_SECONDS,
+    )
+    if isinstance(result, FetchedFile):
+        return result.path
+    if result.kind is RefusalKind.DEADLINE:
         logger.warning(
             "document_router: download of %s passed DOCUMENT_FETCH_TIMEOUT_SECONDS",
             address_without_query(url),
         )
 
-        return None
+    return None
 
 
 def _spool_name(url: str) -> str:

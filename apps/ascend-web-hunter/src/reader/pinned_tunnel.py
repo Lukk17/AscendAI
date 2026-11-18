@@ -11,6 +11,12 @@ A browser context with a customer proxy gets a listener of its own that sends
 the same checked connection on through that proxy, which resolves the name
 itself, as the static tiers do.
 
+Each listener caps the bytes one connection carries from a site. The listeners
+of the browser tiers use ``BROWSER_RESPONSE_MAX_BYTES``. While the module
+``web-download`` is on, a second set of listeners, one direct and one per
+customer proxy, uses ``DOWNLOAD_MAX_BYTES`` for the browser download context,
+with the same checks and pinning.
+
 A refusal has no effect a browser can report precisely, so the tunnel
 remembers what it refused for a short time and ``was_refused`` answers it for
 the guard.
@@ -81,7 +87,7 @@ class _SiteUnreachableError(OSError):
 
 
 class _ByteCapExceededError(OSError):
-    """More bytes came from the site than ``BROWSER_RESPONSE_MAX_BYTES`` allows on one connection."""
+    """More bytes came from the site than the listener's cap allows on one connection."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,8 +219,9 @@ def _host_and_port(request: _Request) -> tuple[str, int]:
 class _Relay:
     """The byte count and the last activity of one relayed connection."""
 
-    def __init__(self, shown: str) -> None:
+    def __init__(self, shown: str, max_site_bytes: int) -> None:
         self._shown = shown
+        self._max_site_bytes = max_site_bytes
         self._site_bytes = 0
         self._last_activity = time.monotonic()
 
@@ -226,11 +233,11 @@ class _Relay:
 
     def count_site_bytes(self, count: int) -> None:
         self._site_bytes += count
-        if self._site_bytes > settings.BROWSER_RESPONSE_MAX_BYTES:
+        if self._site_bytes > self._max_site_bytes:
             logger.warning(
                 "pinned_tunnel: connection to %s is above the cap of %d bytes, closed",
                 self._shown,
-                settings.BROWSER_RESPONSE_MAX_BYTES,
+                self._max_site_bytes,
             )
 
             raise _ByteCapExceededError(self._shown)
@@ -359,6 +366,14 @@ def _basic_authorization(username: str | None, password: str | None) -> bytes | 
     return b"Proxy-Authorization: Basic " + base64.b64encode(credentials)
 
 
+def _browser_cap() -> int:
+    return settings.BROWSER_RESPONSE_MAX_BYTES
+
+
+def _download_cap() -> int:
+    return settings.DOWNLOAD_MAX_BYTES
+
+
 class PinnedTunnel:
     """A forward proxy on loopback that connects a browser only to addresses the fetch policy allows."""
 
@@ -367,6 +382,7 @@ class PinnedTunnel:
         self._servers: list[asyncio.Server] = []
         self._port: int | None = None
         self._chained_ports: dict[str, int] = {}
+        self._download_ports: dict[str | None, int] = {}
         self._connections: set[asyncio.Task[None]] = set()
         self._refusals: OrderedDict[tuple[str, int], float] = OrderedDict()
 
@@ -396,14 +412,32 @@ class PinnedTunnel:
 
         return {"server": f"http://{TUNNEL_HOST}:{port}"}
 
+    def download_proxy(self, proxy: Mapping[str, str] | None) -> dict[str, str]:
+        """The listener capped at ``DOWNLOAD_MAX_BYTES`` for a download context, on through *proxy* when set.
+
+        Raises:
+            TunnelNotStartedError: when no download listener exists for that proxy.
+        """
+        proxy_url = proxy["server"] if proxy is not None else None
+        port = self._download_ports.get(proxy_url)
+        if port is None:
+            raise TunnelNotStartedError("the browser tunnel has no download listener for this context")
+
+        return {"server": f"http://{TUNNEL_HOST}:{port}"}
+
     async def start(self) -> None:
-        """Open the listener and the chained listeners of the configured customer proxies."""
+        """Open the listeners, the chained listeners of the customer proxies and the download listeners."""
         if self._port is not None:
             return
 
-        self._port = await self._listen(None)
-        for proxy_url in {settings.PROXY_URL, settings.CRAWL_PROXY_URL} - {""}:
-            self._chained_ports[proxy_url] = await self._listen(proxy_url)
+        proxy_urls = sorted({settings.PROXY_URL, settings.CRAWL_PROXY_URL} - {""})
+        self._port = await self._listen(None, _browser_cap)
+        for proxy_url in proxy_urls:
+            self._chained_ports[proxy_url] = await self._listen(proxy_url, _browser_cap)
+        if not settings.downloads_enabled:
+            return
+        for download_proxy_url in (None, *proxy_urls):
+            self._download_ports[download_proxy_url] = await self._listen(download_proxy_url, _download_cap)
 
     async def stop(self) -> None:
         """Close every listener, relay and socket, then forget the ports."""
@@ -420,6 +454,7 @@ class PinnedTunnel:
         self._servers.clear()
         self._port = None
         self._chained_ports.clear()
+        self._download_ports.clear()
 
     def was_refused(self, url: str) -> bool:
         """True when the tunnel refused the host and port of *url* within the memory window."""
@@ -430,9 +465,9 @@ class PinnedTunnel:
 
         return refused_at is not None and time.monotonic() - refused_at <= _REFUSAL_MEMORY_SECONDS
 
-    async def _listen(self, proxy_url: str | None) -> int:
+    async def _listen(self, proxy_url: str | None, site_cap: Callable[[], int]) -> int:
         server = await asyncio.start_server(
-            partial(self._handle, proxy_url), TUNNEL_HOST, 0, limit=_HEAD_LIMIT_BYTES
+            partial(self._handle, proxy_url, site_cap), TUNNEL_HOST, 0, limit=_HEAD_LIMIT_BYTES
         )
         self._servers.append(server)
         port: int = server.sockets[0].getsockname()[1]
@@ -447,13 +482,17 @@ class PinnedTunnel:
             self._refusals.popitem(last=False)
 
     async def _handle(
-        self, proxy_url: str | None, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        self,
+        proxy_url: str | None,
+        site_cap: Callable[[], int],
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
     ) -> None:
         task = asyncio.current_task()
         assert task is not None
         self._connections.add(task)
         try:
-            await self._serve(proxy_url, reader, writer)
+            await self._serve(proxy_url, site_cap, reader, writer)
         except (OSError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
             logger.debug("pinned_tunnel: connection ended early: %s", type(exc).__name__)
         finally:
@@ -461,7 +500,11 @@ class PinnedTunnel:
             writer.close()
 
     async def _serve(
-        self, proxy_url: str | None, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        self,
+        proxy_url: str | None,
+        site_cap: Callable[[], int],
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
     ) -> None:
         async with asyncio.timeout(settings.BROWSER_TUNNEL_CONNECT_TIMEOUT_SECONDS):
             head = await reader.readuntil(_HEAD_END)
@@ -507,7 +550,7 @@ class PinnedTunnel:
             await self._answer(writer, _BAD_GATEWAY)
 
             return
-        relay = _Relay(shown)
+        relay = _Relay(shown, site_cap())
         try:
             if request.is_tunnel:
                 await _relay_tunnel(reader, writer, site_reader, site_writer, relay)

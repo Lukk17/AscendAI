@@ -7,19 +7,17 @@ from pydantic import ValidationError
 
 from src.config.config import settings
 from src.crawl.models import (
-    DEFAULT_TENANT,
-    TENANT_PATTERN,
     CrawlJobList,
     CrawlJobView,
     CrawlRequest,
     CrawlSubmission,
-    InvalidTenantError,
     JobCounts,
     JobNotFoundError,
     JobRecord,
     match_glob,
 )
 from src.session.profile import MAX_URL_LENGTH, InvalidProfileError
+from src.tenant import DEFAULT_TENANT, TENANT_PATTERN, InvalidTenantError
 
 
 def _seeds(count: int) -> list[Any]:

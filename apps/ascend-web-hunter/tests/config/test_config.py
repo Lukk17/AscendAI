@@ -1073,3 +1073,233 @@ def test_the_config_module_does_not_import_the_mcp_framework() -> None:
 
     # then
     assert answer.stdout.strip() == "False"
+
+
+_DOWNLOAD_DEFAULTS: dict[str, object] = {
+    "ASCEND_MODULES": (),
+    "DOWNLOAD_MAX_BYTES": 104857600,
+    "DOWNLOAD_TIMEOUT_SECONDS": 300.0,
+    "DOWNLOAD_MAX_CONCURRENT": 2,
+    "DOWNLOAD_BUSY_RETRY_AFTER_SECONDS": 10,
+    "RATE_LIMIT_DOWNLOAD": "60/minute",
+    "DOWNLOAD_LIST_DEFAULT_LIMIT": 20,
+    "DOWNLOAD_LIST_MAX_LIMIT": 100,
+    "DOWNLOAD_FILE_NAME_MAX_LENGTH": 200,
+    "DOWNLOAD_ZIP_MAX_ENTRIES": 10000,
+    "DOWNLOAD_ZIP_MAX_ENTRY_BYTES": 419430400,
+    "DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES": 8388608,
+    "DOWNLOAD_WATCHDOG_INTERVAL_SECONDS": 0.5,
+    "DOWNLOAD_BUDGET_COUNTER_EXPIRY_DAYS": 40,
+    "DOWNLOAD_LINK_TTL_SECONDS": 86400,
+    "DOWNLOAD_ALLOWED_FAMILIES": ("pdf", "image", "archive", "text", "office"),
+    "DOWNLOAD_S3_BUCKET": "web-hunter-downloads",
+    "DOWNLOAD_KEPT_S3_BUCKET": "web-hunter-files",
+    "DOWNLOAD_SCAN_MODE": "off",
+    "CLAMAV_HOST": "clamav",
+    "CLAMAV_PORT": 3310,
+    "CLAMAV_TIMEOUT_SECONDS": 60.0,
+    "DOWNLOAD_MONTHLY_BUDGET_BYTES": 10000000000,
+    "DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES": 50000000000,
+    "DOWNLOAD_KEPT_MAX_BYTES": 10000000000,
+    "DOWNLOAD_BUDGET_TIME_ZONE": "Europe/Warsaw",
+    "DOWNLOAD_RETENTION_SECONDS": 86400,
+    "DOWNLOAD_RETENTION_SWEEP_SECONDS": 900,
+    "DOWNLOAD_EXPIRY_RULE_DAYS": 2,
+    "DOWNLOAD_STORE_LOCK_SECONDS": 300.0,
+}
+
+
+def _clean_download_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (*_DOWNLOAD_DEFAULTS, "DOWNLOAD_TEMP_DIR", "OBJECT_STORE_S3_PUBLIC_ENDPOINT"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.mark.parametrize(("name", "expected"), list(_DOWNLOAD_DEFAULTS.items()))
+def test_download_setting_has_its_design_default(
+    name: str, expected: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    _clean_download_environment(monkeypatch)
+
+    # when
+    loaded = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert getattr(loaded, name) == expected
+
+
+def test_download_temp_dir_defaults_to_a_folder_under_the_system_temp_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # given
+    _clean_download_environment(monkeypatch)
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+
+    # when
+    loaded = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert str(tmp_path) == loaded.DOWNLOAD_TEMP_DIR
+    assert loaded.download_work_dir == tmp_path / "ascend-web-hunter-downloads"
+
+
+def test_an_empty_download_temp_dir_means_the_derived_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # given
+    _clean_download_environment(monkeypatch)
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    monkeypatch.setenv("DOWNLOAD_TEMP_DIR", "")
+
+    # when
+    loaded = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert str(tmp_path) == loaded.DOWNLOAD_TEMP_DIR
+    assert loaded.download_work_dir == tmp_path / "ascend-web-hunter-downloads"
+
+
+def test_a_set_download_temp_dir_is_kept(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # given
+    _clean_download_environment(monkeypatch)
+    monkeypatch.setenv("DOWNLOAD_TEMP_DIR", str(tmp_path / "own"))
+
+    # when
+    loaded = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert str(tmp_path / "own") == loaded.DOWNLOAD_TEMP_DIR
+    assert loaded.download_work_dir == tmp_path / "own" / "ascend-web-hunter-downloads"
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "message"),
+    [
+        ("DOWNLOAD_LINK_TTL_SECONDS", "86401", "DOWNLOAD_LINK_TTL_SECONDS"),
+        ("DOWNLOAD_ALLOWED_FAMILIES", "pdf,executable", "executable"),
+        ("DOWNLOAD_SCAN_MODE", "virustotal", "DOWNLOAD_SCAN_MODE"),
+        ("DOWNLOAD_MONTHLY_BUDGET_BYTES", "0", "DOWNLOAD_MONTHLY_BUDGET_BYTES"),
+        ("DOWNLOAD_MONTHLY_BUDGET_BYTES", "-1", "DOWNLOAD_MONTHLY_BUDGET_BYTES"),
+        ("DOWNLOAD_BUDGET_TIME_ZONE", "Europe/Atlantis", "Europe/Atlantis"),
+        ("DOWNLOAD_RETENTION_SECONDS", "86401", "DOWNLOAD_RETENTION_SECONDS"),
+        ("DOWNLOAD_RETENTION_SECONDS", "0", "DOWNLOAD_RETENTION_SECONDS"),
+        ("DOWNLOAD_RETENTION_SWEEP_SECONDS", "0", "DOWNLOAD_RETENTION_SWEEP_SECONDS"),
+        ("DOWNLOAD_EXPIRY_RULE_DAYS", "1", "DOWNLOAD_EXPIRY_RULE_DAYS"),
+        ("DOWNLOAD_KEPT_S3_BUCKET", "web-hunter-downloads", "DOWNLOAD_KEPT_S3_BUCKET"),
+        ("RATE_LIMIT_DOWNLOAD", "sixty a minute", "RATE_LIMIT_DOWNLOAD"),
+        ("DOWNLOAD_LIST_MAX_LIMIT", "0", "DOWNLOAD_LIST_MAX_LIMIT"),
+        ("DOWNLOAD_LIST_DEFAULT_LIMIT", "0", "DOWNLOAD_LIST_DEFAULT_LIMIT"),
+        ("DOWNLOAD_LIST_DEFAULT_LIMIT", "101", "DOWNLOAD_LIST_DEFAULT_LIMIT"),
+        ("DOWNLOAD_FILE_NAME_MAX_LENGTH", "0", "DOWNLOAD_FILE_NAME_MAX_LENGTH"),
+        ("DOWNLOAD_ZIP_MAX_ENTRIES", "0", "DOWNLOAD_ZIP_MAX_ENTRIES"),
+        ("DOWNLOAD_ZIP_MAX_ENTRY_BYTES", "0", "DOWNLOAD_ZIP_MAX_ENTRY_BYTES"),
+        ("DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES", "0", "DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES"),
+        ("DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES", "0", "DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES"),
+        ("DOWNLOAD_KEPT_MAX_BYTES", "0", "DOWNLOAD_KEPT_MAX_BYTES"),
+        ("DOWNLOAD_WATCHDOG_INTERVAL_SECONDS", "0", "DOWNLOAD_WATCHDOG_INTERVAL_SECONDS"),
+        ("DOWNLOAD_BUSY_RETRY_AFTER_SECONDS", "0", "DOWNLOAD_BUSY_RETRY_AFTER_SECONDS"),
+        ("DOWNLOAD_BUDGET_COUNTER_EXPIRY_DAYS", "30", "DOWNLOAD_BUDGET_COUNTER_EXPIRY_DAYS"),
+        ("DOWNLOAD_STORE_LOCK_SECONDS", "0", "DOWNLOAD_STORE_LOCK_SECONDS"),
+    ],
+)
+def test_a_download_setting_out_of_bounds_refuses_startup(
+    name: str, value: str, message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    _clean_download_environment(monkeypatch)
+    monkeypatch.setenv(name, value)
+
+    # when / then
+    with pytest.raises(ValidationError, match=message):
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_one_bucket_name_for_both_download_buckets_names_both_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    _clean_download_environment(monkeypatch)
+    monkeypatch.setenv("DOWNLOAD_KEPT_S3_BUCKET", "web-hunter-downloads")
+
+    # when / then
+    with pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+    assert "DOWNLOAD_KEPT_S3_BUCKET" in str(refused.value)
+    assert "DOWNLOAD_S3_BUCKET" in str(refused.value)
+
+
+def test_a_file_lock_no_longer_than_a_scan_refuses_startup_while_scanning_is_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    _clean_download_environment(monkeypatch)
+    monkeypatch.setenv("DOWNLOAD_SCAN_MODE", "clamav")
+    monkeypatch.setenv("CLAMAV_TIMEOUT_SECONDS", "60")
+    monkeypatch.setenv("DOWNLOAD_STORE_LOCK_SECONDS", "60")
+
+    # when / then
+    with pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+    assert "DOWNLOAD_STORE_LOCK_SECONDS" in str(refused.value)
+    assert "CLAMAV_TIMEOUT_SECONDS" in str(refused.value)
+
+
+def test_a_short_file_lock_is_accepted_while_scanning_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    _clean_download_environment(monkeypatch)
+    monkeypatch.setenv("DOWNLOAD_STORE_LOCK_SECONDS", "30")
+
+    # when
+    loaded = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert loaded.DOWNLOAD_STORE_LOCK_SECONDS == 30.0
+
+
+def test_downloads_on_without_a_public_endpoint_refuses_startup_naming_the_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    _clean_download_environment(monkeypatch)
+    monkeypatch.setenv("ASCEND_MODULES", "web-search,web-download")
+    monkeypatch.setenv("OBJECT_STORE_S3_PUBLIC_ENDPOINT", "")
+
+    # when / then
+    with pytest.raises(ValidationError, match="OBJECT_STORE_S3_PUBLIC_ENDPOINT"):
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_downloads_off_accepts_an_empty_public_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    _clean_download_environment(monkeypatch)
+    monkeypatch.setenv("ASCEND_MODULES", "web-search")
+    monkeypatch.setenv("OBJECT_STORE_S3_PUBLIC_ENDPOINT", "")
+
+    # when
+    loaded = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert loaded.downloads_enabled is False
+    assert loaded.OBJECT_STORE_S3_PUBLIC_ENDPOINT == ""
+
+
+def test_ascend_modules_with_web_download_switches_downloads_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    _clean_download_environment(monkeypatch)
+    monkeypatch.setenv("ASCEND_MODULES", "web-search, web-download ,clamav")
+
+    # when
+    loaded = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert loaded.ASCEND_MODULES == ("web-search", "web-download", "clamav")
+    assert loaded.downloads_enabled is True
+
+
+def test_the_public_endpoint_description_names_ocr_results_and_download_links() -> None:
+    # when
+    description = Settings.model_fields["OBJECT_STORE_S3_PUBLIC_ENDPOINT"].description or ""
+
+    # then
+    assert "ascend-ocr" in description
+    assert "download links" in description

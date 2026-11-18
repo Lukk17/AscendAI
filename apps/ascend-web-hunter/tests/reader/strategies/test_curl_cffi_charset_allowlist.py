@@ -10,6 +10,7 @@ from curl_cffi import CurlOpt
 from curl_cffi.requests import Headers, Response
 
 from src.reader.strategies import curl_cffi_fetcher as fetcher
+from src.session.stored_cookies import StoredCookies
 from tests.reader.strategies.conftest import HostileCodec, make_streaming
 
 _URL = "https://start.example/page"
@@ -17,7 +18,7 @@ _POLISH_PAGE = "<html><body>zażółć gęślą jaźń</body></html>"
 
 _CHECK = "src.reader.strategies.curl_cffi_fetcher.check_fetch_uri"
 _SESSION = "src.reader.strategies.curl_cffi_fetcher.requests.AsyncSession"
-_COOKIES = "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_flat_cookies"
+_COOKIES = "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies"
 _USER_AGENT = "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent"
 
 
@@ -54,7 +55,7 @@ async def _read(session: _FakeSession) -> str:
     with (
         patch(_CHECK, side_effect=_checked),
         patch(_SESSION, return_value=session),
-        patch(_COOKIES, new=AsyncMock(return_value={})),
+        patch(_COOKIES, new=AsyncMock(return_value=StoredCookies())),
         patch(_USER_AGENT, new=AsyncMock(return_value=None)),
     ):
         return await fetcher.fetch_with_curl_cffi(_URL, lambda: "UA", "test")

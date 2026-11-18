@@ -181,7 +181,7 @@ async def fetch_with_curl_cffi(
         logger.warning("%s: SSRF guard refused %s", strategy_label, safe_url)
         return ""
 
-    flat_cookies = await cookie_manager.get_flat_cookies(url, profile)
+    stored_cookies = await cookie_manager.get_stored_cookies(url, profile)
     stored_ua = await cookie_manager.get_user_agent(url, profile)
 
     headers: dict[str, str] = {"User-Agent": stored_ua or user_agent_provider()}
@@ -202,7 +202,7 @@ async def fetch_with_curl_cffi(
             send_hop = make_send_hop(
                 session,
                 headers,
-                flat_cookies,
+                stored_cookies,
                 settings.EXTRACT_TIMEOUT,
                 extra_kwargs,
                 cookies_stay_on_site(url),

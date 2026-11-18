@@ -102,6 +102,7 @@ class CrawleeStrategy(BaseStrategy):
             "geolocation": fp.geolocation,
             "permissions": ["geolocation"],
             "service_workers": "block",
+            "accept_downloads": False,
         }
         if storage_state is not None:
             browser_new_context_options["storage_state"] = storage_state

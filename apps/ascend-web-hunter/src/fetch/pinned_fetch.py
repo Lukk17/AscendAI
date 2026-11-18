@@ -10,10 +10,10 @@ import asyncio
 import ipaddress
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from http.cookiejar import Cookie
 from typing import Any, Final
 from urllib.parse import urlsplit
 
-import tldextract
 from ascend_python_common.uri_guard import (
     FetchPolicy,
     FetchTarget,
@@ -21,15 +21,15 @@ from ascend_python_common.uri_guard import (
     follow_guarded_redirects,
 )
 from curl_cffi import CurlOpt
+from curl_cffi.requests import Cookies
+
+from src.session.site import registrable_site
+from src.session.stored_cookies import StoredCookie, StoredCookies
 
 NO_COMPRESSION_HEADERS: Final[dict[str, str]] = {"Accept-Encoding": "identity"}
 
 _HTTPS_SCHEME: Final[str] = "https"
 _STREAM_STOP_GRACE_SECONDS: Final[float] = 1.0
-
-_COOKIE_SITE_EXTRACT = tldextract.TLDExtract(
-    suffix_list_urls=(), cache_dir=None, include_psl_private_domains=True
-)
 
 
 def _resolve_entries(target: FetchTarget) -> list[str]:
@@ -97,11 +97,8 @@ def leave_bodies_undecoded(session: Any) -> None:
 
 def _cookie_site(url: str) -> str:
     host = urlsplit(url).hostname or ""
-    extracted = _COOKIE_SITE_EXTRACT(host)
-    if extracted.domain and extracted.suffix:
-        return f"{extracted.domain}.{extracted.suffix}"
 
-    return host
+    return registrable_site(host) or host
 
 
 def cookies_stay_on_site(first_url: str) -> Callable[[str], bool]:
@@ -122,23 +119,65 @@ def cookies_stay_on_site(first_url: str) -> Callable[[str], bool]:
     return is_on_site
 
 
+def _host_only_cookie(cookie: StoredCookie, host: str) -> Cookie:
+    return Cookie(
+        version=0,
+        name=cookie.name,
+        value=cookie.value,
+        port=None,
+        port_specified=False,
+        domain=host,
+        domain_specified=False,
+        domain_initial_dot=False,
+        path=cookie.path,
+        path_specified=True,
+        secure=cookie.secure,
+        expires=None,
+        discard=True,
+        comment=None,
+        comment_url=None,
+        rest={},
+    )
+
+
+def curl_cookies(matched: tuple[StoredCookie, ...], host: str) -> Cookies:
+    """The curl_cffi jar of *matched* that keeps each cookie's domain, path and secure flag in libcurl.
+
+    A host-only cookie is bound to *host*, the host of the hop it goes with, and matches no subdomain.
+    """
+    jar = Cookies()
+    for cookie in matched:
+        if cookie.host_only:
+            jar.jar.set_cookie(_host_only_cookie(cookie, host))
+            continue
+        jar.set(cookie.name, cookie.value, domain=f".{cookie.domain}", path=cookie.path, secure=cookie.secure)
+
+    return jar
+
+
 def make_send_hop(
     session: Any,
     headers: dict[str, str],
-    cookies: dict[str, str],
+    cookies: StoredCookies,
     timeout_seconds: float,
     extra_kwargs: dict[str, Any],
     send_cookies_to: Callable[[str], bool],
 ) -> Callable[[FetchTarget], Awaitable[HopAnswer[Any]]]:
-    """Build the curl_cffi hop that pins each target and sends *cookies* where *send_cookies_to* allows."""
+    """Build the curl_cffi hop that pins each target and sends the stored *cookies* that match it.
+
+    A hop *send_cookies_to* refuses gets no cookie and an emptied session jar. Every other hop gets
+    the stored cookies whose domain, path and secure flag match its address (RFC 6265).
+    """
 
     async def send_hop(target: FetchTarget) -> HopAnswer[Any]:
         session.curl_options[CurlOpt.RESOLVE] = _resolve_entries(target)
         hop_kwargs: dict[str, Any] = dict(extra_kwargs)
-        hop_cookies = cookies
+        matched: tuple[StoredCookie, ...] = ()
         if cookies and not send_cookies_to(target.url):
             session.cookies.clear()
-            hop_cookies = {}
+        elif cookies:
+            matched = cookies.for_url(target.url)
+        hop_cookies = curl_cookies(matched, urlsplit(target.url).hostname or "")
         response = await session.get(
             target.url,
             headers=headers,

@@ -382,3 +382,37 @@ async def test_crawlee_launches_chromium_with_the_guard_arguments_and_installs_t
     assert launch_options["args"] == list(chromium_guard_args())
     assert install.await_args is not None
     assert install.await_args.kwargs["family"] is BrowserFamily.CHROMIUM
+
+
+@pytest.mark.asyncio
+async def test_crawlee_context_refuses_downloads() -> Any:
+    # given
+    captured: dict[str, Any] = {}
+
+    def fake_crawler_factory(**kwargs: Any) -> MagicMock:
+        captured.update(kwargs)
+        crawler = MagicMock()
+        crawler.router = MagicMock()
+        crawler.router.default_handler = lambda f: f
+        crawler.pre_navigation_hook = lambda f: f
+        crawler.run = AsyncMock(return_value=final_statistics(1))
+        return crawler
+
+    # when
+    with (
+        patch(_CRAWLER_FACTORY_PATH, side_effect=fake_crawler_factory),
+        patch(
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "src.reader.strategies.crawlee_strategy.ChallengeDetector.is_login_required", return_value=False
+        ),
+        patch("src.reader.strategies.crawlee_strategy.ChallengeDetector.is_blocked", return_value=False),
+    ):
+        strategy = CrawleeStrategy(_mock_url_validator())
+        await strategy.get_html("https://example.com")
+
+    # then
+    options = captured["playwright_crawler_specific_kwargs"]["browser_new_context_options"]
+    assert options["accept_downloads"] is False

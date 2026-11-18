@@ -28,11 +28,12 @@ from playwright.async_api import Page, async_playwright
 from src.api.exceptions import ChallengeDetectedException
 from src.config.config import settings
 from src.crawl.fetcher import ConditionalProbe, conditional_probe, fetch_robots_txt
-from src.fetch.byte_fetch import DocumentTooLargeError, stream_to_file
+from src.fetch.byte_fetch import DocumentTooLargeError, FetchedFile, stream_to_file
 from src.fetch.pinned_fetch import make_send_hop
 from src.reader.browser_guard import chromium_guard_args
 from src.reader.strategies.browser_read import PageTooLargeError, bounded_page_content
 from src.reader.strategies.curl_cffi_fetcher import fetch_with_curl_cffi
+from tests.stored_cookie_values import site_cookies
 
 _MIB: Final[int] = 1024 * 1024
 _INFLATED_SIZE: Final[int] = 256 * _MIB
@@ -185,8 +186,8 @@ def allow_the_local_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
             new=AsyncMock(return_value=None),
         ),
         patch(
-            "src.reader.cloudflare.cookie_manager.cookie_manager.get_flat_cookies",
-            new=AsyncMock(return_value={"sid": _COOKIE_VALUE}),
+            "src.reader.cloudflare.cookie_manager.cookie_manager.get_stored_cookies",
+            new=AsyncMock(return_value=site_cookies({"sid": _COOKIE_VALUE}, "127.0.0.1")),
         ),
     ):
         yield
@@ -293,8 +294,8 @@ async def test_a_document_bomb_raises_too_large_within_the_memory_limit(
 ) -> None:
     # given every lazy import of the fetch path already loaded
     loaded = await stream_to_file(f"http://127.0.0.1:{bomb_server}/landing", _CAP, policy=_LOCAL_POLICY)
-    assert loaded is not None
-    loaded.unlink()
+    assert isinstance(loaded, FetchedFile)
+    loaded.path.unlink()
     tracemalloc.start()
 
     # when
@@ -388,7 +389,14 @@ async def test_a_refused_hop_on_the_same_host_sends_no_cookie_kept_in_the_sessio
 
     # when
     async with requests.AsyncSession(impersonate="chrome120") as session:
-        send_hop = make_send_hop(session, {}, {"sid": _COOKIE_VALUE}, 5.0, {}, lambda _url: next(verdicts))
+        send_hop = make_send_hop(
+            session,
+            {},
+            site_cookies({"sid": _COOKIE_VALUE}, "127.0.0.1"),
+            5.0,
+            {},
+            lambda _url: next(verdicts),
+        )
         await send_hop(target)
         await send_hop(target)
 

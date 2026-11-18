@@ -4,7 +4,8 @@ Each instance runs ``CRAWL_WORKER_CONCURRENCY`` tasks of :meth:`Worker.run_forev
 One iteration claims at most one URL through the frontier scripts, so one
 instance never reads more pages at once than it has tasks, while the
 per-domain cap, the crawl delay and the page budget hold for all instances
-together. Every fetch runs inside the crawl proxy context.
+together. Every fetch runs inside the crawl proxy context, and a job of a tenant
+other than ``default`` reads and writes no stored session.
 Discovered links, redirect hops, robots.txt and sitemap fetches all pass
 the same guard and connect-time pinning as a single read: a
 link the guard refuses is dropped and counted as ``skipped_unsafe``.
@@ -56,6 +57,7 @@ from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.link_annotator import annotate_links
 from src.reader.strategies.base_strategy import validators_of
 from src.reader.web_reader import PageResult, WebReader
+from src.session.tenant_sessions import stored_sessions_for
 
 logger = logging.getLogger(__name__)
 
@@ -205,9 +207,10 @@ class Worker:
             self._drop_job_caches(job_id)
             return False
         seeds = [cookie_manager.registrable_domain(str(seed)) for seed in record.request.seeds]
-        for domain in record.domains or seeds:
-            if await self._try_domain(tenant_id, job_id, member, record, domain):
-                return True
+        with stored_sessions_for(tenant_id):
+            for domain in record.domains or seeds:
+                if await self._try_domain(tenant_id, job_id, member, record, domain):
+                    return True
         return False
 
     async def _load_record(self, tenant_id: str, job_id: str) -> JobRecord | None:

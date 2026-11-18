@@ -1,6 +1,6 @@
 # ascend-web-hunter standalone deployment
 
-Everything needed to run the web-search and scraping stack on its own host, without the rest of the AscendAI platform. Copy this directory to the target machine, fill in its secrets, and start it.
+Everything needed to run the web-search, scraping and file download stack on its own host, without the rest of the AscendAI platform. Copy this directory to the target machine, fill in its secrets, and start it.
 
 ---
 
@@ -10,7 +10,7 @@ The AscendAI repository runs this stack as part of a larger platform. That devel
 
 This directory is the deployment counterpart. It pulls published images instead of building, drops everything that depends on services which are not here, and is written for Docker Engine on Linux. The two are kept deliberately different, and every difference is listed under [Differences from the development stack](#differences-from-the-development-stack) below.
 
-Four containers run by default:
+Five containers run by default:
 
 | Container | Purpose | Reachable from |
 |---|---|---|
@@ -18,6 +18,7 @@ Four containers run by default:
 | searxng | Meta-search engine the service queries. | Inside the stack only |
 | ngrok-ascend-web-hunter | Public tunnel to the NoVNC desktop for CAPTCHA solving. | Outbound only |
 | redis | Session/cookie cache, so a solved Cloudflare challenge stays solved across requests. | Inside the stack only |
+| floci | S3-compatible object store for crawl results, downloads and kept files. | Host, on `FLOCI_HOST_PORT` (default 4566) |
 
 ---
 
@@ -27,9 +28,9 @@ Four containers run by default:
 |---|---|
 | Docker Engine | 20.10 or newer, with the Compose plugin |
 | Redis | Bundled and starts automatically with the stack. Point at your own instead; see below. |
-| Free RAM | Roughly 3.5 GB free, on top of whatever the host already uses. See [Resource footprint](#resource-footprint) |
+| Free RAM | Roughly 4 GB free, on top of whatever the host already uses. See [Resource footprint](#resource-footprint) |
 | CPU | 2 cores is enough. CPU contention costs scraping speed, not stability. |
-| Free port | 7021 on the host. Nothing else is published. The service has no login, so keep port 7021 reachable only from trusted devices. |
+| Free ports | 7021 for the service and `FLOCI_HOST_PORT` (default 4566) for the bundled object store, both on the host. Nothing else is published. Neither has a login, so keep both ports reachable only from trusted devices. |
 | Ngrok account | Free tier, for the CAPTCHA-intervention tunnel |
 
 Redis holds authentication cookies and Cloudflare clearance tokens between requests, so that a challenge solved once keeps working afterwards. Without it the service still runs, but every request starts from a cold session and `/ready` answers `not-ready` with the `redis` check reading `error`.
@@ -56,13 +57,21 @@ Create the secrets file from the example.
 cp .env.example .env
 ```
 
-Fill in the values. SEARXNG_SECRET and NGROK_AUTHTOKEN are required, VNC_PASSWORD is optional. What each one has to satisfy:
+Fill in the values. SEARXNG_SECRET, NGROK_AUTHTOKEN, OBJECT_STORE_S3_ACCESS_KEY and OBJECT_STORE_S3_SECRET_KEY are required, OBJECT_STORE_S3_PUBLIC_ENDPOINT is required while downloads are on, and VNC_PASSWORD is optional. What each one has to satisfy:
 
 | Variable | Must be |
 |---|---|
 | SEARXNG_SECRET | At least 32 characters, unique to this deployment, and not the literal `ultrasecretkey`, which SearXNG rejects. Nothing ever types this by hand. |
 | VNC_PASSWORD | Optional. When set, 8 characters or fewer. The VNC protocol truncates anything longer, so only the first 8 count. See [NoVNC and CAPTCHA solving](#novnc-and-captcha-solving). |
 | NGROK_AUTHTOKEN | Your account token from [the ngrok dashboard](https://dashboard.ngrok.com/get-started/your-authtoken). |
+| OBJECT_STORE_S3_ACCESS_KEY, OBJECT_STORE_S3_SECRET_KEY | Random values for the bundled Floci, which checks neither. An external store needs its own keys. |
+| OBJECT_STORE_S3_PUBLIC_ENDPOINT | `http://<address the owner's browser reaches this host at>:4566`, for example `http://192.168.1.20:4566`. Download links are signed for this address, and the service refuses to start without it while downloads are on. |
+
+Write a random value for each of the two store keys with this command, once per key.
+
+```bash
+openssl rand -hex 16
+```
 
 Start the stack.
 
@@ -76,9 +85,9 @@ SEARXNG_SECRET and NGROK_AUTHTOKEN are required. Compose refuses to start and na
 
 ### Verifying it works
 
-Containers come up in order. SearXNG and Redis must report healthy before ascend-web-hunter is allowed to start. That takes about 30 seconds from cold; Redis reports healthy well before that.
+Containers come up in order. SearXNG, Redis and Floci must report healthy before ascend-web-hunter is allowed to start. That takes about 30 seconds from cold. Redis and Floci report healthy well before that.
 
-Watch the status until all four are up and three show healthy (ngrok has no healthcheck).
+Watch the status until all five are up and four show healthy, `floci` among them (ngrok has no healthcheck).
 
 ```bash
 docker compose ps
@@ -90,7 +99,7 @@ Then ask the service itself. The readiness endpoint probes Redis and SearXNG and
 curl -s http://localhost:7021/ready
 ```
 
-A healthy response has `"status": "ready"` and every check reading `ok`. Anything reading `error` names the dependency that is not working. Redis showing `error` with the defaults untouched should not happen, since ascend-web-hunter waits for the bundled Redis to report healthy before it starts; it usually means REDIS_URL was overridden to point somewhere unreachable, see [Prerequisites](#prerequisites).
+A healthy response has `"status": "ready"` and every check reading `ok`. Anything reading `error` names the dependency that is not working. The `advisory` section shows `object_store`, whether the bundled `floci` holds both download buckets. It reads `error` when downloads cannot store files, but it never makes the service not ready, because searches and reads still work. Its result is reused for 5 seconds, so a fix shows within that time. Redis showing `error` with the defaults untouched should not happen, since ascend-web-hunter waits for the bundled Redis to report healthy before it starts; it usually means REDIS_URL was overridden to point somewhere unreachable, see [Prerequisites](#prerequisites).
 
 Run a real search to confirm the whole chain works end to end.
 
@@ -186,10 +195,11 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | OCR_DELETE_DRAIN_SECONDS | No | Seconds shutdown waits for the background ascend-ocr job deletes before it cancels them. Code default `5` applies when unset. |
 | AUDIO_SCRIBE_URL | No | Base URL of the ascend-audio-scribe service. Empty turns the audio route off. Empty when unset, because this stack runs no ascend-audio-scribe. |
 | READ_CACHE_PURGE_RECONNECT_SECONDS | No | Wait in seconds between two connection attempts of the read cache purge subscriber. Code default `5` applies when unset. |
-| OBJECT_STORE_S3_ENDPOINT | No | Address of the S3-compatible store. Default `http://host.docker.internal:4566` applies when unset. |
-| OBJECT_STORE_S3_PUBLIC_ENDPOINT | No | The address ascend-ocr signs its result addresses with. An OCR result on any other address is the routing error `result_failed`. The download itself goes to the same path and query on `OBJECT_STORE_S3_ENDPOINT`, with the signed host and port in the `Host` header. Empty when unset, because this stack runs no ascend-ocr and the image route is off. |
-| OBJECT_STORE_S3_ACCESS_KEY | Yes | Access key of the S3-compatible store. No default applies here, a real server needs its own store keys. Empty when unset. |
-| OBJECT_STORE_S3_SECRET_KEY | Yes | Secret key of the S3-compatible store. No default applies here, a real server needs its own store keys. Empty when unset. |
+| FLOCI_HOST_PORT | No | Host port the bundled Floci object store publishes. Default `4566` applies when unset. |
+| OBJECT_STORE_S3_ENDPOINT | No | Address of the S3-compatible store as the ascend-web-hunter container reaches it. Default `http://floci:4566`, the bundled Floci, applies when unset. |
+| OBJECT_STORE_S3_PUBLIC_ENDPOINT | Yes, while downloads are on | The address ascend-ocr signs its result addresses with and download links are signed for, in the form `http://<address the owner's browser reaches this host at>:4566`. An OCR result on any other address is the routing error `result_failed`. The OCR download itself goes to the same path and query on `OBJECT_STORE_S3_ENDPOINT`, with the signed host and port in the `Host` header. Empty when unset, and the service refuses to start with it empty while `ASCEND_MODULES` holds `web-download`. |
+| OBJECT_STORE_S3_ACCESS_KEY | Yes | Access key of the S3-compatible store. The bundled Floci checks no key, an external store needs its own. Empty when unset. |
+| OBJECT_STORE_S3_SECRET_KEY | Yes | Secret key of the S3-compatible store. The bundled Floci checks no key, an external store needs its own. Empty when unset. |
 | CRAWL_MAX_SEEDS | No | Most seeds in one crawl request. Code default `20` applies when unset. |
 | CRAWL_MAX_PATTERNS | No | Most include patterns and most exclude patterns in one crawl request. Code default `50` applies when unset. |
 | CRAWL_MAX_DEPTH | No | Largest `max_depth` a crawl request may ask for. Code default `5` applies when unset. |
@@ -218,6 +228,37 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | CRAWL_ROBOTS_TIMEOUT_SECONDS | No | Longest wait for one robots.txt. A file that takes longer counts as unreachable. Code default `30` applies when unset. |
 | CRAWL_SITEMAP_TIMEOUT_SECONDS | No | Longest sitemap work of one page. Over it the work is logged and dropped and the page is still read. Refused at startup at or above `CRAWL_CLAIM_LEASE_SECONDS`. Code default `60` applies when unset. |
 | CRAWL_MAX_DELAY_SECONDS | No | Largest `Crawl-delay` a robots.txt can ask for. A larger value is cut to this. Code default `60` applies when unset. |
+| ASCEND_MODULES | No | Switched on modules. `web-download` turns the download and kept file tools and routes on, an empty value turns them off. Default `web-download` applies when unset. |
+| DOWNLOAD_MAX_BYTES | No | Largest downloaded file in bytes, on the direct fetch and on the browser route. Code default `104857600` applies when unset. |
+| DOWNLOAD_TIMEOUT_SECONDS | No | Wall clock of one download, all automated steps together. Code default `300` applies when unset. |
+| DOWNLOAD_MAX_CONCURRENT | No | Downloads running at once. One more answers 503 `too_many_downloads`. Code default `2` applies when unset. |
+| DOWNLOAD_BUSY_RETRY_AFTER_SECONDS | No | The `Retry-After` of a `too_many_downloads` refusal. Code default `10` applies when unset. |
+| RATE_LIMIT_DOWNLOAD | No | Rate limit of `web_download_file` and `POST /api/v2/web/downloads`, one budget for both. Code default `60/minute` applies when unset. |
+| DOWNLOAD_LIST_DEFAULT_LIMIT | No | Page size of the download and kept file lists when the call names no limit. Code default `20` applies when unset. |
+| DOWNLOAD_LIST_MAX_LIMIT | No | Largest limit of the download and kept file lists. Code default `100` applies when unset. |
+| DOWNLOAD_FILE_NAME_MAX_LENGTH | No | Longest file name in characters. A longer caller name is refused, a server name is cut. Code default `200` applies when unset. |
+| DOWNLOAD_ZIP_MAX_ENTRIES | No | Most entries a downloaded zip may hold. A zip with more is refused unread. Code default `10000` applies when unset. |
+| DOWNLOAD_ZIP_MAX_ENTRY_BYTES | No | Largest unpacked size in bytes one entry of a downloaded zip may declare. A zip with a larger entry is refused with `file_type_not_allowed`. While the scan is on, an entry that really unpacks to more, or to another size than it declares, is refused too. Code default `419430400` (400 MiB) applies when unset. |
+| DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES | No | Largest central directory of a downloaded zip in bytes. A zip with a larger one is refused unread. Code default `8388608` (8 MiB) applies when unset. |
+| DOWNLOAD_WATCHDOG_INTERVAL_SECONDS | No | How often the size watchdog of the browser download step reads the partial file. Code default `0.5` applies when unset. |
+| DOWNLOAD_BUDGET_COUNTER_EXPIRY_DAYS | No | Days after the start of its month that a monthly budget counter expires, at least 31. Code default `40` applies when unset. |
+| DOWNLOAD_LINK_TTL_SECONDS | No | Lifetime of a signed download link in seconds, at most 86400. Code default `86400` applies when unset. |
+| DOWNLOAD_TEMP_DIR | No | Folder under which the download streams land. The service works only in its own subfolder `ascend-web-hunter-downloads` of it and never writes or deletes anything else there. Empty means the system temp path. |
+| DOWNLOAD_ALLOWED_FAMILIES | No | File families a download may store. Code default `pdf,image,archive,text,office` applies when unset. |
+| DOWNLOAD_S3_BUCKET | No | Bucket of the temporary downloads and nothing else. Code default `web-hunter-downloads` applies when unset. |
+| DOWNLOAD_KEPT_S3_BUCKET | No | Bucket of the kept files and nothing else, never the same as `DOWNLOAD_S3_BUCKET`. Code default `web-hunter-files` applies when unset. |
+| DOWNLOAD_SCAN_MODE | No | Malware scan of new downloads: `off`, or `clamav` with a clamd you run elsewhere, set up as [Using an external clamd](#using-an-external-clamd) says. Set to `off` in `.env.example`, because this bundle runs no clamav service. |
+| CLAMAV_HOST | No | Host of clamd, read only while `DOWNLOAD_SCAN_MODE` is `clamav`. Code default `clamav` applies when unset. |
+| CLAMAV_PORT | No | Port of clamd, read only while `DOWNLOAD_SCAN_MODE` is `clamav`. Code default `3310` applies when unset. |
+| CLAMAV_TIMEOUT_SECONDS | No | Longest time one clamd scan may take. Code default `60` applies when unset. |
+| DOWNLOAD_MONTHLY_BUDGET_BYTES | No | Bytes one tenant may store through downloads in one calendar month. Code default `10000000000` applies when unset. |
+| DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES | No | Bytes all tenants together may store through downloads in one calendar month. Code default `50000000000` applies when unset. |
+| DOWNLOAD_KEPT_MAX_BYTES | No | Most bytes one tenant may keep as kept files. A keep above it is refused with `download_budget_exceeded` until kept files are deleted. Code default `10000000000` applies when unset. |
+| DOWNLOAD_BUDGET_TIME_ZONE | No | Time zone of the month boundary of the download budget. Code default `Europe/Warsaw` applies when unset. |
+| DOWNLOAD_RETENTION_SECONDS | No | How long after its last download a downloaded file is deleted, at most 86400. Code default `86400` applies when unset. |
+| DOWNLOAD_RETENTION_SWEEP_SECONDS | No | Interval of the download retention sweep. Code default `900` applies when unset. |
+| DOWNLOAD_EXPIRY_RULE_DAYS | No | Days after its last write that the bucket lifecycle rule deletes an object of `DOWNLOAD_S3_BUCKET`, at least 2. Code default `2` applies when unset. |
+| DOWNLOAD_STORE_LOCK_SECONDS | No | Lease in seconds of the lock that lets one download at a time find and store one new file, and the longest wait for it, above `CLAMAV_TIMEOUT_SECONDS` while scanning is on. Code default `300` applies when unset. |
 
 The full list of tunable settings, timeouts, extraction thresholds, circuit-breaker values and so on, lives in [../docs/configuration.md](../docs/configuration.md). Every one of them can be added to the `environment:` block of the ascend-web-hunter service.
 
@@ -267,10 +308,13 @@ The shipped numbers are sized for an 8 GB host that is already running other thi
 | searxng | 0.5 | 384M | 0.1 | 128M |
 | ngrok-ascend-web-hunter | 0.25 | 96M | 0.05 | 32M |
 | redis | 0.25 | 256M | 0.05 | 64M |
+| floci | 1.0 | 512M | 0.25 | 256M |
 
-Memory ceilings total 3.3 GB, with the bundled Redis running as it does by default. Scale Redis to zero to use an external instance instead and the ceiling drops to 3.0 GB. Reservations, which is what the stack actually holds at rest, total about 0.7 GB and 0.45 CPU with the bundled Redis running, or about 0.7 GB and 0.4 CPU with it scaled to zero. Redis's own 256M ceiling is sized against its measured 46 MiB peak elsewhere on the platform (`docs/architecture/memory-budget.md`), with headroom for session growth.
+The floci ceiling comes from a measurement of 2026-11-16 on Floci 2.4.0 with this file's hardening. The idle container used 35 MB. Two parallel uploads of 100 MiB, the `DOWNLOAD_MAX_BYTES` default, peaked at 482 MiB (cgroup `memory.peak`). A 256M limit was killed for out of memory twice, and the 512M limit with 1 CPU survived six parallel uploads of 100 MiB.
 
-Do the arithmetic before deploying. Take the host's total RAM, subtract what it already uses, and the remainder must exceed 3.3 GB, the stack's default footprint, with something left over for page cache. Scaling the bundled Redis to zero to use an external instance instead brings that down to 3.0 GB. On an 8 GB host already using 2.3 GB, that leaves 5.7 GB free, the stack can claim at most 3.3 GB of it, and over 2 GB stays spare. On a 4 GB host these numbers do not fit and the stack will start killing containers under load.
+Memory ceilings total 3.8 GB, with the bundled Redis running as it does by default. Scale Redis to zero to use an external instance instead and the ceiling drops to 3.6 GB. Reservations, which is what the stack actually holds at rest, total about 1.0 GB and 0.7 CPU with the bundled Redis running, or about 0.9 GB and 0.65 CPU with it scaled to zero. Redis's own 256M ceiling is sized against its measured 46 MiB peak elsewhere on the platform (`docs/architecture/memory-budget.md`), with headroom for session growth.
+
+Do the arithmetic before deploying. Take the host's total RAM, subtract what it already uses, and the remainder must exceed 3.8 GB, the stack's default footprint, with something left over for page cache. Scaling the bundled Redis to zero to use an external instance instead brings that down to 3.6 GB. On an 8 GB host already using 2.3 GB, that leaves 5.7 GB free, the stack can claim at most 3.8 GB of it, and about 1.9 GB stays spare. On a 4 GB host these numbers do not fit and the stack will start killing containers under load.
 
 Two things interact and are easy to miss.
 
@@ -312,7 +356,35 @@ docker compose up -d ascend-web-hunter
 
 Published tags are listed at [hub.docker.com/r/lukk17/ascend-ai-ascend-web-hunter/tags](https://hub.docker.com/r/lukk17/ascend-ai-ascend-web-hunter/tags). The same images are published to `ghcr.io/lukk17/ascend-ai-ascend-web-hunter` if you prefer GitHub's registry. Both are public and neither needs a login to pull.
 
-Upstream images, SearXNG and the bundled Redis, are pinned too. SearXNG ships a new build most days and its search engines break as the sites they scrape change, so it is worth bumping every few months even when nothing appears wrong.
+Upstream images, SearXNG, the bundled Redis and the bundled Floci, are pinned too. SearXNG ships a new build most days and its search engines break as the sites they scrape change, so it is worth bumping every few months even when nothing appears wrong.
+
+The stored objects live in the named volume `flocidata`. `docker compose down` keeps it, so crawl results, downloads and kept files survive. `docker compose down -v` deletes it and with it every stored object.
+
+---
+
+### Using an external S3 store
+
+The bundled Floci is the default store. To use another S3-compatible store instead, set `OBJECT_STORE_S3_ENDPOINT` to its address as the container reaches it, `OBJECT_STORE_S3_PUBLIC_ENDPOINT` to its address as the owner's browser reaches it, and `OBJECT_STORE_S3_ACCESS_KEY` and `OBJECT_STORE_S3_SECRET_KEY` to its keys in `.env`. Then start the stack with the bundled store scaled to zero.
+
+```bash
+docker compose up -d --scale floci=0
+```
+
+---
+
+### Using an external clamd
+
+This bundle runs no clamav service. To scan new downloads with a clamd you run elsewhere, set `DOWNLOAD_SCAN_MODE=clamav`, `CLAMAV_HOST` and `CLAMAV_PORT` in `.env`, and add these three lines to the `clamd.conf` of that clamd.
+
+```text
+AlertExceedsMax yes
+AlertEncrypted yes
+AlertEncryptedArchive yes
+```
+
+Without them clamd answers that a file is clean when it stopped scanning at one of its size limits, or could not open the file because it is encrypted. With them clamd reports such a file, and the service refuses it with `malware_detected` and stores nothing. The development stack's `clamav` service sets the same three lines in the `clamd.conf` it mounts from the config `clamd-conf` of `compose.ascend-web-hunter.yaml`. Keep `StreamMaxLength` of that clamd at least `DOWNLOAD_MAX_BYTES` and `MaxFileSize` at least `DOWNLOAD_ZIP_MAX_ENTRY_BYTES`, and leave `MaxScanSize` at its default of 400M.
+
+The three alert lines do not cover one case: clamd does not alert when it cuts an archive member at `MaxFileSize`. It scans only the first `MaxFileSize` bytes of that member, ignores the rest and answers `OK`. This was measured on `clamav/clamav:1.5.4` with a 150 MiB member and `MaxFileSize` at 100 MiB. The service covers zips itself: it refuses a zip with an entry that declares more than `DOWNLOAD_ZIP_MAX_ENTRY_BYTES` before the scan, and with the scan on it unpacks every zip entry to check its real size. It does not unpack other archive formats, such as tar, gzip or 7z. A member of those above `MaxFileSize` is scanned only in part, and only the `MaxScanSize` alert can still report it: with the defaults `MaxFileSize` equals `MaxScanSize` (400 MiB), so such a member also passes `MaxScanSize`, and clamd answers `Heuristics.Limits.Exceeded.MaxScanSize FOUND`, which the service refuses with `malware_detected` (measured on 2026-11-17 with a tar of 449 MiB inside a zip). Keep `MaxFileSize` at least `DOWNLOAD_ZIP_MAX_ENTRY_BYTES` and do not raise `MaxScanSize` above `MaxFileSize`.
 
 ---
 
@@ -321,6 +393,10 @@ Upstream images, SearXNG and the bundled Redis, are pinned too. SearXNG ships a 
 The service has no authentication. Anything that can reach port 7021 can make it fetch arbitrary URLs. That is fine on a trusted network and not fine on an untrusted one. If the host is exposed beyond your own network, put it behind a reverse proxy with authentication rather than publishing the port directly.
 
 SearXNG publishes no ports at all here. It is reachable only from inside the stack.
+
+Floci 2.4.0 checks no credential and no signature. Whoever reaches `FLOCI_HOST_PORT` reads, writes and deletes every stored object without a link. Keep that port reachable only from trusted devices, like port 7021.
+
+The floci container drops every Linux capability except the four its entrypoint needs to hand the volume to its own user and switch to it (`CHOWN`, `SETGID`, `SETUID`, `SYS_CHROOT`), and runs with `no-new-privileges`. Floci itself then runs as the unprivileged user with UID 1001.
 
 The NoVNC desktop has no password unless VNC_PASSWORD is set, and the ngrok tunnel puts it on the internet. See [NoVNC and CAPTCHA solving](#novnc-and-captcha-solving).
 
@@ -348,8 +424,12 @@ The equivalent file in the repository root is `compose.ascend-web-hunter.yaml`. 
 | redis service volume | None. The profile is meant for occasional local testing of this bundle, and the development machine's own Redis already persists its own data | `redisdata`, since a lost session here means a human re-solving every Cloudflare challenge by hand |
 | EXTRACTION_LLM_BASE_URL, EXTRACTION_LLM_MODEL, EXTRACTION_LLM_API_KEY | Schema extraction on by default: `https://api.minimax.io/v1` and `MiniMax-M2.7` apply when unset, and `EXTRACTION_LLM_API_KEY` falls back to `MINIMAX_API_KEY` when it is unset | Schema extraction off by default: all three are empty until the operator sets them in `.env`, with no fallback to `MINIMAX_API_KEY` |
 | DOCLING_SERVE_URL, ASCEND_OCR_URL, AUDIO_SCRIBE_URL | `http://docling-serve:5001`, `http://ascend-ocr:7022` and `http://ascend-audio-scribe:7017` apply when unset, the containers of the main stack | Empty by default, which turns the PDF, image and audio routes off, because this stack runs none of those services. Set them in `.env` to reach those services on another machine |
-| OBJECT_STORE_S3_PUBLIC_ENDPOINT | `http://localhost:4566` applies when unset, the address ascend-ocr signs with in the development stack | Empty when unset, because this stack runs no ascend-ocr and the image route is off |
-| OBJECT_STORE_S3_ACCESS_KEY, OBJECT_STORE_S3_SECRET_KEY | The local Floci keys `admin` and `password` apply when unset | Required. No default applies, the operator sets the server's own store keys in `.env` |
+| OBJECT_STORE_S3_PUBLIC_ENDPOINT | `http://localhost:4566` applies when unset, the address ascend-ocr signs with and download links are signed for in the development stack | Required while downloads are on. Empty when unset, and the service refuses to start with it empty while downloads are on |
+| OBJECT_STORE_S3_ACCESS_KEY, OBJECT_STORE_S3_SECRET_KEY | The local Floci keys `admin` and `password` apply when unset | Required. No default applies. The bundled Floci checks neither, an external store needs its own keys |
+| Object store | The local-dev Floci on the host, outside this repository | The bundled `floci` service with the volume `flocidata` |
+| OBJECT_STORE_S3_ENDPOINT default | The local-dev Floci on the host, reached through the name `host.docker.internal` on port 4566 | `http://floci:4566`, the bundled Floci |
+| ASCEND_MODULES | Filled from `COMPOSE_PROFILES`, so downloads run when it holds `web-download` | `web-download` by default, because this bundle has no profiles. An empty value turns downloads off |
+| clamav service | Present under the `clamav` profile, for `DOWNLOAD_SCAN_MODE=clamav` | Absent, because the bundle is sized for a small host. `DOWNLOAD_SCAN_MODE` is `off`, and `CLAMAV_HOST` and `CLAMAV_PORT` can point at a clamd elsewhere |
 | ALLOWED_PRIVATE_HOSTS | Passed from `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS`, empty by default and set only by the start command of an end-to-end sweep | Absent. The bundle passes no allow list to the service |
 | MCP_ALLOWED_HOST_HEADERS | Passed from `WEB_HUNTER_MCP_ALLOWED_HOST_HEADERS`, `ascend-web-hunter,localhost,127.0.0.1` by default, which fills `MCP_ALLOWED_HOST_HEADERS` of the container. Set it when callers reach the service under another host name | Same. Override it in the bundle `.env` when the machine's own host name must reach `/mcp` |
 

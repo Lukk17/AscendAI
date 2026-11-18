@@ -302,3 +302,35 @@ async def test_playwright_restores_a_local_storage_only_login() -> None:
 
     # then
     assert browser.new_context.call_args.kwargs["storage_state"] == login
+
+
+@pytest.mark.asyncio
+async def test_playwright_context_refuses_downloads() -> None:
+    # given
+    browser, _context = _make_browser_and_context()
+
+    # when
+    with (
+        patch(
+            "src.reader.strategies.playwright_strategy.browser_pool.get_browser",
+            new=AsyncMock(return_value=browser),
+        ),
+        patch(
+            "src.reader.strategies.playwright_strategy.cookie_manager.get_storage_state",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "src.reader.strategies.playwright_strategy.cookie_manager.get_user_agent",
+            new=AsyncMock(return_value=None),
+        ),
+        patch("src.reader.strategies.playwright_strategy.Stealth.apply_stealth_async", new=AsyncMock()),
+        patch(
+            "src.reader.strategies.browser_read.ChallengeDetector.is_login_redirect_url",
+            return_value=False,
+        ),
+    ):
+        strategy = PlaywrightStrategy(lambda: "DefaultUA", _make_url_validator())
+        await strategy.get_html("https://example.com")
+
+    # then
+    assert browser.new_context.call_args.kwargs["accept_downloads"] is False

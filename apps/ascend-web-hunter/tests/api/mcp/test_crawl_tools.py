@@ -8,7 +8,6 @@ from fastmcp.exceptions import ToolError
 from httpx import AsyncClient
 
 from src.api.mcp.mcp_server import (
-    _mcp_tenant,
     crawl_cancel_job,
     crawl_job_status,
     crawl_list_jobs,
@@ -17,6 +16,7 @@ from src.api.mcp.mcp_server import (
 from src.config.config import settings
 from src.crawl import job_service as job_service_module
 from src.crawl.job_service import job_service
+from src.tenant import mcp_tenant
 
 
 def _ctx(tenant: str | None) -> Any:
@@ -44,29 +44,29 @@ def stub_guard(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
 
 
 def test_mcp_tenant_defaults_without_context() -> None:
-    assert _mcp_tenant(None) == "default"
+    assert mcp_tenant(None) == "default"
 
 
 def test_mcp_tenant_defaults_without_request_context() -> None:
-    assert _mcp_tenant(_ns(request_context=None)) == "default"
+    assert mcp_tenant(_ns(request_context=None)) == "default"
 
 
 def test_mcp_tenant_defaults_without_meta() -> None:
-    assert _mcp_tenant(_ns(request_context=_ns(meta=None))) == "default"
+    assert mcp_tenant(_ns(request_context=_ns(meta=None))) == "default"
 
 
 def test_mcp_tenant_defaults_without_tenant_entry() -> None:
     ctx = _ns(request_context=_ns(meta={}))
-    assert _mcp_tenant(ctx) == "default"
+    assert mcp_tenant(ctx) == "default"
 
 
 def test_mcp_tenant_defaults_for_non_string_entry() -> None:
     ctx = _ns(request_context=_ns(meta={"ascend.ai/tenant_id": 123}))
-    assert _mcp_tenant(ctx) == "default"
+    assert mcp_tenant(ctx) == "default"
 
 
 def test_mcp_tenant_reads_meta_entry() -> None:
-    assert _mcp_tenant(_ctx("acme")) == "acme"
+    assert mcp_tenant(_ctx("acme")) == "acme"
 
 
 async def test_submit_returns_same_fields_as_rest_twin(

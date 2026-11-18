@@ -15,7 +15,7 @@ from src.api.exceptions import (
     NoVNCFlowBusyException,
 )
 from src.config.config import settings
-from src.crawl.job_service import job_service, resolve_tenant
+from src.crawl.job_service import job_service
 from src.crawl.models import (
     CrawlJobList,
     CrawlJobView,
@@ -23,15 +23,20 @@ from src.crawl.models import (
     CrawlSubmission,
     JobNotFoundError,
 )
+from src.download.errors import DownloadSessionExpiredError
+from src.download.families import FileFamily
+from src.download.models import DownloadRequest
+from src.download.service import download_service
 from src.observability.metrics import HUMAN_INTERVENTION_TOTAL, NOVNC_FLOW_BUSY_TOTAL
 from src.reader.browser_guard import web_hunter_fetch_policy
 from src.reader.cache_purge import publish_purge
 from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.novnc.flow_registry import flow_shape, novnc_flow_registry
-from src.reader.web_reader import OutputFormat, TierName, WebReader
+from src.reader.web_reader import SESSION_EXPIRED_STATUS, OutputFormat, TierName, WebReader
 from src.search.search_client import SearxngClient
 from src.session.profile import Profile, ReadUrl, SessionUrl
 from src.session.session_manager import session_manager
+from src.tenant import mcp_request_id, mcp_tenant
 
 mcp = FastMCP("ascend-web-hunter", version=package_version("ascend-web-hunter"))
 search_client = SearxngClient()
@@ -57,6 +62,36 @@ def _raise_mapped_error(operation: str, exc: Exception) -> NoReturn:
     logger.exception(f"MCP {operation} failed")
 
     raise ToolError(f"{INTERNAL.code}: {INTERNAL_FIXED_DETAIL}") from exc
+
+
+def _human_intervention_status(exc: HumanInterventionRequiredException) -> dict[str, Any]:
+    HUMAN_INTERVENTION_TOTAL.labels(
+        intervention_type=exc.intervention_type, joined=str(exc.joined).lower()
+    ).inc()
+
+    return {
+        "status": "human_intervention_required",
+        "intervention_type": exc.intervention_type,
+        "vnc_url": exc.vnc_url,
+        "flow_id": exc.flow_id,
+        "joined": exc.joined,
+        "window": exc.window,
+        "message": exc.message,
+    }
+
+
+def _novnc_busy_status(exc: NoVNCFlowBusyException) -> dict[str, Any]:
+    NOVNC_FLOW_BUSY_TOTAL.inc()
+
+    return {
+        "status": "novnc_busy",
+        "message": exc.message,
+        "holder_url": exc.holder_url,
+        "holder_profile": exc.holder_profile,
+        "active_flows": exc.active_flows,
+        "max_concurrent_flows": exc.max_concurrent_flows,
+        "flows": exc.flows,
+    }
 
 
 @mcp.tool()
@@ -146,31 +181,9 @@ async def web_read(
             extraction_schema=extraction_schema,
         )
     except HumanInterventionRequiredException as exc:
-        HUMAN_INTERVENTION_TOTAL.labels(
-            intervention_type=exc.intervention_type, joined=str(exc.joined).lower()
-        ).inc()
-
-        return {
-            "status": "human_intervention_required",
-            "intervention_type": exc.intervention_type,
-            "vnc_url": exc.vnc_url,
-            "flow_id": exc.flow_id,
-            "joined": exc.joined,
-            "window": exc.window,
-            "message": exc.message,
-        }
+        return _human_intervention_status(exc)
     except NoVNCFlowBusyException as exc:
-        NOVNC_FLOW_BUSY_TOTAL.inc()
-
-        return {
-            "status": "novnc_busy",
-            "message": exc.message,
-            "holder_url": exc.holder_url,
-            "holder_profile": exc.holder_profile,
-            "active_flows": exc.active_flows,
-            "max_concurrent_flows": exc.max_concurrent_flows,
-            "flows": exc.flows,
-        }
+        return _novnc_busy_status(exc)
     except Exception as exc:
         _raise_mapped_error("web_read", exc)
 
@@ -197,17 +210,7 @@ async def session_establish(url: SessionUrl, profile: Profile | None = None) -> 
     try:
         established = await session_manager.establish(url, profile)
     except NoVNCFlowBusyException as exc:
-        NOVNC_FLOW_BUSY_TOTAL.inc()
-
-        return {
-            "status": "novnc_busy",
-            "message": exc.message,
-            "holder_url": exc.holder_url,
-            "holder_profile": exc.holder_profile,
-            "active_flows": exc.active_flows,
-            "max_concurrent_flows": exc.max_concurrent_flows,
-            "flows": exc.flows,
-        }
+        return _novnc_busy_status(exc)
     except Exception as exc:
         _raise_mapped_error("session_establish", exc)
 
@@ -309,12 +312,6 @@ async def session_clear(url: SessionUrl, profile: Profile | None = None) -> dict
     }
 
 
-def _mcp_tenant(ctx: Context | None) -> str:
-    meta = ctx.request_context.meta if ctx is not None and ctx.request_context is not None else None
-    raw = meta.get("ascend.ai/tenant_id") if isinstance(meta, dict) else None
-    return resolve_tenant(raw if isinstance(raw, str) else None)
-
-
 @mcp.tool()
 async def crawl_submit(
     seeds: list[str],
@@ -366,7 +363,7 @@ async def crawl_submit(
     if page_budget is not None:
         fields["page_budget"] = page_budget
     try:
-        record = await job_service.submit_job(_mcp_tenant(ctx), CrawlRequest(**fields))
+        record = await job_service.submit_job(mcp_tenant(ctx), CrawlRequest(**fields))
     except Exception as exc:
         _raise_mapped_error("crawl_submit", exc)
     return CrawlSubmission(
@@ -384,7 +381,7 @@ async def crawl_job_status(job_id: str, ctx: Context | None = None) -> dict[str,
         job_id: The job identifier a crawl_submit answered.
     """
     try:
-        record = await job_service.get_job(_mcp_tenant(ctx), job_id)
+        record = await job_service.get_job(mcp_tenant(ctx), job_id)
     except Exception as exc:
         _raise_mapped_error("crawl_job_status", exc)
     if record is None:
@@ -398,7 +395,7 @@ async def crawl_list_jobs(ctx: Context | None = None) -> dict[str, Any]:
     List the retained crawl jobs of the caller's tenant.
     """
     try:
-        records = await job_service.list_jobs(_mcp_tenant(ctx))
+        records = await job_service.list_jobs(mcp_tenant(ctx))
     except Exception as exc:
         _raise_mapped_error("crawl_list_jobs", exc)
     return CrawlJobList(jobs=[CrawlJobView.from_record(record) for record in records]).model_dump(mode="json")
@@ -413,9 +410,174 @@ async def crawl_cancel_job(job_id: str, ctx: Context | None = None) -> dict[str,
         job_id: The job identifier a crawl_submit answered.
     """
     try:
-        record = await job_service.cancel_job(_mcp_tenant(ctx), job_id)
+        record = await job_service.cancel_job(mcp_tenant(ctx), job_id)
     except Exception as exc:
         _raise_mapped_error("crawl_cancel_job", exc)
     if record is None:
         _raise_mapped_error("crawl_cancel_job", JobNotFoundError(job_id))
     return CrawlJobView.from_record(record).model_dump(mode="json")
+
+
+def _session_expired_status(exc: DownloadSessionExpiredError) -> dict[str, Any]:
+    return {"content": "", "status": SESSION_EXPIRED_STATUS, "profile": exc.profile, "message": exc.message}
+
+
+async def web_download_file(
+    url: ReadUrl,
+    expected_type: FileFamily | None = None,
+    file_name: str | None = None,
+    profile: Profile | None = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """
+    Download one file (a PDF datasheet, an image, an archive, a text or CAD file, an office document)
+    and answer its record with `download_url`, a link that saves the file. Show the user `download_url`.
+    How to find the file first: search with web_search, read the result page with web_read and
+    include_links (a link_filter such as '.pdf' helps), then call this tool with the file link.
+    A download is deleted 24 hours after its last download, and downloading the same file again starts
+    the 24 hours again. The link lasts at most 24 hours: get a fresh one with web_download_get.
+    When the user or you need the file for longer, call web_download_keep. A tenant may store at most
+    the monthly download budget, and a call over it is refused with download_budget_exceeded.
+    IMPORTANT: If the status returned is `human_intervention_required`, display the `vnc_url` to the user,
+    ask them to solve the captcha or log in there, then call this tool again. If the status returned is
+    `session_expired`, call `session_establish` for the same url and profile, then download again.
+    Args:
+        url: The address of the file, http or https.
+        expected_type: The family the file must be: 'pdf', 'image', 'archive', 'text' or 'office'.
+        file_name: The name to store the file under. The server's name is used when it is left out.
+        profile: Optional session profile label (e.g. 'work', 'personal'), as on web_read.
+    """
+    try:
+        request = DownloadRequest(url=url, expected_type=expected_type, file_name=file_name, profile=profile)
+        view = await download_service.download(mcp_tenant(ctx), request, mcp_request_id(ctx))
+    except HumanInterventionRequiredException as exc:
+        return _human_intervention_status(exc)
+    except NoVNCFlowBusyException as exc:
+        return _novnc_busy_status(exc)
+    except DownloadSessionExpiredError as exc:
+        return _session_expired_status(exc)
+    except Exception as exc:
+        _raise_mapped_error("web_download_file", exc)
+    return view.model_dump(mode="json")
+
+
+async def web_download_get(download_id: str, ctx: Context | None = None) -> dict[str, Any]:
+    """
+    Read one download record with a fresh `download_url`, valid at most 24 hours.
+    Args:
+        download_id: The download_id web_download_file answered.
+    """
+    try:
+        view = await download_service.get(mcp_tenant(ctx), download_id)
+    except Exception as exc:
+        _raise_mapped_error("web_download_get", exc)
+    return view.model_dump(mode="json")
+
+
+async def web_download_list(
+    limit: int | None = None, cursor: str | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """
+    List the downloads of the caller, newest first, each with a fresh `download_url`.
+    Args:
+        limit: Records per page. Defaults to the service setting.
+        cursor: The next_cursor of the previous page.
+    """
+    try:
+        page = await download_service.page(mcp_tenant(ctx), limit, cursor)
+    except Exception as exc:
+        _raise_mapped_error("web_download_list", exc)
+    return page.model_dump(mode="json")
+
+
+async def web_download_delete(download_id: str, ctx: Context | None = None) -> dict[str, Any]:
+    """
+    Delete one download now. A kept copy of it stays. Deleting a missing download answers the same.
+    Args:
+        download_id: The download_id web_download_file answered.
+    """
+    try:
+        await download_service.delete(mcp_tenant(ctx), download_id)
+    except Exception as exc:
+        _raise_mapped_error("web_download_delete", exc)
+    return {"status": "deleted", "download_id": download_id}
+
+
+async def web_download_keep(
+    download_id: str, file_name: str | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """
+    Keep a download beyond its 24 hours: it is copied to the kept files, which stay until deleted.
+    Keeping a file again answers the kept file, renamed when a new file_name is given.
+    One tenant keeps at most DOWNLOAD_KEPT_MAX_BYTES bytes. A keep above it is refused with
+    download_budget_exceeded, and waiting does not help: delete kept files with
+    web_download_kept_delete first.
+    Args:
+        download_id: The download_id web_download_file answered.
+        file_name: The name to keep the file under. The download's name is used when it is left out.
+    """
+    try:
+        view, _created = await download_service.keep(mcp_tenant(ctx), download_id, file_name)
+    except Exception as exc:
+        _raise_mapped_error("web_download_keep", exc)
+    return view.model_dump(mode="json")
+
+
+async def web_download_kept_get(download_id: str, ctx: Context | None = None) -> dict[str, Any]:
+    """
+    Read one kept file record with a fresh `download_url`, valid at most 24 hours.
+    Args:
+        download_id: The download_id of the kept file.
+    """
+    try:
+        view = await download_service.kept_get(mcp_tenant(ctx), download_id)
+    except Exception as exc:
+        _raise_mapped_error("web_download_kept_get", exc)
+    return view.model_dump(mode="json")
+
+
+async def web_download_kept_list(
+    limit: int | None = None, cursor: str | None = None, ctx: Context | None = None
+) -> dict[str, Any]:
+    """
+    List the kept files of the caller, newest kept first, each with a fresh `download_url`.
+    Args:
+        limit: Records per page. Defaults to the service setting.
+        cursor: The next_cursor of the previous page.
+    """
+    try:
+        page = await download_service.kept_page(mcp_tenant(ctx), limit, cursor)
+    except Exception as exc:
+        _raise_mapped_error("web_download_kept_list", exc)
+    return page.model_dump(mode="json")
+
+
+async def web_download_kept_delete(download_id: str, ctx: Context | None = None) -> dict[str, Any]:
+    """
+    Delete one kept file. Deleting a missing kept file answers the same.
+    Args:
+        download_id: The download_id of the kept file.
+    """
+    try:
+        await download_service.kept_delete(mcp_tenant(ctx), download_id)
+    except Exception as exc:
+        _raise_mapped_error("web_download_kept_delete", exc)
+    return {"status": "deleted", "download_id": download_id}
+
+
+DOWNLOAD_TOOLS = (
+    web_download_file,
+    web_download_get,
+    web_download_list,
+    web_download_delete,
+    web_download_keep,
+    web_download_kept_get,
+    web_download_kept_list,
+    web_download_kept_delete,
+)
+
+
+def register_download_tools(server: FastMCP) -> None:
+    """Register the eight download tools, called only while ``ASCEND_MODULES`` holds ``web-download``."""
+    for tool in DOWNLOAD_TOOLS:
+        server.tool()(tool)

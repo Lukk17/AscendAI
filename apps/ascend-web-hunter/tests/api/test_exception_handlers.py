@@ -27,7 +27,8 @@ from src.api.exceptions import (
     ScreenshotUnavailableError,
 )
 from src.config.blocklist_loader import BlocklistRefreshThrottledError, BlocklistValidationError
-from src.crawl.models import InvalidTenantError, JobNotFoundError
+from src.crawl.models import JobNotFoundError
+from src.tenant import InvalidTenantError
 
 
 def test_value_error_maps_to_validation() -> None:

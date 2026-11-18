@@ -491,7 +491,7 @@ async def _poll_until_settled(
 ) -> str:
     """Poll the flow's page until it settles, its browser goes, or the
     deadline passes. Returns the outcome label."""
-    last_page_blocked = True
+    last_page_blocked = False
     while time.monotonic() < deadline:
         if await novnc_flow_registry.cancel_requested(flow.flow_id):
             logger.info(
@@ -584,6 +584,7 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
         "geolocation": fp.geolocation,
         "permissions": ["geolocation"],
         "service_workers": "block",
+        "accept_downloads": False,
     }
     stored_state = await cookie_manager.get_storage_state(flow.url, flow.profile)
     if stored_state is not None:

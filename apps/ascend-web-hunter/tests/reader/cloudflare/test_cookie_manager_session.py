@@ -15,6 +15,9 @@ from src.reader.cloudflare.cookie_manager import (
     _split_storage_state,
     is_tracking_entry,
 )
+from src.session.stored_cookies import StoredCookie, StoredCookies
+from src.session.tenant_sessions import stored_sessions_for
+from tests.stored_cookie_values import cookie_values
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -408,30 +411,6 @@ async def test_get_storage_state_returns_none_for_a_freshly_saved_empty_cookie_j
 
 
 # ---------------------------------------------------------------------------
-# Legacy compat: save_flat_cookies / get_session_data
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_save_flat_cookies_and_get_session_data_compat() -> None:
-    # given
-    m = _fresh()
-    await m.save_flat_cookies(
-        "https://example.com",
-        {"cf_clearance": "abc", _AUTH_COOKIE_NAME: _WAF_COOKIE_VALUE},
-        "UA",
-    )
-
-    # when
-    data = await m.get_session_data("https://example.com")
-
-    # then
-    assert data is not None
-    assert data["cookies"]["cf_clearance"] == "abc"
-    assert data["cookies"][_AUTH_COOKIE_NAME] == _WAF_COOKIE_VALUE
-
-
-# ---------------------------------------------------------------------------
 # Redis path
 # ---------------------------------------------------------------------------
 
@@ -495,37 +474,43 @@ async def test_get_storage_state_returns_none_when_both_ttls_expired() -> None:
 
 
 # ---------------------------------------------------------------------------
-# get_flat_cookies: state not None → returns extracted cookies (line 178)
+# get_stored_cookies: the stored cookies with their domain, path and secure flag
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_get_flat_cookies_returns_dict_when_state_present() -> None:
-    """get_flat_cookies returns a name→value dict when the domain has stored cookies."""
+async def test_get_stored_cookies_keeps_the_attributes_of_each_cookie() -> None:
     # given
     m = _fresh()
-    state = _state([_cookie(_AUTH_COOKIE_NAME, _AUTH_COOKIE_VALUE)])
+    secure = {
+        "name": _AUTH_COOKIE_NAME,
+        "value": _AUTH_COOKIE_VALUE,
+        "domain": ".example.com",
+        "secure": True,
+    }
+    state = _state([secure, {"name": "lang", "value": "en", "domain": "www.example.com", "path": "/docs"}])
     await m.save_storage_state("https://example.com", state, "UA")
 
     # when
-    result = await m.get_flat_cookies("https://example.com")
+    result = await m.get_stored_cookies("https://example.com")
 
     # then
-    assert isinstance(result, dict)
-    assert result[_AUTH_COOKIE_NAME] == _AUTH_COOKIE_VALUE
+    assert result.cookies == (
+        StoredCookie(_AUTH_COOKIE_NAME, _AUTH_COOKIE_VALUE, "example.com", host_only=False, secure=True),
+        StoredCookie("lang", "en", "www.example.com", host_only=True, path="/docs"),
+    )
 
 
 @pytest.mark.asyncio
-async def test_get_flat_cookies_returns_empty_dict_when_no_state() -> None:
-    """get_flat_cookies returns {} when no stored session exists."""
+async def test_get_stored_cookies_is_empty_when_no_state() -> None:
     # given
     m = _fresh()
 
     # when
-    result = await m.get_flat_cookies("https://nothere.example.com")
+    result = await m.get_stored_cookies("https://nothere.example.com")
 
     # then
-    assert result == {}
+    assert result == StoredCookies()
 
 
 # ---------------------------------------------------------------------------
@@ -592,24 +577,6 @@ async def test_slide_auth_ttl_no_op_when_no_auth_entry() -> None:
 
     # then
     assert "auth" not in m._memory_store[f"{domain}:default"]
-
-
-# ---------------------------------------------------------------------------
-# get_session_data: state is None → returns None (line 301)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_get_session_data_returns_none_when_no_stored_state() -> None:
-    """get_session_data returns None for a domain with no stored state (line 301)."""
-    # given
-    m = _fresh()
-
-    # when
-    result = await m.get_session_data("https://never-saved.example.com")
-
-    # then
-    assert result is None
 
 
 # ---------------------------------------------------------------------------
@@ -812,7 +779,7 @@ async def test_save_without_the_stored_login_cookies_keeps_the_valid_login() -> 
 
     # then
     assert await _stored_auth_names(m, "https://example.com", "work") == {"li_at"}
-    flat = await m.get_flat_cookies("https://example.com", "work")
+    flat = cookie_values(await m.get_stored_cookies("https://example.com", "work"))
     assert flat["li_at"] == "LOGIN"
     assert flat["cf_clearance"] == "fresh"
 
@@ -828,7 +795,7 @@ async def test_save_with_no_cookies_keeps_the_valid_login() -> None:
 
     # then
     assert await m.has_auth_state("https://example.com") is True
-    assert (await m.get_flat_cookies("https://example.com"))["li_at"] == "LOGIN"
+    assert cookie_values(await m.get_stored_cookies("https://example.com"))["li_at"] == "LOGIN"
 
 
 @pytest.mark.asyncio
@@ -867,7 +834,7 @@ async def test_a_superset_of_the_stored_login_is_saved() -> None:
     )
 
     # then
-    flat = await m.get_flat_cookies("https://example.com")
+    flat = cookie_values(await m.get_stored_cookies("https://example.com"))
     assert flat == {"li_at": "ROTATED", "lang": "en"}
 
 
@@ -994,7 +961,7 @@ async def test_a_captcha_capture_that_keeps_every_login_cookie_stays_a_valid_log
     )
 
     # then
-    assert await m.get_flat_cookies("https://example.com", "work") == {
+    assert cookie_values(await m.get_stored_cookies("https://example.com", "work")) == {
         "li_at": "ROTATED",
         "cf_clearance": "fresh",
     }
@@ -1108,3 +1075,64 @@ def test_known_analytics_and_consent_names_are_tracking_entries(name: str) -> No
 )
 def test_site_state_names_are_not_tracking_entries(name: str) -> None:
     assert is_tracking_entry(name) is False
+
+
+# ---------------------------------------------------------------------------
+# Owners of a private suffix and the tenant rule
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_session_stored_for_one_owner_of_a_private_suffix_is_not_found_for_another() -> None:
+    # given
+    m = _fresh()
+    victim = {"name": "user_session", "value": "victim", "domain": ".victim.github.io", "path": "/"}
+    await m.save_storage_state("https://victim.github.io/", _state([victim]), "UA")
+
+    # when
+    attacker = await m.get_stored_cookies("https://attacker.github.io/")
+    own = await m.get_stored_cookies("https://victim.github.io/repo")
+
+    # then
+    assert m.registrable_domain("https://victim.github.io/") != m.registrable_domain(
+        "https://attacker.github.io/"
+    )
+    assert (attacker, cookie_values(own)) == (StoredCookies(), {"user_session": "victim"})
+
+
+@pytest.mark.asyncio
+async def test_a_flat_cookie_is_stored_as_a_cookie_of_the_whole_site() -> None:
+    # given
+    m = _fresh()
+    await m.save_flat_cookies("https://login.example.com/", {"cf_clearance": "w"}, "UA")
+
+    # when
+    cookies = await m.get_stored_cookies("https://files.example.com/a.pdf")
+    assert [cookie.name for cookie in cookies.for_url("https://files.example.com/a.pdf")] == ["cf_clearance"]
+    # then
+    assert cookie_values(StoredCookies(cookies.for_url("https://files.example.com/a.pdf"))) == {
+        "cf_clearance": "w"
+    }
+
+
+@pytest.mark.asyncio
+async def test_inside_the_block_of_another_tenant_nothing_is_loaded_saved_or_cleared() -> None:
+    # given
+    m = _fresh()
+    await m.save_storage_state("https://example.com", _state([_cookie("li_at", "DEFAULT")]), "UA/default")
+
+    # when
+    with stored_sessions_for("e2e-dl-b"):
+        await m.save_storage_state("https://other.example.org", _state([_cookie("li_at", "B")]), "UA/b")
+        seen = (
+            await m.get_stored_cookies("https://example.com"),
+            await m.get_storage_state("https://example.com"),
+            await m.get_user_agent("https://example.com"),
+            await m.has_auth_state("https://example.com"),
+            await m.clear_session("https://example.com"),
+        )
+
+    # then
+    assert seen == (StoredCookies(), None, None, False, False)
+    assert cookie_values(await m.get_stored_cookies("https://example.com")) == {"li_at": "DEFAULT"}
+    assert await m.get_storage_state("https://other.example.org") is None

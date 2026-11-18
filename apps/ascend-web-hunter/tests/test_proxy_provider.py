@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.proxy.proxy_provider import ProxyProvider
+from src.session.stored_cookies import StoredCookies
 from tests.reader.crawlee_test_support import final_statistics
 from tests.reader.strategies.conftest import make_streaming
 
@@ -55,8 +56,8 @@ async def test_curl_cffi_fetcher_injects_proxy_when_configured(pinned_public_hos
     # when
     with (
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_flat_cookies",
-            new=AsyncMock(return_value={}),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
+            new=AsyncMock(return_value=StoredCookies()),
         ),
         patch(
             "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",
@@ -107,8 +108,8 @@ async def test_curl_cffi_fetcher_injects_proxy_on_redirect_hop(pinned_public_hos
     # when
     with (
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_flat_cookies",
-            new=AsyncMock(return_value={}),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
+            new=AsyncMock(return_value=StoredCookies()),
         ),
         patch(
             "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",
@@ -206,8 +207,8 @@ async def test_curl_cffi_fetcher_follows_redirect_without_proxy(pinned_public_ho
     # when
     with (
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_flat_cookies",
-            new=AsyncMock(return_value={}),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
+            new=AsyncMock(return_value=StoredCookies()),
         ),
         patch(
             "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",
@@ -251,8 +252,8 @@ async def test_curl_cffi_fetcher_breaks_on_empty_redirect_location(pinned_public
     # when
     with (
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_flat_cookies",
-            new=AsyncMock(return_value={}),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
+            new=AsyncMock(return_value=StoredCookies()),
         ),
         patch(
             "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",

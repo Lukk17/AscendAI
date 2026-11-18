@@ -1,5 +1,4 @@
 import json
-import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -19,27 +18,14 @@ from src.crawl.keys import (
     seen_key,
 )
 from src.crawl.models import (
-    DEFAULT_TENANT,
-    TENANT_PATTERN,
     UNREADABLE_RECORD_ERRORS,
     CrawlRequest,
-    InvalidTenantError,
     JobCounts,
     JobRecord,
 )
 from src.reader.browser_guard import web_hunter_fetch_policy
 from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.schema_extraction import check_schema_size
-
-TENANT_HEADER = "X-Ascend-Tenant"
-
-
-def resolve_tenant(header_value: str | None) -> str:
-    if header_value is None or header_value in ("", DEFAULT_TENANT):
-        return DEFAULT_TENANT
-    if re.fullmatch(TENANT_PATTERN, header_value) is None:
-        raise InvalidTenantError(header_value)
-    return header_value
 
 
 class CrawlJobService:

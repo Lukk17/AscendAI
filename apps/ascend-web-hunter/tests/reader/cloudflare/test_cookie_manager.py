@@ -1,9 +1,14 @@
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from src.config.config import settings
 from src.reader.cloudflare.cookie_manager import CookieManager
+
+
+def _cookie_values(state: dict[str, Any]) -> dict[str, str]:
+    return {cookie["name"]: cookie["value"] for cookie in state["cookies"]}
 
 
 def _fresh_manager() -> CookieManager:
@@ -23,11 +28,11 @@ async def test_cookie_manager_save_and_get_via_memory() -> None:
     await manager.save_session_data(url, {"cf_clearance": "abc"}, "UA")
 
     # when
-    data = await manager.get_session_data("https://login.linkedin.com/uas")
+    data = await manager.get_storage_state("https://login.linkedin.com/uas")
 
     # then
     assert data is not None
-    assert data["cookies"]["cf_clearance"] == "abc"
+    assert _cookie_values(data)["cf_clearance"] == "abc"
 
 
 @pytest.mark.asyncio
@@ -37,16 +42,16 @@ async def test_apex_extraction_treats_cctlds_separately() -> None:
     await manager.save_session_data("https://attacker.co.uk/path", {"k": "atk"}, "UA")
     await manager.save_session_data("https://victim.co.uk/path", {"k": "vct"}, "UA")
 
-    victim = await manager.get_session_data("https://victim.co.uk/x")
+    victim = await manager.get_storage_state("https://victim.co.uk/x")
 
     # when
-    attacker = await manager.get_session_data("https://attacker.co.uk/x")
+    attacker = await manager.get_storage_state("https://attacker.co.uk/x")
 
     # then
     assert victim is not None
     assert attacker is not None
-    assert victim["cookies"]["k"] == "vct"
-    assert attacker["cookies"]["k"] == "atk"
+    assert _cookie_values(victim)["k"] == "vct"
+    assert _cookie_values(attacker)["k"] == "atk"
 
 
 @pytest.mark.asyncio
@@ -56,11 +61,11 @@ async def test_get_domain_strips_subdomain_and_port() -> None:
     await manager.save_session_data("https://www.example.com:8443/path", {"k": "v"}, "UA")
 
     # when
-    data = await manager.get_session_data("https://api.example.com/x")
+    data = await manager.get_storage_state("https://api.example.com/x")
 
     # then
     assert data is not None
-    assert data["cookies"]["k"] == "v"
+    assert _cookie_values(data)["k"] == "v"
 
 
 @pytest.mark.asyncio
@@ -86,11 +91,11 @@ async def test_redis_get_returns_parsed_payload() -> None:
     manager.redis_client = mock_redis
 
     # when
-    data = await manager.get_session_data("https://example.com")
+    data = await manager.get_storage_state("https://example.com")
 
     # then
     assert data is not None
-    assert data["cookies"]["cf_clearance"] == "z"
+    assert _cookie_values(data)["cf_clearance"] == "z"
 
 
 @pytest.mark.asyncio
@@ -115,11 +120,11 @@ async def test_redis_get_miss_falls_through_to_memory() -> None:
     }
 
     # when
-    data = await manager.get_session_data("https://example.com")
+    data = await manager.get_storage_state("https://example.com")
 
     # then
     assert data is not None
-    assert data["cookies"]["k"] == "m"
+    assert _cookie_values(data)["k"] == "m"
 
 
 @pytest.mark.asyncio
@@ -144,11 +149,11 @@ async def test_redis_get_error_falls_back_to_memory() -> None:
     }
 
     # when
-    data = await manager.get_session_data("https://example.com")
+    data = await manager.get_storage_state("https://example.com")
 
     # then
     assert data is not None
-    assert data["cookies"]["k"] == "m"
+    assert _cookie_values(data)["k"] == "m"
 
 
 @pytest.mark.asyncio
@@ -242,11 +247,11 @@ async def test_get_domain_handles_bare_host_without_scheme() -> None:
     }
 
     # when
-    data = await manager.get_session_data("example.com/path")
+    data = await manager.get_storage_state("example.com/path")
 
     # then
     assert data is not None
-    assert data["cookies"]["k"] == "v"
+    assert _cookie_values(data)["k"] == "v"
 
 
 @pytest.mark.asyncio
@@ -267,11 +272,11 @@ async def test_get_domain_returns_empty_for_empty_url() -> None:
     }
 
     # when
-    data = await manager.get_session_data("")
+    data = await manager.get_storage_state("")
 
     # then
     assert data is not None
-    assert data["cookies"]["k"] == "v"
+    assert _cookie_values(data)["k"] == "v"
 
 
 @pytest.mark.asyncio
@@ -294,11 +299,11 @@ async def test_get_domain_returns_host_when_no_psl_suffix() -> None:
     }
 
     # when
-    data = await manager.get_session_data("http://intranet-host/path")
+    data = await manager.get_storage_state("http://intranet-host/path")
 
     # then
     assert data is not None
-    assert data["cookies"]["k"] == "v"
+    assert _cookie_values(data)["k"] == "v"
 
 
 @pytest.mark.asyncio
@@ -313,7 +318,7 @@ async def test_clear_session_removes_memory_record_and_reports_existed() -> None
     # then
     assert existed is True
     assert manager._memory_store.get("example.com:default") is None
-    data = await manager.get_session_data("https://example.com")
+    data = await manager.get_storage_state("https://example.com")
     assert data is None
 
 
@@ -372,11 +377,11 @@ async def test_schemeless_url_resolves_to_same_apex_as_scheme_qualified() -> Non
     await manager.save_session_data("https://evil.com/path", {"k": "v"}, "UA")
 
     # when
-    data = await manager.get_session_data("evil.com/other")
+    data = await manager.get_storage_state("evil.com/other")
 
     # then
     assert data is not None
-    assert data["cookies"]["k"] == "v"
+    assert _cookie_values(data)["k"] == "v"
 
 
 @pytest.mark.asyncio

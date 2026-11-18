@@ -137,15 +137,22 @@ def _cache_key(
     )
 
 
+async def _looked_at(html: str, url: str) -> ChallengeVerdict:
+    """The verdict of a tier's page, counted once under the tier ``reader``."""
+    verdict = await asyncio.to_thread(assess, 200, html, record_metrics=False)
+    record_window_verdict(verdict, _SECOND_LOOK_TIER)
+    log_verdict(verdict, _SECOND_LOOK_TIER, url)
+
+    return verdict
+
+
 async def _second_look(html: str, url: str) -> None:
     """Judge a tier's page once more, counting one verdict under the tier ``reader``.
 
     Raises:
         ChallengeDetectedException: when the page is a wall or carries no content.
     """
-    verdict = await asyncio.to_thread(assess, 200, html, record_metrics=False)
-    record_window_verdict(verdict, _SECOND_LOOK_TIER)
-    log_verdict(verdict, _SECOND_LOOK_TIER, url)
+    verdict = await _looked_at(html, url)
     if not verdict.accepted:
         raise ChallengeDetectedException(verdict)
 
@@ -355,6 +362,36 @@ class WebReader:
                 f"Re-establish it with the session establish operation, then read again."
             ),
         }
+
+    async def expired_session_answer(self, url: str, profile: str | None) -> dict[str, Any] | None:
+        """The ``session_expired`` answer a read gives for *url*, or None while the stored login holds."""
+        if await self._session_expired(url, profile):
+            return self._create_session_expired_response(url, profile)
+
+        return None
+
+    async def judge_tier_page(self, html: str, url: str) -> bool:
+        """Judge the page an automated tier answered for *url* as a read does.
+
+        Answers True when the page's text passes the content validator.
+
+        Raises:
+            ChallengeDetectedException: when the page is a wall, a login page or carries no content.
+        """
+        if not html:
+            return False
+        verdict = await _looked_at(html, url)
+        refused = ChallengeDetector.login_wall_verdict(verdict, html, requested_url=url, final_url=url)
+        if refused is None and not verdict.accepted:
+            refused = verdict
+        if refused is not None:
+            raise ChallengeDetectedException(refused)
+
+        return self.validator.validate(extract_text_with_fallback(html))
+
+    def download_tiers(self, profile: str | None) -> dict[str, BaseStrategy]:
+        """The browser tiers in ladder order with the human tier last, the switched off tiers left out."""
+        return self._browser_tiers(self._drop_disabled_tiers(self._build_strategies(profile)))
 
     async def _has_stored_session(self, url: str, profile: str | None) -> bool:
         return await cookie_manager.get_storage_state(url, profile) is not None

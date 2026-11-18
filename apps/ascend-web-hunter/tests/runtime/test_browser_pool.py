@@ -226,3 +226,25 @@ async def test_launch_carries_the_browser_guard_arguments() -> None:
     # then
     args = pw.chromium.launch.await_args.kwargs["args"]
     assert args == ["--no-sandbox", *chromium_guard_args()]
+
+
+@pytest.mark.parametrize(("modules", "with_folder"), [(("web-download",), True), ((), False)])
+async def test_chromium_writes_downloads_into_the_browser_download_folder_only_with_the_module_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, modules: tuple[str, ...], with_folder: bool
+) -> None:
+    # given
+    from src.config.config import settings
+
+    monkeypatch.setattr(settings, "ASCEND_MODULES", modules)
+    monkeypatch.setattr(settings, "DOWNLOAD_TEMP_DIR", str(tmp_path))
+    browser = MagicMock()
+    browser.is_connected = MagicMock(return_value=True)
+    factory, pw = _make_playwright_factory(browser)
+
+    # when
+    with patch("src.runtime.browser_pool.async_playwright", return_value=factory):
+        await BrowserPool().start()
+
+    # then
+    expected = tmp_path / "ascend-web-hunter-downloads" / "browser" if with_folder else None
+    assert pw.chromium.launch.await_args.kwargs["downloads_path"] == expected

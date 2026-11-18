@@ -2,6 +2,8 @@
 
 import asyncio
 import time
+from contextlib import ExitStack
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -47,6 +49,30 @@ def _make_flow(
         request_id="test-request",
         lease_started=time.monotonic(),
     )
+
+
+class _FakeClock:
+    """A monotonic clock that moves only when the monitor sleeps, so its deadline passes only after polls."""
+
+    def __init__(self, now: float) -> None:
+        self.now = now
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+    def installed(self) -> ExitStack:
+        stack = ExitStack()
+        stack.enter_context(
+            patch("src.reader.strategies.novnc_strategy.time", new=SimpleNamespace(monotonic=self.monotonic))
+        )
+        stack.enter_context(patch("src.reader.strategies.novnc_strategy.asyncio.sleep", new=self.sleep))
+
+        return stack
 
 
 @pytest.fixture(autouse=True)
@@ -388,18 +414,21 @@ async def test_cancelling_monitor_closes_browser_frees_slot_and_records_cancelle
         outcome="cancelled",
         domain="cancel-site.com",
     )
+    polled = asyncio.Event()
+
+    async def _unsettled_poll(*_args: Any) -> tuple[None, bool]:
+        polled.set()
+
+        return None, True
 
     # when
     with (
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=factory),
         patch("src.reader.strategies.novnc_strategy.cookie_manager.clear_session") as mock_clear,
-        patch(
-            "src.reader.strategies.novnc_strategy._poll_once",
-            new=AsyncMock(return_value=(None, True)),
-        ),
+        patch("src.reader.strategies.novnc_strategy._poll_once", new=_unsettled_poll),
     ):
         task = asyncio.create_task(_monitor_for_cookies(flow))
-        await asyncio.sleep(0.2)
+        await asyncio.wait_for(polled.wait(), timeout=5.0)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -597,6 +626,8 @@ async def test_rejected_outcome_maps_to_blocked_timeout() -> None:
         "strategy_attempts_total", strategy="6-novnc-monitor", outcome="rejected", domain=domain
     )
     factory = _outcome_factory("https://outcome-rejected.com/", "<html><body>wall</body></html>")
+    flow = _make_flow("https://outcome-rejected.com/", "captcha")
+    clock = _FakeClock(flow.lease_started)
 
     # when
     with (
@@ -609,12 +640,42 @@ async def test_rejected_outcome_maps_to_blocked_timeout() -> None:
         patch("src.reader.strategies.novnc_strategy.assess", return_value=_wall_verdict()),
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_TIMEOUT_SECONDS", 0.05),
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_COOKIE_SYNC_POLL_SECONDS", 0.01),
+        clock.installed(),
     ):
-        await _monitor_for_cookies(_make_flow("https://outcome-rejected.com/", "captcha"))
+        await _monitor_for_cookies(flow)
 
     # then
     assert _delta("rejected", domain, before) == 1.0
     mock_clear.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_captcha_window_whose_time_ran_out_before_its_first_poll_records_timeout() -> None:
+    # given
+    domain = "outcome-unpolled.com"
+    timeout_before = _sample_value(
+        "strategy_attempts_total", strategy="6-novnc-monitor", outcome="timeout", domain=domain
+    )
+    rejected_before = _sample_value(
+        "strategy_attempts_total", strategy="6-novnc-monitor", outcome="rejected", domain=domain
+    )
+    factory = _outcome_factory("https://outcome-unpolled.com/", "<html><body>wall</body></html>")
+    flow = _make_flow("https://outcome-unpolled.com/", "captcha")
+    flow.lease_started = time.monotonic() - 61.0
+    poll = AsyncMock(return_value=(None, True))
+
+    # when
+    with (
+        patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=factory),
+        patch("src.reader.strategies.novnc_strategy.settings.NOVNC_TIMEOUT_SECONDS", 60),
+        patch("src.reader.strategies.novnc_strategy._poll_once", new=poll),
+    ):
+        await _monitor_for_cookies(flow)
+
+    # then
+    poll.assert_not_awaited()
+    assert _delta("rejected", domain, rejected_before) == 0.0
+    assert _delta("timeout", domain, timeout_before) == 1.0
 
 
 @pytest.mark.asyncio
@@ -625,6 +686,13 @@ async def test_cancelled_outcome_maps_to_cancelled_monitor() -> None:
         "strategy_attempts_total", strategy="6-novnc-monitor", outcome="cancelled", domain=domain
     )
     factory = _outcome_factory("https://outcome-cancelled.com/", "<html><body>wall</body></html>")
+    assessed = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _assessed_wall(*_args: Any, **_kwargs: Any) -> Any:
+        loop.call_soon_threadsafe(assessed.set)
+
+        return _wall_verdict()
 
     # when
     with (
@@ -634,12 +702,12 @@ async def test_cancelled_outcome_maps_to_cancelled_monitor() -> None:
             new=AsyncMock(),
         ),
         patch("src.reader.strategies.novnc_strategy.cookie_manager.clear_session") as mock_clear,
-        patch("src.reader.strategies.novnc_strategy.assess", return_value=_wall_verdict()),
+        patch("src.reader.strategies.novnc_strategy.assess", side_effect=_assessed_wall),
     ):
         task = asyncio.create_task(
             _monitor_for_cookies(_make_flow("https://outcome-cancelled.com/", "captcha"))
         )
-        await asyncio.sleep(0.2)
+        await asyncio.wait_for(assessed.wait(), timeout=5.0)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -829,12 +897,8 @@ async def test_monitor_never_sleeps_past_its_deadline() -> None:
     # given
     factory, _browser, _ctx, _page = _build_playwright_factory()
     flow = _make_flow("http://short-site.com", "captcha")
-    sleeps: list[float] = []
-    real_sleep = asyncio.sleep
-
-    async def recording_sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-        await real_sleep(0)
+    clock = _FakeClock(flow.lease_started)
+    flow.lease_started -= 59.5
 
     # when
     with (
@@ -842,14 +906,13 @@ async def test_monitor_never_sleeps_past_its_deadline() -> None:
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_TIMEOUT_SECONDS", 60),
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_COOKIE_SYNC_POLL_SECONDS", 5.0),
         patch("src.reader.strategies.novnc_strategy._poll_once", new=AsyncMock(return_value=(None, False))),
-        patch("src.reader.strategies.novnc_strategy.asyncio.sleep", side_effect=recording_sleep),
+        clock.installed(),
     ):
-        flow.lease_started = time.monotonic() - 59.5
         await asyncio.wait_for(_monitor_for_cookies(flow), timeout=5.0)
 
     # then
-    assert sleeps
-    assert all(seconds <= 0.5 for seconds in sleeps)
+    assert clock.sleeps
+    assert all(seconds <= 0.5 for seconds in clock.sleeps)
 
 
 # ---------------------------------------------------------------------------
@@ -935,6 +998,7 @@ async def test_a_window_whose_page_never_loaded_saves_nothing_and_does_not_resol
     page.content = AsyncMock(return_value=_READABLE_PAGE)
     flow = _make_flow(_LOADED_ADDRESS, intervention_type)
     finish = AsyncMock()
+    clock = _FakeClock(flow.lease_started)
 
     # when
     with (
@@ -949,10 +1013,12 @@ async def test_a_window_whose_page_never_loaded_saves_nothing_and_does_not_resol
             "src.reader.strategies.novnc_strategy.settings.NOVNC_COOKIE_SYNC_POLL_SECONDS",
             _SHORT_POLL_SECONDS,
         ),
+        clock.installed(),
     ):
         await _monitor_for_cookies(flow)
 
     # then
+    assert clock.sleeps
     save.assert_not_awaited()
     finish.assert_awaited_once_with(flow, "timeout")
 

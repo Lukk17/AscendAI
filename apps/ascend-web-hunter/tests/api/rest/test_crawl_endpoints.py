@@ -11,7 +11,7 @@ from httpx import AsyncClient
 from src.config.config import settings
 from src.crawl import job_service as job_service_module
 from src.crawl.job_service import job_service
-from src.crawl.models import DEFAULT_TENANT
+from src.tenant import DEFAULT_TENANT
 
 _TRACE_RE = re.compile(r"[0-9a-f]{32}")
 

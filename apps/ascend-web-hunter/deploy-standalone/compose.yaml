@@ -96,6 +96,48 @@ services:
         aliases:
           - redis
 
+  # ─── Bundled object store ───
+
+  floci:
+    image: floci/floci:2.4.0@sha256:5ee85db604c4aa74ac76e07ea5cc83086f37bb472bf3dbb97e34019e48efae9c
+    container_name: floci
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      - FLOCI_STORAGE_MODE=persistent
+      - FLOCI_STORAGE_PERSISTENT_PATH=/app/data
+      - FLOCI_SERVICES_UI_ENABLED=false
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+      - SYS_CHROOT
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - flocidata:/app/data
+    ports:
+      - "${FLOCI_HOST_PORT:-4566}:4566"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+    networks:
+      default:
+        aliases:
+          - floci
+
   # ─── Web search service ───
 
   ngrok-ascend-web-hunter:
@@ -203,10 +245,41 @@ services:
       - OCR_DELETE_DRAIN_SECONDS=${OCR_DELETE_DRAIN_SECONDS:-5}
       - AUDIO_SCRIBE_URL=${AUDIO_SCRIBE_URL:-}
       - READ_CACHE_PURGE_RECONNECT_SECONDS=${READ_CACHE_PURGE_RECONNECT_SECONDS:-5}
-      - OBJECT_STORE_S3_ENDPOINT=${OBJECT_STORE_S3_ENDPOINT:-http://host.docker.internal:4566}
+      - OBJECT_STORE_S3_ENDPOINT=${OBJECT_STORE_S3_ENDPOINT:-http://floci:4566}
       - OBJECT_STORE_S3_PUBLIC_ENDPOINT=${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-}
       - OBJECT_STORE_S3_ACCESS_KEY=${OBJECT_STORE_S3_ACCESS_KEY}
       - OBJECT_STORE_S3_SECRET_KEY=${OBJECT_STORE_S3_SECRET_KEY}
+      - ASCEND_MODULES=${ASCEND_MODULES:-web-download}
+      - DOWNLOAD_MAX_BYTES=${DOWNLOAD_MAX_BYTES:-104857600}
+      - DOWNLOAD_TIMEOUT_SECONDS=${DOWNLOAD_TIMEOUT_SECONDS:-300}
+      - DOWNLOAD_MAX_CONCURRENT=${DOWNLOAD_MAX_CONCURRENT:-2}
+      - DOWNLOAD_BUSY_RETRY_AFTER_SECONDS=${DOWNLOAD_BUSY_RETRY_AFTER_SECONDS:-10}
+      - RATE_LIMIT_DOWNLOAD=${RATE_LIMIT_DOWNLOAD:-60/minute}
+      - DOWNLOAD_LIST_DEFAULT_LIMIT=${DOWNLOAD_LIST_DEFAULT_LIMIT:-20}
+      - DOWNLOAD_LIST_MAX_LIMIT=${DOWNLOAD_LIST_MAX_LIMIT:-100}
+      - DOWNLOAD_FILE_NAME_MAX_LENGTH=${DOWNLOAD_FILE_NAME_MAX_LENGTH:-200}
+      - DOWNLOAD_ZIP_MAX_ENTRIES=${DOWNLOAD_ZIP_MAX_ENTRIES:-10000}
+      - DOWNLOAD_ZIP_MAX_ENTRY_BYTES=${DOWNLOAD_ZIP_MAX_ENTRY_BYTES:-419430400}
+      - DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES=${DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES:-8388608}
+      - DOWNLOAD_WATCHDOG_INTERVAL_SECONDS=${DOWNLOAD_WATCHDOG_INTERVAL_SECONDS:-0.5}
+      - DOWNLOAD_BUDGET_COUNTER_EXPIRY_DAYS=${DOWNLOAD_BUDGET_COUNTER_EXPIRY_DAYS:-40}
+      - DOWNLOAD_LINK_TTL_SECONDS=${DOWNLOAD_LINK_TTL_SECONDS:-86400}
+      - DOWNLOAD_TEMP_DIR=${DOWNLOAD_TEMP_DIR:-}
+      - DOWNLOAD_ALLOWED_FAMILIES=${DOWNLOAD_ALLOWED_FAMILIES:-pdf,image,archive,text,office}
+      - DOWNLOAD_S3_BUCKET=${DOWNLOAD_S3_BUCKET:-web-hunter-downloads}
+      - DOWNLOAD_KEPT_S3_BUCKET=${DOWNLOAD_KEPT_S3_BUCKET:-web-hunter-files}
+      - DOWNLOAD_SCAN_MODE=${DOWNLOAD_SCAN_MODE:-off}
+      - CLAMAV_HOST=${CLAMAV_HOST:-clamav}
+      - CLAMAV_PORT=${CLAMAV_PORT:-3310}
+      - CLAMAV_TIMEOUT_SECONDS=${CLAMAV_TIMEOUT_SECONDS:-60}
+      - DOWNLOAD_MONTHLY_BUDGET_BYTES=${DOWNLOAD_MONTHLY_BUDGET_BYTES:-10000000000}
+      - DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES=${DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES:-50000000000}
+      - DOWNLOAD_KEPT_MAX_BYTES=${DOWNLOAD_KEPT_MAX_BYTES:-10000000000}
+      - DOWNLOAD_BUDGET_TIME_ZONE=${DOWNLOAD_BUDGET_TIME_ZONE:-Europe/Warsaw}
+      - DOWNLOAD_RETENTION_SECONDS=${DOWNLOAD_RETENTION_SECONDS:-86400}
+      - DOWNLOAD_RETENTION_SWEEP_SECONDS=${DOWNLOAD_RETENTION_SWEEP_SECONDS:-900}
+      - DOWNLOAD_EXPIRY_RULE_DAYS=${DOWNLOAD_EXPIRY_RULE_DAYS:-2}
+      - DOWNLOAD_STORE_LOCK_SECONDS=${DOWNLOAD_STORE_LOCK_SECONDS:-300}
       - CRAWL_MAX_SEEDS=${CRAWL_MAX_SEEDS:-20}
       - CRAWL_MAX_PATTERNS=${CRAWL_MAX_PATTERNS:-50}
       - CRAWL_MAX_DEPTH=${CRAWL_MAX_DEPTH:-5}
@@ -262,6 +335,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      floci:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:${WEB_HUNTER_API_PORT:-7021}/health"]
       interval: 30s
@@ -289,3 +364,8 @@ volumes:
   # every challenge by hand. Unused only if you scale the redis service to
   # zero to use an external Redis instead.
   redisdata:
+  # Holds every object of the bundled Floci store (crawl results, downloads and
+  # kept files) across container restarts. `docker compose down -v` deletes it
+  # and with it every stored object. Unused only if you scale the floci service
+  # to zero to use an external S3 store instead.
+  flocidata:

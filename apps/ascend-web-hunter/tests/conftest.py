@@ -175,6 +175,30 @@ def stub_browser_tunnel(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def fresh_download_storage_status() -> Iterator[None]:
+    """Every test starts in a process that has not prepared the download buckets nor set their rule."""
+    from src.download.download_store import bucket_status, expiry_rule_status
+
+    bucket_status.ready = None
+    expiry_rule_status.applied = None
+    expiry_rule_status.error = None
+    yield
+    bucket_status.ready = None
+    expiry_rule_status.applied = None
+    expiry_rule_status.error = None
+
+
+@pytest.fixture(autouse=True)
+def fresh_advisory_probe_cache() -> Iterator[None]:
+    """Every test starts with no advisory probe result remembered from another test."""
+    from src.api.readiness import advisory_cache
+
+    advisory_cache.clear()
+    yield
+    advisory_cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def stub_crawl_result_expiry(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Keep every lifespan away from the real object store and hand back the real startup step."""
     from src.main import _ServiceLifespan

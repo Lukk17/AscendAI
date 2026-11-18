@@ -108,6 +108,43 @@ services:
         aliases:
           - redis
 
+  # ─── Optional malware scanner (profile: clamav) ───
+
+  clamav:
+    image: clamav/clamav:1.5.4@sha256:45fe5149fbee5a46509c9848ef20d0c354b7b2323c9369f285939a37cf33422a
+    container_name: clamav
+    restart: unless-stopped
+    logging: *default-logging
+    profiles:
+      - clamav
+    configs:
+      - source: clamd-conf
+        target: /etc/clamav/clamd.conf
+    volumes:
+      - clamavdb:/var/lib/clamav
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+      - /run/clamav:uid=100,gid=101,mode=0775
+      - /var/log/clamav:uid=100,gid=101,mode=1777
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 4g
+    cpus: 1.0
+    pids_limit: 128
+    networks:
+      clamav-scan:
+        aliases:
+          - clamav
+
   # ─── Web search service ───
 
   ngrok-ascend-web-hunter:
@@ -226,6 +263,37 @@ services:
       - OBJECT_STORE_S3_PUBLIC_ENDPOINT=${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}
       - OBJECT_STORE_S3_ACCESS_KEY=${OBJECT_STORE_S3_ACCESS_KEY:-admin}
       - OBJECT_STORE_S3_SECRET_KEY=${OBJECT_STORE_S3_SECRET_KEY:-password}
+      - ASCEND_MODULES=${COMPOSE_PROFILES:-}
+      - DOWNLOAD_MAX_BYTES=${DOWNLOAD_MAX_BYTES:-104857600}
+      - DOWNLOAD_TIMEOUT_SECONDS=${DOWNLOAD_TIMEOUT_SECONDS:-300}
+      - DOWNLOAD_MAX_CONCURRENT=${DOWNLOAD_MAX_CONCURRENT:-2}
+      - DOWNLOAD_BUSY_RETRY_AFTER_SECONDS=${DOWNLOAD_BUSY_RETRY_AFTER_SECONDS:-10}
+      - RATE_LIMIT_DOWNLOAD=${RATE_LIMIT_DOWNLOAD:-60/minute}
+      - DOWNLOAD_LIST_DEFAULT_LIMIT=${DOWNLOAD_LIST_DEFAULT_LIMIT:-20}
+      - DOWNLOAD_LIST_MAX_LIMIT=${DOWNLOAD_LIST_MAX_LIMIT:-100}
+      - DOWNLOAD_FILE_NAME_MAX_LENGTH=${DOWNLOAD_FILE_NAME_MAX_LENGTH:-200}
+      - DOWNLOAD_ZIP_MAX_ENTRIES=${DOWNLOAD_ZIP_MAX_ENTRIES:-10000}
+      - DOWNLOAD_ZIP_MAX_ENTRY_BYTES=${DOWNLOAD_ZIP_MAX_ENTRY_BYTES:-419430400}
+      - DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES=${DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES:-8388608}
+      - DOWNLOAD_WATCHDOG_INTERVAL_SECONDS=${DOWNLOAD_WATCHDOG_INTERVAL_SECONDS:-0.5}
+      - DOWNLOAD_BUDGET_COUNTER_EXPIRY_DAYS=${DOWNLOAD_BUDGET_COUNTER_EXPIRY_DAYS:-40}
+      - DOWNLOAD_LINK_TTL_SECONDS=${DOWNLOAD_LINK_TTL_SECONDS:-86400}
+      - DOWNLOAD_TEMP_DIR=${DOWNLOAD_TEMP_DIR:-}
+      - DOWNLOAD_ALLOWED_FAMILIES=${DOWNLOAD_ALLOWED_FAMILIES:-pdf,image,archive,text,office}
+      - DOWNLOAD_S3_BUCKET=${DOWNLOAD_S3_BUCKET:-web-hunter-downloads}
+      - DOWNLOAD_KEPT_S3_BUCKET=${DOWNLOAD_KEPT_S3_BUCKET:-web-hunter-files}
+      - DOWNLOAD_SCAN_MODE=${DOWNLOAD_SCAN_MODE:-off}
+      - CLAMAV_HOST=${CLAMAV_HOST:-clamav}
+      - CLAMAV_PORT=${CLAMAV_PORT:-3310}
+      - CLAMAV_TIMEOUT_SECONDS=${CLAMAV_TIMEOUT_SECONDS:-60}
+      - DOWNLOAD_MONTHLY_BUDGET_BYTES=${DOWNLOAD_MONTHLY_BUDGET_BYTES:-10000000000}
+      - DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES=${DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES:-50000000000}
+      - DOWNLOAD_KEPT_MAX_BYTES=${DOWNLOAD_KEPT_MAX_BYTES:-10000000000}
+      - DOWNLOAD_BUDGET_TIME_ZONE=${DOWNLOAD_BUDGET_TIME_ZONE:-Europe/Warsaw}
+      - DOWNLOAD_RETENTION_SECONDS=${DOWNLOAD_RETENTION_SECONDS:-86400}
+      - DOWNLOAD_RETENTION_SWEEP_SECONDS=${DOWNLOAD_RETENTION_SWEEP_SECONDS:-900}
+      - DOWNLOAD_EXPIRY_RULE_DAYS=${DOWNLOAD_EXPIRY_RULE_DAYS:-2}
+      - DOWNLOAD_STORE_LOCK_SECONDS=${DOWNLOAD_STORE_LOCK_SECONDS:-300}
       - CRAWL_MAX_SEEDS=${CRAWL_MAX_SEEDS:-20}
       - CRAWL_MAX_PATTERNS=${CRAWL_MAX_PATTERNS:-50}
       - CRAWL_MAX_DEPTH=${CRAWL_MAX_DEPTH:-5}
@@ -300,3 +368,24 @@ services:
       default:
         aliases:
           - ascend-web-hunter
+      clamav-scan: {}
+
+networks:
+  clamav-scan: {}
+
+configs:
+  clamd-conf:
+    content: |
+      LogFile /var/log/clamav/clamd.log
+      LogTime yes
+      LocalSocket /tmp/clamd.sock
+      TCPSocket 3310
+      User clamav
+      StreamMaxLength ${DOWNLOAD_MAX_BYTES:-104857600}
+      MaxFileSize ${DOWNLOAD_ZIP_MAX_ENTRY_BYTES:-419430400}
+      AlertExceedsMax yes
+      AlertEncrypted yes
+      AlertEncryptedArchive yes
+
+volumes:
+  clamavdb:

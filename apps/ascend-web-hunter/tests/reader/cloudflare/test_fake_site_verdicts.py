@@ -7,7 +7,9 @@ content pages do not. A page that flips to the other verdict fails here
 before any container starts.
 """
 
+import importlib.util
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 import trafilatura
@@ -158,3 +160,30 @@ def test_wall_oversized_marker_sits_inside_the_scanned_prefix() -> None:
     assert len(html.encode("utf-8")) > limit
     assert html.index("www.google.com/recaptcha/api.js") < limit
     assert verdict.wall
+
+
+def _fake_site_app() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("fake_site_app", _PAGES_DIR.parent / "app.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_download_paths_answer_the_wall_page() -> None:
+    # given
+    app = _fake_site_app()
+
+    # when
+    served: dict[str, str] = {
+        app.WALLED_FILE_PATH: app.PAGES[app.WALLED_FILE_PATH],
+        app.GATE_PATH: app.gate_wall_page(app.PAGES["/turnstile-wall"]),
+    }
+
+    # then
+    assert served[app.WALLED_FILE_PATH] == _html("turnstile-wall.html")
+    assert app.GATE_BUTTON in served[app.GATE_PATH]
+    for path, html in served.items():
+        verdict = assess(200, html, {})
+        assert verdict.wall, f"{path} must score a wall, got score {verdict.score}"

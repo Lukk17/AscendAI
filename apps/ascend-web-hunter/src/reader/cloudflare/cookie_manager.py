@@ -5,14 +5,14 @@ from typing import Any, TypeGuard
 from urllib.parse import urlparse
 
 import redis.asyncio as redis
-import tldextract
 
 from src.config.config import settings
 from src.observability.metrics import REDIS_OPS_TOTAL
+from src.session.site import registrable_site
+from src.session.stored_cookies import StoredCookies
+from src.session.tenant_sessions import stored_sessions_allowed
 
 logger = logging.getLogger(__name__)
-
-_TLD_EXTRACT = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
 
 PRODUCED_BY_PLAYWRIGHT = "4-playwright_stealth"
 PRODUCED_BY_PATCHRIGHT = "4a-patchright"
@@ -120,11 +120,6 @@ def _merge_storage_states(
     return {"cookies": cookies, "origins": origins}
 
 
-def _extract_flat_cookies(storage_state: dict[str, Any]) -> dict[str, str]:
-    """Return a name→value dict from a storage_state for use in HTTP headers."""
-    return {c["name"]: c["value"] for c in storage_state.get("cookies", []) if "name" in c and "value" in c}
-
-
 def _cookie_identity(cookie: dict[str, Any]) -> tuple[str, str, str]:
     """Name, domain and path: what makes two Playwright cookies the same cookie."""
     return (
@@ -184,7 +179,7 @@ class CookieManager:
 
     @staticmethod
     def registrable_domain(url: str) -> str:
-        """Return the registrable domain a session record for *url* is keyed by."""
+        """Return the site a session record for *url* is keyed by, private suffixes included."""
         parsed = urlparse(url)
         if not parsed.netloc:
             parsed = urlparse(f"//{url}", scheme="http")
@@ -192,11 +187,7 @@ class CookieManager:
         if not host:
             return ""
 
-        extracted = _TLD_EXTRACT(host)
-        if extracted.domain and extracted.suffix:
-            return f"{extracted.domain}.{extracted.suffix}"
-
-        return host
+        return registrable_site(host) or host
 
     @staticmethod
     def _redis_key(domain: str, profile: str) -> str:
@@ -320,17 +311,17 @@ class CookieManager:
 
         return None
 
-    async def get_flat_cookies(
+    async def get_stored_cookies(
         self,
         url: str,
         profile: str | None = None,
-    ) -> dict[str, str]:
-        """Return a name→value cookie dict suitable for HTTP request headers."""
+    ) -> StoredCookies:
+        """Return the stored cookies of the site of *url* with their domain, path and secure flag."""
         state = await self.get_storage_state(url, profile)
         if state is None:
-            return {}
+            return StoredCookies()
 
-        return _extract_flat_cookies(state)
+        return StoredCookies.from_storage_state(state)
 
     async def get_user_agent(
         self,
@@ -559,7 +550,7 @@ class CookieManager:
             {
                 "name": name,
                 "value": value,
-                "domain": self.registrable_domain(url),
+                "domain": f".{self.registrable_domain(url)}",
                 "path": "/",
                 "expires": -1,
                 "httpOnly": False,
@@ -570,29 +561,6 @@ class CookieManager:
         ]
         storage_state: dict[str, Any] = {"cookies": playwright_cookies, "origins": []}
         await self.save_storage_state(url, storage_state, user_agent, profile, produced_by)
-
-    # ---------------------------------------------------------------------------
-    # Backward compat alias used by the old get_session_data callers
-    # ---------------------------------------------------------------------------
-    async def get_session_data(
-        self,
-        url: str,
-        profile: str | None = None,
-    ) -> dict[str, Any] | None:
-        """Legacy: return {cookies: dict, user_agent: str} or None.
-
-        Kept so existing tests pass; new callers should use get_storage_state().
-        """
-        state = await self.get_storage_state(url, profile)
-        if state is None:
-            return None
-
-        ua = await self.get_user_agent(url, profile)
-
-        return {
-            "cookies": _extract_flat_cookies(state),
-            "user_agent": ua or "",
-        }
 
     async def save_session_data(
         self,
@@ -615,6 +583,8 @@ class CookieManager:
         and the in-memory fallback. Idempotent: returns whether a record
         existed, but deleting an absent record is not an error.
         """
+        if not stored_sessions_allowed():
+            return False
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
         memory_key = self._memory_key(domain, effective_profile)
@@ -641,6 +611,8 @@ class CookieManager:
         domain: str,
         profile: str,
     ) -> dict[str, Any] | None:
+        if not stored_sessions_allowed():
+            return None
         if self.redis_client:
             try:
                 raw = await self.redis_client.get(self._redis_key(domain, profile))
@@ -662,6 +634,13 @@ class CookieManager:
         profile: str,
         record: dict[str, Any],
     ) -> None:
+        if not stored_sessions_allowed():
+            logger.info(
+                "[CookieManager] Saved no session for %s: stored sessions serve the tenant default only",
+                domain,
+            )
+
+            return
         if self.redis_client:
             try:
                 await self.redis_client.set(

@@ -92,6 +92,7 @@ class CamoufoxStrategy(BaseStrategy):
             },
             "permissions": ["geolocation"],
             "service_workers": "block",
+            "accept_downloads": False,
         }
         if stored_state is not None:
             context_kwargs["storage_state"] = stored_state

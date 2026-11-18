@@ -9,9 +9,7 @@ from src.config.config import settings
 from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.web_reader import OutputFormat
 from src.session.profile import InvalidProfileError, Profile, SeedUrl
-
-DEFAULT_TENANT: Final[str] = "default"
-TENANT_PATTERN: Final[str] = r"^[a-z0-9-]{1,64}$"
+from src.tenant import TENANT_PATTERN
 
 UNREADABLE_RECORD_ERRORS: Final[tuple[type[Exception], ...]] = (ValueError, InvalidProfileError)
 
@@ -22,13 +20,6 @@ class JobNotFoundError(Exception):
     def __init__(self, job_id: str):
         self.job_id = job_id
         self.message = f"Crawl job {job_id} was not found."
-        super().__init__(self.message)
-
-
-class InvalidTenantError(ValueError):
-    def __init__(self, tenant: str):
-        self.tenant = tenant
-        self.message = f"Tenant {tenant!r} is not a value of [a-z0-9-] with 1 to 64 characters."
         super().__init__(self.message)
 
 

@@ -6,11 +6,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.reader.strategies import curl_cffi_fetcher as fetcher
+from src.session.stored_cookies import StoredCookies
 
 
 class _NoCookies:
-    async def get_flat_cookies(self, _url: str, _profile: str | None) -> dict[str, str]:
-        return {}
+    async def get_stored_cookies(self, _url: str, _profile: str | None) -> StoredCookies:
+        return StoredCookies()
 
     async def get_user_agent(self, _url: str, _profile: str | None) -> None:
         return None

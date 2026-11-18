@@ -23,6 +23,7 @@ from src.crawl.worker import Worker, seed_domains
 from src.reader.extraction import extract_structured, extract_tables
 from src.reader.strategies.base_strategy import FetchedHtml
 from src.reader.web_reader import TIER_ORDER, OutputFormat, PageResult, TierName, WebReader, _cache_key
+from src.session.tenant_sessions import stored_sessions_allowed
 
 NOW = 1_000_000
 
@@ -46,6 +47,7 @@ class FakeReader(WebReader):
         self.headers: dict[str, dict[str, str]] = {}
         self.calls: list[str] = []
         self.cache_uses: list[bool] = []
+        self.sessions_allowed: list[bool] = []
 
     def page_result(self, url: str, answer: dict[str, Any]) -> PageResult:
         return PageResult(answer, FetchedHtml(str(answer.get("content", "")), self.headers.get(url, {})))
@@ -64,6 +66,7 @@ class FakeReader(WebReader):
     ) -> PageResult:
         self.calls.append(url)
         self.cache_uses.append(use_read_cache)
+        self.sessions_allowed.append(stored_sessions_allowed())
         if url in self.pages:
             return self.page_result(url, self.pages[url])
         return self.page_result(url, {"content": f"content of {url}", "links": {}, "status": "success"})
@@ -82,6 +85,7 @@ class FakeReader(WebReader):
     ) -> PageResult:
         self.calls.append(f"read:{url}")
         self.cache_uses.append(use_read_cache)
+        self.sessions_allowed.append(stored_sessions_allowed())
         return self.page_result(url, {"content": f"formatted {url}", "status": "success", "mode": "test"})
 
 
@@ -250,6 +254,24 @@ async def test_full_job_reaches_succeeded_and_writes_index_once(
     assert [key async for key in redis.scan_iter(match="crawl_queue:*")] == []
     assert [key async for key in redis.scan_iter(match="crawl_seen:*")] == []
     assert await worker._frontier.list_runnable() == []
+
+
+@pytest.mark.parametrize(("tenant", "allowed"), [("default", True), ("e2e-dl-b", False)])
+async def test_the_pages_of_a_job_use_stored_sessions_only_for_the_tenant_default(
+    worker: WorkerHarness, redis: FakeRedis, reader: FakeReader, tenant: str, allowed: bool
+) -> None:
+    # given
+    svc = CrawlJobService()
+    svc._client = redis
+    with patch("src.crawl.job_service.check_fetch_uri", new=_allow_guard):
+        await svc.submit_job(tenant, _req())
+
+    # when
+    await _drain(worker)
+
+    # then
+    assert reader.sessions_allowed == [allowed]
+    assert stored_sessions_allowed() is True
 
 
 async def test_discovered_private_link_dropped_and_counted(

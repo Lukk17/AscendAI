@@ -34,6 +34,7 @@ from src.storage.object_store import ObjectStore
 logger = logging.getLogger(__name__)
 
 RESULT_KEY_ROOT = "tenant/"
+RESULT_EXPIRY_RULE_ID = "ascend-web-hunter-retention"
 SECONDS_PER_DAY = 86400
 
 
@@ -122,7 +123,9 @@ class ResultStore:
             return
         try:
             await self._objects.ensure_bucket(self.bucket)
-            await self._objects.set_expiry(self.bucket, RESULT_KEY_ROOT, retention_days())
+            await self._objects.set_expiry(
+                self.bucket, RESULT_KEY_ROOT, retention_days(), RESULT_EXPIRY_RULE_ID
+            )
         except (ClientError, BotoCoreError) as exc:
             logger.warning(
                 "crawl: result expiry rule for bucket %s was not set, results will not expire: %s",

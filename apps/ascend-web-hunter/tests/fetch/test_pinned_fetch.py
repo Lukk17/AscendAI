@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -9,11 +10,14 @@ from curl_cffi import CurlOpt
 from src.fetch import pinned_fetch
 from src.fetch.pinned_fetch import (
     cookies_stay_on_site,
+    curl_cookies,
     leave_bodies_undecoded,
     make_send_hop,
     stopping_hops,
 )
 from src.reader.cloudflare.cookie_manager import CookieManager
+from src.session.stored_cookies import StoredCookie, StoredCookies
+from tests.stored_cookie_values import site_cookies
 
 
 class _Answer:
@@ -148,12 +152,21 @@ def test_cookies_stay_on_one_owner_of_a_private_suffix(first_url: str, hop_url: 
     assert check(hop_url) is allowed
 
 
-def test_the_session_key_domain_still_ignores_the_private_suffix_list() -> None:
+@pytest.mark.parametrize(
+    ("url", "key"),
+    [
+        ("https://foo.github.io/a", "foo.github.io"),
+        ("https://victim.github.io/", "victim.github.io"),
+        ("https://attacker.github.io/", "attacker.github.io"),
+        ("https://login.example.com/a", "example.com"),
+    ],
+)
+def test_the_session_key_domain_counts_the_private_suffix_list(url: str, key: str) -> None:
     # when
-    domain = CookieManager.registrable_domain("https://foo.github.io/a")
+    domain = CookieManager.registrable_domain(url)
 
     # then
-    assert domain == "github.io"
+    assert domain == key
 
 
 class _HopSession:
@@ -163,15 +176,24 @@ class _HopSession:
         self.sent: list[dict[str, str]] = []
 
     async def get(self, _url: str, **kwargs: Any) -> Any:
-        self.sent.append(kwargs["cookies"])
+        self.sent.append(dict(kwargs["cookies"]))
         return MagicMock(status_code=200, headers={})
+
+
+_LOGIN_COOKIES = StoredCookies(
+    (
+        StoredCookie("login", "host-only", "login.example.com", host_only=True),
+        StoredCookie("sid", "secure-domain", "example.com", host_only=False, secure=True),
+        StoredCookie("lang", "files-path", "example.com", host_only=False, path="/files"),
+    )
+)
 
 
 @pytest.mark.asyncio
 async def test_a_hop_the_check_allows_carries_the_cookies_and_keeps_the_session_jar() -> None:
     # given
     session = _HopSession()
-    send_hop = make_send_hop(session, {}, {"sid": "s1"}, 5.0, {}, lambda _url: True)
+    send_hop = make_send_hop(session, {}, site_cookies({"sid": "s1"}), 5.0, {}, lambda _url: True)
 
     # when
     await send_hop(_target("https://example.com/a"))
@@ -182,10 +204,76 @@ async def test_a_hop_the_check_allows_carries_the_cookies_and_keeps_the_session_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "sent"),
+    [
+        ("https://login.example.com/account", {"login": "host-only", "sid": "secure-domain"}),
+        ("https://files.example.com/files/a.pdf", {"sid": "secure-domain", "lang": "files-path"}),
+        ("https://files.example.com/other/a.pdf", {"sid": "secure-domain"}),
+        ("http://files.example.com/files/a.pdf", {"lang": "files-path"}),
+    ],
+)
+async def test_each_hop_carries_only_the_stored_cookies_its_address_matches(
+    url: str, sent: dict[str, str]
+) -> None:
+    # given
+    session = _HopSession()
+    send_hop = make_send_hop(session, {}, _LOGIN_COOKIES, 5.0, {}, lambda _url: True)
+
+    # when
+    await send_hop(_target(url))
+
+    # then
+    assert session.sent == [sent]
+
+
+@pytest.mark.asyncio
+async def test_the_cookies_are_matched_again_on_every_redirect_hop() -> None:
+    # given
+    session = _HopSession()
+    send_hop = make_send_hop(session, {}, _LOGIN_COOKIES, 5.0, {}, lambda _url: True)
+
+    # when
+    await send_hop(_target("https://login.example.com/start"))
+    await send_hop(_target("https://files.example.com/files/a.pdf"))
+
+    # then
+    assert session.sent == [
+        {"login": "host-only", "sid": "secure-domain"},
+        {"sid": "secure-domain", "lang": "files-path"},
+    ]
+
+
+def test_the_curl_jar_keeps_the_domain_path_and_secure_flag_of_each_cookie() -> None:
+    # when
+    jar = curl_cookies(_LOGIN_COOKIES.cookies, "login.example.com")
+
+    # then
+    assert [(c.name, c.domain, c.domain_specified, c.path, c.secure) for c in jar.jar] == [
+        ("login", "login.example.com", False, "/", False),
+        ("sid", ".example.com", True, "/", True),
+        ("lang", ".example.com", True, "/files", False),
+    ]
+
+
+@pytest.mark.parametrize("host", ["localhost", "e2e-fake-site", "files.example.com"])
+def test_a_host_only_cookie_reaches_libcurl_bound_to_the_exact_hop_host(host: str) -> None:
+    # given
+    cookie = StoredCookie("sid", "v", host, host_only=True)
+    request = SimpleNamespace(url=f"http://{host}:8080/a", headers={})
+
+    # when
+    morsels = curl_cookies((cookie,), host).get_cookies_for_curl(request)
+
+    # then
+    assert [(m.hostname, m.subdomains) for m in morsels] == [(host, False)]
+
+
+@pytest.mark.asyncio
 async def test_a_hop_the_check_refuses_gets_no_cookies_and_the_session_jar_is_cleared() -> None:
     # given
     session = _HopSession()
-    send_hop = make_send_hop(session, {}, {"sid": "s1"}, 5.0, {}, lambda _url: False)
+    send_hop = make_send_hop(session, {}, site_cookies({"sid": "s1"}), 5.0, {}, lambda _url: False)
 
     # when
     await send_hop(_target("https://other.example.org/b"))
@@ -199,7 +287,7 @@ async def test_a_hop_the_check_refuses_gets_no_cookies_and_the_session_jar_is_cl
 async def test_a_hop_without_stored_cookies_leaves_the_session_jar_alone() -> None:
     # given
     session = _HopSession()
-    send_hop = make_send_hop(session, {}, {}, 5.0, {}, lambda _url: False)
+    send_hop = make_send_hop(session, {}, StoredCookies(), 5.0, {}, lambda _url: False)
 
     # when
     await send_hop(_target("https://other.example.org/b"))

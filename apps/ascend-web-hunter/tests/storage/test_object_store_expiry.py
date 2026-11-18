@@ -6,7 +6,8 @@ import pytest
 from botocore.exceptions import ClientError
 from botocore.stub import Stubber
 
-from src.storage.object_store import EXPIRY_RULE_ID, ObjectStore
+from src.crawl.result_store import RESULT_EXPIRY_RULE_ID as EXPIRY_RULE_ID
+from src.storage.object_store import ObjectStore
 
 
 def _store() -> tuple[ObjectStore, Stubber]:
@@ -54,7 +55,7 @@ async def test_set_expiry_on_a_bucket_without_lifecycle_puts_one_prefix_rule_in_
     )
 
     # when
-    await store.set_expiry("crawls", "tenant/", 7)
+    await store.set_expiry("crawls", "tenant/", 7, EXPIRY_RULE_ID)
 
     # then the store received exactly that rule
     stubber.assert_no_pending_responses()
@@ -82,7 +83,7 @@ async def test_set_expiry_keeps_other_rules_and_replaces_its_own_by_id() -> None
     )
 
     # when
-    await store.set_expiry("crawls", "tenant/", 7)
+    await store.set_expiry("crawls", "tenant/", 7, EXPIRY_RULE_ID)
 
     # then the operator rule and the bucket setting survive and the service rule carries the new days
     stubber.assert_no_pending_responses()
@@ -95,7 +96,7 @@ async def test_set_expiry_raises_a_refused_read() -> None:
 
     # when / then the refusal reaches the caller and nothing is written
     with pytest.raises(ClientError, match="AccessDenied"):
-        await store.set_expiry("crawls", "tenant/", 7)
+        await store.set_expiry("crawls", "tenant/", 7, EXPIRY_RULE_ID)
     stubber.assert_no_pending_responses()
 
 
@@ -107,4 +108,4 @@ async def test_set_expiry_raises_a_refused_write() -> None:
 
     # when / then the refusal reaches the caller
     with pytest.raises(ClientError, match="AccessDenied"):
-        await store.set_expiry("crawls", "tenant/", 7)
+        await store.set_expiry("crawls", "tenant/", 7, EXPIRY_RULE_ID)

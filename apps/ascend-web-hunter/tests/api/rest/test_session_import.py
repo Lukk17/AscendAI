@@ -8,6 +8,7 @@ from httpx import AsyncClient
 from src.config.config import settings
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, PRODUCED_BY_LOGIN_SEED
 from src.session.session_manager import SessionManager
+from tests.stored_cookie_values import cookie_values
 
 _URL = "https://www.example.net/page"
 _STORAGE = {
@@ -603,8 +604,36 @@ async def test_import_replaces_a_stored_login(client: AsyncClient) -> None:
 
     # then
     assert resp.status_code == 200
-    flat = await cookie_manager.get_flat_cookies(_URL, "e2e")
+    flat = cookie_values(await cookie_manager.get_stored_cookies(_URL, "e2e"))
     assert flat == {"sessionid": "canary-auth-1", "cf_clearance": "canary-waf-1"}
+
+
+@pytest.mark.asyncio
+async def test_import_under_a_private_suffix_keeps_only_the_cookies_of_its_own_owner(
+    client: AsyncClient,
+) -> None:
+    # given
+    alice = {"name": "sessionid", "value": "alice-login", "domain": ".alice.github.io", "path": "/"}
+    bob = {"name": "sessionid", "value": "bob-login", "domain": ".bob.github.io", "path": "/"}
+    payload = _payload(
+        url="https://alice.github.io/repo", storage_state={"cookies": [alice, bob], "origins": []}
+    )
+
+    # when
+    with (
+        patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save,
+        patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0) as mock_purge,
+    ):
+        resp = await client.post("/api/v2/web/session/import", json=payload)
+
+    # then
+    assert (resp.status_code, resp.json()["domain"], resp.json()["dropped_cookies"]) == (
+        200,
+        "alice.github.io",
+        1,
+    )
+    assert [cookie["value"] for cookie in mock_save.call_args.args[1]["cookies"]] == ["alice-login"]
+    mock_purge.assert_called_once_with("alice.github.io")
 
 
 def test_endpoints_use_the_one_shared_fetch_policy() -> None:

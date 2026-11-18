@@ -193,15 +193,44 @@ async def test_ensure_bucket_other_error_raises() -> None:
         await store.ensure_bucket("b")
 
 
-async def test_presign_get() -> None:
+@pytest.mark.parametrize("code", ["BucketAlreadyOwnedByYou", "BucketAlreadyExists"])
+async def test_ensure_bucket_created_first_by_another_instance_is_success(code: str) -> None:
     # given
+    store, stubber = _store()
+    stubber.add_client_error("head_bucket", "NotFound", "gone", 404)
+    stubber.add_client_error("create_bucket", code, "taken", 409)
+
+    # when
+    await store.ensure_bucket("b")
+
+    # then
+    stubber.assert_no_pending_responses()
+
+
+async def test_ensure_bucket_other_create_error_raises() -> None:
+    # given
+    store, stubber = _store()
+    stubber.add_client_error("head_bucket", "NotFound", "gone", 404)
+    stubber.add_client_error("create_bucket", "AccessDenied", "denied", 403)
+
+    # when / then
+    with pytest.raises(ClientError, match="AccessDenied"):
+        await store.ensure_bucket("b")
+
+
+def test_presign_get(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    from src.config.config import settings
+
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_ACCESS_KEY", _ACCESS_KEY)
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_SECRET_KEY", _SECRET_KEY)
     store, stubber = _store()
 
     # when
-    url = await store.presign_get("b", "k")
+    url = store.presign_get("b", "k", 3600)
 
     # then a URL for the key is returned
-    assert url.startswith("https://")
+    assert url.startswith("http://")
     assert "k" in url
 
 

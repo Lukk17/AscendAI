@@ -86,6 +86,7 @@ class PlaywrightStrategy(BaseStrategy):
             "geolocation": fp.geolocation,
             "permissions": ["geolocation"],
             "service_workers": "block",
+            "accept_downloads": False,
         }
         if stored_state is not None:
             kwargs["storage_state"] = stored_state
