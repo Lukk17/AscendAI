@@ -18,6 +18,12 @@ is refused like any value outside the allowed set, and no tier runs. No
 future tier takes the name or the number 3. The rest of this record is
 unchanged. See [ADR-018](ADR-018-flaresolverr-tier-removed.md).
 
+## Amendment, 2026-11-18 (routing no longer reads the producer)
+
+D3 and the Positive consequences below speak of producer routing. Routing now reads only whether a session is stored,
+never who produced it, so `tier` outranks `heavy_mode` and a stored session. The rest of this record is unchanged. See
+the 2026-11-18 amendment of [ADR-010](ADR-010-producer-aware-session-replay.md).
+
 ## Context
 
 ADR-001 fixed the escalation order at six tiers and rejected a caller-selectable strategy under its Alternative 3,

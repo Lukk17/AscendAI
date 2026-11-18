@@ -317,7 +317,9 @@ async def test_a_completed_login_is_saved_once_under_its_site_and_profile() -> N
     assert save.await_count == 1
     assert await _stored_cookies(url, "work") == {"csrf": "c1", "session": "s1"}
     assert await _stored_cookies(url, "default") == {}
-    assert await cookie_manager.get_stored_session_producer(url, "work") == PRODUCED_BY_NOVNC
+    record = await cookie_manager._load_record(cookie_manager.registrable_domain(url), "work")
+    assert record is not None
+    assert record["auth"]["produced_by"] == PRODUCED_BY_NOVNC
     assert scripted.browser.close.await_count == 1
 
 

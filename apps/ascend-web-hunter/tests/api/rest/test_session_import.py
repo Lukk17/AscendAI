@@ -6,7 +6,7 @@ import pytest
 from httpx import AsyncClient
 
 from src.config.config import settings
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, PRODUCED_BY_LOGIN_SEED
+from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT
 from src.session.session_manager import SessionManager
 from tests.stored_cookie_values import cookie_values
 
@@ -416,39 +416,6 @@ async def test_import_no_cookie_for_domain_answers_no_cookies_for_domain(
     _assert_problem(resp.json(), "no_cookies_for_domain")
     mock_save.assert_not_awaited()
     mock_purge.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_imported_record_replays_like_login_seed() -> None:
-    # given
-    from src.reader.web_reader import WebReader
-
-    reader = WebReader()
-    stored = {"cookies": [{"name": "sessionid", "value": "x"}], "origins": []}
-
-    async def _strategy_keys(producer: str) -> list[str]:
-        with (
-            patch(
-                "src.reader.web_reader.cookie_manager.get_storage_state",
-                new=AsyncMock(return_value=stored),
-            ),
-            patch(
-                "src.reader.web_reader.cookie_manager.get_stored_session_producer",
-                new=AsyncMock(return_value=producer),
-            ),
-        ):
-            strategies = await reader._select_strategies("https://www.example.net/", False, None, None)
-
-            return list(strategies)
-
-    # when
-    import_keys = await _strategy_keys(PRODUCED_BY_IMPORT)
-    seed_keys = await _strategy_keys(PRODUCED_BY_LOGIN_SEED)
-
-    # then
-    assert PRODUCED_BY_IMPORT == "import"
-    assert import_keys == seed_keys
-    assert import_keys
 
 
 @pytest.mark.asyncio

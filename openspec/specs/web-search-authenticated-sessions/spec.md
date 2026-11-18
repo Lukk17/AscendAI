@@ -180,8 +180,8 @@ the stored session for a domain and profile and purges that domain's cached read
 operation, an optional `profile` field, an optional `output_format` field, and an optional starting `tier` field.
 
 `output_format` SHALL accept `text` or `structured` and SHALL default to `text`. `tier` SHALL accept one of the
-named strategy tiers and SHALL be unset by default, in which case `heavy_mode` and the producer of the stored
-session decide where the chain starts, unchanged. Both fields SHALL be part of the read cache key.
+named strategy tiers and SHALL be unset by default, in which case `heavy_mode` and a stored session decide where
+the chain starts, unchanged. Both fields SHALL be part of the read cache key.
 
 The window result behind `last_window` SHALL be read from shared storage, so `last_window` is null once its record
 there was deleted. The copy kept in the process SHALL be read only when shared storage is not configured or its read
@@ -314,11 +314,17 @@ ascend-web-hunter SHALL expose `POST /api/v2/web/session/import` accepting `url`
 - **WHEN** a caller imports with profile `../work`
 - **THEN** the answer is `400` with code `invalid_profile`
 
-### Requirement: A stored session is replayed by the browser family that earned it
+### Requirement: A stored session of any producer starts the read at the browser tiers
 
-The store SHALL record which tier produced a session, and the orchestrator SHALL use that producer to choose where the chain restarts. A session produced by a browser tier SHALL send the read to the browser tiers, and SHALL be replayed only by a tier of the same browser family.
+When a session is stored for the target domain and profile, the URL is no known login redirect, and the caller sent no `tier`, the orchestrator SHALL start the chain at the first browser tier, `4-playwright_stealth`, whatever tier produced the session. The orchestrator SHALL NOT read the producer to choose where the chain starts, and every browser tier SHALL replay the stored session, whatever browser family earned it. The store SHALL still record the producer on every save, in the auth entry and in the WAF entry. Of the producers, only `import` and `login-seed` SHALL mark the auth entry a login on their own.
 
-#### Scenario: Stored login captured by a browser
+#### Scenario: Stored session captured by a browser
 
 - **WHEN** a read targets a domain whose stored session was produced by a browser tier
-- **THEN** the read starts at the browser tiers
+- **THEN** the read starts at `4-playwright_stealth`
+
+#### Scenario: Stored session from an import
+
+- **WHEN** a read targets a domain whose stored session was imported through the REST API
+- **THEN** the read starts at `4-playwright_stealth`
+- **AND** the stored auth entry counts as a valid login while its auth TTL lasts

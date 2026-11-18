@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC
 from src.reader.web_reader import NOVNC_STRATEGY_NAME, WebReader, _cache_key
 
 _URL = "https://example.com/article"
@@ -69,16 +68,16 @@ async def test_an_explicit_tier_outranks_heavy_mode() -> None:
 
 
 @pytest.mark.asyncio
-async def test_an_explicit_tier_outranks_the_producer_routing() -> None:
+async def test_an_explicit_tier_outranks_the_stored_session_routing() -> None:
     # when
     with patch(
-        "src.reader.web_reader.cookie_manager.get_stored_session_producer",
-        new=AsyncMock(return_value=PRODUCED_BY_NOVNC),
+        "src.reader.web_reader.cookie_manager.get_storage_state",
+        new=AsyncMock(return_value={"cookies": [{"name": "cf_clearance", "value": "x"}], "origins": []}),
     ):
-        selected = await WebReader()._select_strategies(_URL, heavy_mode=False, tier="4-playwright_stealth")
+        selected = await WebReader()._select_strategies(_URL, heavy_mode=False, tier="1-beautifulsoup")
 
     # then
-    assert list(selected) == _ALL_TIERS[2:]
+    assert list(selected) == _ALL_TIERS
 
 
 @pytest.mark.asyncio

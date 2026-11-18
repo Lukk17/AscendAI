@@ -40,6 +40,12 @@ connects through the pinned tunnel of `src/reader/pinned_tunnel.py`, the only wa
 site. The human NoVNC window launches Patchright, like the `4a-patchright` tier. The full decision and its measurements
 are the 2026-11-09 amendment of [ADR-012](ADR-012-connect-time-address-pinning.md).
 
+## Amendment, 2026-11-18 (routing no longer reads the producer)
+
+D3 says a stored session's producer outranks the memory. Routing now reads only whether a session is stored, never
+who produced it, so a caller `tier` and a stored session outrank the memory. The rest of this record is unchanged. See
+the 2026-11-18 amendment of [ADR-010](ADR-010-producer-aware-session-replay.md).
+
 ## Context
 
 The ladder of [ADR-001](ADR-001-multi-tier-extraction-strategy.md) climbs from cheap static tiers to a

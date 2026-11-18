@@ -35,6 +35,16 @@ the stored session through `cookie_manager.get_stored_cookies`, matched per requ
 amendment of [ADR-012](ADR-012-connect-time-address-pinning.md). `CookieManager.get_session_data` and its flat cookie
 helper were removed on the same day, because nothing called them.
 
+## Amendment, 2026-11-18 (the producer lookup is gone)
+
+D1's second paragraph, D2, D3, the Negative consequence and the Related list below name
+`CookieManager.get_stored_session_producer` and `PRODUCED_BY_UNKNOWN`. Both no longer exist. Since the 2026-10-20
+amendment the read routes on whether a stored session exists at all and never on who produced it, and the 2026-11-09
+amendment added no branch per producer, so nothing called the lookup and they were removed. The rest of D1 holds:
+every write still records `produced_by`, and `has_valid_login` still reads it for the `import` and `login-seed`
+producers. The `waf` entry's `produced_by` is still written but is now diagnostic data only. Nothing reads it, and
+only the `auth` entry's producer decides a login.
+
 ## Context
 
 `WebReader._prefer_browser` treated "a stored session exists for this URL" as a single boolean, regardless of

@@ -10,7 +10,6 @@ from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_IMPORT,
     PRODUCED_BY_LOGIN_SEED,
     PRODUCED_BY_NOVNC,
-    PRODUCED_BY_UNKNOWN,
     CookieManager,
     _split_storage_state,
     is_tracking_entry,
@@ -614,13 +613,13 @@ async def test_save_storage_state_writes_produced_by_on_auth_and_waf_entries() -
     # given
     m = _fresh()
     state = _state([_cookie("li_at"), _cookie("cf_clearance")])
-    await m.save_storage_state("https://example.com", state, "UA", produced_by=PRODUCED_BY_NOVNC)
 
     # when
-    domain = m.registrable_domain("https://example.com")
+    await m.save_storage_state("https://example.com", state, "UA", produced_by=PRODUCED_BY_NOVNC)
 
     # then
-    record = m._memory_store[f"{domain}:default"]
+    record = await m._load_record(m.registrable_domain("https://example.com"), "default")
+    assert record is not None
     assert record["auth"]["produced_by"] == PRODUCED_BY_NOVNC
     assert record["waf"]["produced_by"] == PRODUCED_BY_NOVNC
 
@@ -629,123 +628,16 @@ async def test_save_storage_state_writes_produced_by_on_auth_and_waf_entries() -
 async def test_save_flat_cookies_passes_produced_by_through() -> None:
     # given
     m = _fresh()
+
+    # when
     await m.save_flat_cookies(
         "https://example.com", {"cf_clearance": "abc"}, "UA", produced_by=PRODUCED_BY_NOVNC
     )
 
-    # when
-    producer = await m.get_stored_session_producer("https://example.com")
-
     # then
-    assert producer == PRODUCED_BY_NOVNC
-
-
-@pytest.mark.asyncio
-async def test_get_stored_session_producer_prefers_waf_entry_when_valid() -> None:
-    # given
-    m = _fresh()
-    state = _state([_cookie("li_at")])
-    await m.save_storage_state("https://example.com", state, "UA", produced_by=PRODUCED_BY_LOGIN_SEED)
-    waf_state = _state([_cookie("cf_clearance")])
-    await m.save_storage_state("https://example.com", waf_state, "UA", produced_by=PRODUCED_BY_NOVNC)
-
-    # when
-    producer = await m.get_stored_session_producer("https://example.com")
-
-    # then
-    assert producer == PRODUCED_BY_NOVNC
-
-
-@pytest.mark.asyncio
-async def test_get_stored_session_producer_falls_back_to_auth_when_no_waf_entry() -> None:
-    # given
-    m = _fresh()
-    state = _state([_cookie("li_at")])
-    await m.save_storage_state("https://example.com", state, "UA", produced_by=PRODUCED_BY_LOGIN_SEED)
-
-    # when
-    producer = await m.get_stored_session_producer("https://example.com")
-
-    # then
-    assert producer == PRODUCED_BY_LOGIN_SEED
-
-
-@pytest.mark.asyncio
-async def test_get_stored_session_producer_falls_back_to_auth_when_waf_expired() -> None:
-    """save_storage_state always replaces the whole auth sub-entry with the
-    current call's split, so the auth entry that must survive here has to be
-    written *after* the waf entry, with a state that carries no WAF cookie of
-    its own -- the same way a real NoVNC login capture, which never inherits
-    an earlier clearance (a fresh browser context, see novnc_strategy.py),
-    leaves an untouched WAF entry from an earlier save."""
-    # given
-    m = _fresh()
-    waf_only_state = _state([_cookie("cf_clearance")])
-    await m.save_storage_state("https://example.com", waf_only_state, "UA", produced_by=PRODUCED_BY_NOVNC)
-    auth_only_state = _state([_cookie("li_at")])
-    await m.save_storage_state("https://example.com", auth_only_state, "UA", produced_by=PRODUCED_BY_NOVNC)
-
-    domain = m.registrable_domain("https://example.com")
-    m._memory_store[f"{domain}:default"]["waf"]["saved_at"] = time.time() - 99_999
-
-    # when
-    with patch("src.config.config.settings.SESSION_WAF_TTL_SECONDS", 1):
-        producer = await m.get_stored_session_producer("https://example.com")
-
-    # then
-    assert producer == PRODUCED_BY_NOVNC
-
-
-@pytest.mark.asyncio
-async def test_get_stored_session_producer_reports_unknown_for_a_record_missing_the_field() -> None:
-    """A record saved before this field existed (or by a caller that omitted it)
-    still reports a producer, distinct from None, so routing can tell "stored
-    session, unknown origin" apart from "no stored session at all"."""
-    # given
-    m = _fresh()
-    state = _state([_cookie("cf_clearance")])
-    await m.save_storage_state("https://example.com", state, "UA")
-
-    # when
-    producer = await m.get_stored_session_producer("https://example.com")
-
-    # then
-    assert producer == PRODUCED_BY_UNKNOWN
-
-
-@pytest.mark.asyncio
-async def test_get_stored_session_producer_returns_none_when_no_stored_session() -> None:
-    # given
-    m = _fresh()
-
-    # when
-    producer = await m.get_stored_session_producer("https://never-stored.example.com")
-
-    # then
-    assert producer is None
-
-
-@pytest.mark.asyncio
-async def test_get_stored_session_producer_returns_none_when_both_entries_expired() -> None:
-    # given
-    m = _fresh()
-    state = _state([_cookie("li_at"), _cookie("cf_clearance")])
-    await m.save_storage_state("https://example.com", state, "UA", produced_by=PRODUCED_BY_NOVNC)
-
-    domain = m.registrable_domain("https://example.com")
-    record = m._memory_store[f"{domain}:default"]
-    record["auth"]["saved_at"] = time.time() - 999_999
-    record["waf"]["saved_at"] = time.time() - 999_999
-
-    # when
-    with (
-        patch("src.config.config.settings.SESSION_AUTH_TTL_SECONDS", 1),
-        patch("src.config.config.settings.SESSION_WAF_TTL_SECONDS", 1),
-    ):
-        producer = await m.get_stored_session_producer("https://example.com")
-
-    # then
-    assert producer is None
+    record = await m._load_record(m.registrable_domain("https://example.com"), "default")
+    assert record is not None
+    assert record["waf"]["produced_by"] == PRODUCED_BY_NOVNC
 
 
 # ---------------------------------------------------------------------------

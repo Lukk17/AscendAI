@@ -53,7 +53,9 @@ async def test_a_local_storage_only_login_is_valid_and_restored() -> None:
     assert restored == state
     assert await manager.has_valid_login(_URL) is True
     assert await manager.has_auth_state(_URL) is True
-    assert await manager.get_stored_session_producer(_URL) == PRODUCED_BY_NOVNC
+    record = await manager._load_record(manager.registrable_domain(_URL), "default")
+    assert record is not None
+    assert record["auth"]["produced_by"] == PRODUCED_BY_NOVNC
 
 
 @pytest.mark.parametrize(

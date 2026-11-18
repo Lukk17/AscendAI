@@ -21,8 +21,6 @@ PRODUCED_BY_NOVNC = "6-novnc"
 PRODUCED_BY_LOGIN_SEED = "login-seed"
 PRODUCED_BY_IMPORT = "import"
 
-PRODUCED_BY_UNKNOWN = "unknown"
-
 _LOGIN_PRODUCERS = frozenset({PRODUCED_BY_IMPORT, PRODUCED_BY_LOGIN_SEED})
 
 SiteEntry = tuple[str, str, str, str]
@@ -281,36 +279,6 @@ class CookieManager:
 
         return _merge_storage_states(auth_state, waf_state)
 
-    async def get_stored_session_producer(
-        self,
-        url: str,
-        profile: str | None = None,
-    ) -> str | None:
-        """Return the tier that produced the currently-valid stored session, or None.
-
-        Prefers the WAF entry's producer, since that is the challenge clearance a
-        tier would need to replay; falls back to the auth entry's producer when
-        only an auth-only session (a seeded login, or a captcha solve that carried
-        no WAF cookie) is stored. Returns `PRODUCED_BY_UNKNOWN` for a valid entry
-        saved before this field existed or by a caller that omitted it, and None
-        only when no valid stored session exists at all.
-        """
-        domain = self.registrable_domain(url)
-        effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
-        record = await self._load_record(domain, effective_profile)
-        if record is None:
-            return None
-
-        waf_entry = record.get("waf")
-        if self._waf_entry_is_valid(waf_entry):
-            return waf_entry.get("produced_by") or PRODUCED_BY_UNKNOWN
-
-        auth_entry = record.get("auth")
-        if auth_entry and self._auth_ttl_remaining_from_entry(auth_entry, domain) > 0:
-            return auth_entry.get("produced_by") or PRODUCED_BY_UNKNOWN
-
-        return None
-
     async def get_stored_cookies(
         self,
         url: str,
@@ -355,8 +323,8 @@ class CookieManager:
         """Persist a full Playwright storage_state, split into auth/WAF sub-records.
 
         `produced_by` names the tier that captured *storage_state* (see the
-        `PRODUCED_BY_*` constants), so a later read can decide whether the stored
-        clearance can be replayed by the tier that earned it. A capture that
+        `PRODUCED_BY_*` constants). An import or login-seed producer marks the
+        auth entry a login. A capture that
         drops an auth cookie of a valid stored login keeps that login, unless
         `replaces_login` says a new login was completed. The saved auth entry is
         a login when `replaces_login` is set or it carries a valid stored login forward.

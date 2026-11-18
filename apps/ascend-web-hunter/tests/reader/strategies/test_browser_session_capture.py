@@ -216,5 +216,7 @@ async def test_a_clearance_capture_does_not_make_the_site_look_logged_in(
 
     # then
     assert not await cookie_manager.has_auth_state(_URL)
-    assert await cookie_manager.get_stored_session_producer(_URL) == "4a-patchright"
+    record = await cookie_manager._load_record(cookie_manager.registrable_domain(_URL), "default")
+    assert record is not None
+    assert record["waf"]["produced_by"] == "4a-patchright"
     assert await cookie_manager.get_user_agent(_URL) == _REAL_USER_AGENT

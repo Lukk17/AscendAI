@@ -4,11 +4,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.api.exceptions import ChallengeDetectedException, HumanInterventionRequiredException
-from src.reader.cloudflare.cookie_manager import (
-    PRODUCED_BY_LOGIN_SEED,
-    PRODUCED_BY_NOVNC,
-    PRODUCED_BY_UNKNOWN,
-)
 from src.reader.web_reader import WebReader
 
 _ARTICLE_HTML = (
@@ -195,19 +190,9 @@ async def test_read_routes_browser_first_when_stored_session_exists() -> None:
     assert result["mode"] == "4-playwright_stealth"
 
 
-@pytest.mark.parametrize(
-    "producer",
-    [PRODUCED_BY_NOVNC, PRODUCED_BY_LOGIN_SEED, PRODUCED_BY_UNKNOWN],
-    ids=["novnc", "login-seed", "unknown-or-legacy-record"],
-)
 @pytest.mark.asyncio
-async def test_read_routes_browser_first_for_stored_session_producers(
-    producer: Any,
-) -> None:
-    """A stored session starts at the browser tiers, never at the cheap tiers:
-    a clearance the browser itself earned (NoVNC, a login seed), or a stored
-    session with no recorded producer at all (a pre-fix record, or a caller
-    that omitted the field)."""
+async def test_read_routes_browser_first_when_a_login_session_is_stored() -> None:
+    """A stored login session with no WAF clearance also starts at the browser tiers, never the cheap ones."""
     # given
     beautifulsoup_mock = AsyncMock(return_value="cheap tiers must not run when a session is stored")
 
@@ -216,10 +201,6 @@ async def test_read_routes_browser_first_for_stored_session_producers(
         patch(
             "src.reader.web_reader.cookie_manager.get_storage_state",
             new=AsyncMock(return_value={"cookies": [{"name": "li_at", "value": "x"}], "origins": []}),
-        ),
-        patch(
-            "src.reader.web_reader.cookie_manager.get_stored_session_producer",
-            new=AsyncMock(return_value=producer),
         ),
         patch(
             "src.reader.strategies.beautifulsoup_strategy.BeautifulSoupStrategy.get_html",
@@ -236,36 +217,6 @@ async def test_read_routes_browser_first_for_stored_session_producers(
     # then
     assert result["mode"] == "4-playwright_stealth"
     beautifulsoup_mock.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_read_heavy_mode_skips_producer_lookup_and_goes_browser_first() -> None:
-    """heavy_mode is an explicit caller preference and takes priority: straight
-    to the browser tiers, with no producer lookup at all."""
-    # given
-    producer_mock = AsyncMock(return_value=PRODUCED_BY_NOVNC)
-
-    # when
-    with (
-        patch(
-            "src.reader.web_reader.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value={"cookies": [{"name": "cf_clearance", "value": "x"}], "origins": []}),
-        ),
-        patch(
-            "src.reader.web_reader.cookie_manager.get_stored_session_producer",
-            new=producer_mock,
-        ),
-        patch(
-            "src.reader.strategies.playwright_strategy.PlaywrightStrategy.get_html",
-            new=AsyncMock(return_value=_ARTICLE_HTML),
-        ),
-        patch("src.validator.content_validator.ContentValidator.validate", return_value=True),
-    ):
-        result = await WebReader().read("http://test.com", heavy_mode=True)
-
-    # then
-    assert result["mode"] == "4-playwright_stealth"
-    producer_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio

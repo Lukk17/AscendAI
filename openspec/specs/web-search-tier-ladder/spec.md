@@ -119,7 +119,7 @@ shared and Firefox worker requests, WebRTC). A refused main navigation SHALL end
 
 ### Requirement: Per-domain tier memory with decay
 
-ascend-web-hunter SHALL store in Redis, per registrable domain, the tier that last returned accepted content, and SHALL start the next read for that domain at that tier. Each accepted read SHALL overwrite the record with the tier that served it, whether that tier sits earlier or later in the ladder than the one stored. Only a read with no caller-selected `tier` and with `heavy_mode` off SHALL write the record, because the start point of any other read was chosen by the caller and not found by the ladder. The record SHALL expire after `TIER_MEMORY_TTL_SECONDS`, after which the read starts at the beginning of the ladder. A caller-selected `tier` and a stored session's producer SHALL take precedence over the memory. A Redis failure SHALL NOT fail the read.
+ascend-web-hunter SHALL store in Redis, per registrable domain, the tier that last returned accepted content, and SHALL start the next read for that domain at that tier. Each accepted read SHALL overwrite the record with the tier that served it, whether that tier sits earlier or later in the ladder than the one stored. Only a read with no caller-selected `tier` and with `heavy_mode` off SHALL write the record, because the start point of any other read was chosen by the caller and not found by the ladder. The record SHALL expire after `TIER_MEMORY_TTL_SECONDS`, after which the read starts at the beginning of the ladder. A caller-selected `tier` and a stored session SHALL take precedence over the memory. A Redis failure SHALL NOT fail the read.
 
 #### Scenario: Remembered tier is the start point
 

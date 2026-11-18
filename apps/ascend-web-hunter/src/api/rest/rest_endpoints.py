@@ -63,7 +63,7 @@ class ReadRequest(BaseModel):
         default=None,
         description=(
             "Start the extraction chain at this tier instead of where heavy_mode and the stored "
-            "session's producer would start it. Escalation continues through the tiers after it."
+            "session would start it. Escalation continues through the tiers after it."
         ),
     )
 
