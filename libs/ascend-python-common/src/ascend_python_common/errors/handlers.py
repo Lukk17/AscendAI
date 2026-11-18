@@ -89,7 +89,7 @@ def _validation_handler(request: Request, exc: RequestValidationError) -> JSONRe
 def _rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
     detail = f"Rate limit exceeded: {exc.detail}"
     report(RATE_LIMITED.code, detail, RATE_LIMITED.status, "rest", operation_of(request), exc, False)
-    return problem_response(request, RATE_LIMITED, detail, headers={"Retry-After": "60"})
+    return problem_response(request, RATE_LIMITED, detail, headers=dict(exc.headers or {}))
 
 
 def _unhandled_handler(internal_code: ProblemCode) -> Handler:

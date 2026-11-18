@@ -27,6 +27,12 @@ workflow does not read; if the two ever disagree, this file wins for release pur
 - `OCR_RESULT_S3_ENDPOINT` defaults to `http://localhost:4566`, Floci's own port, instead of `http://localhost:9070`, and the
   `compose.yaml` defaults move to `http://host.docker.internal:4566` and `http://localhost:4566`.
 
+### Fixed
+- Successful answers of rate limited routes no longer carry a `Retry-After` header, through
+  `ascend-python-common==2.1.0`. A `Retry-After` a refusal sets on purpose is kept exactly as set. The
+  `rate_limited` refusal answers the real seconds until the window resets as `Retry-After`, no longer a fixed
+  `60`, together with `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
 ## [0.3.1] - <release date>
 
 ### Changed

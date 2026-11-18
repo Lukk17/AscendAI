@@ -1,6 +1,9 @@
 import logging
+import math
+import time
 from collections.abc import Callable
-from typing import Any, Final
+from http import HTTPStatus
+from typing import Any, Final, cast
 
 import mcp.types as mt
 from fastapi import FastAPI
@@ -9,9 +12,13 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from limits import parse
 from limits.limits import RateLimitItem
 from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.extension import HEADERS
 from slowapi.middleware import SlowAPIASGIMiddleware, async_check_limits
 from slowapi.util import get_remote_address
+from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
+from starlette.responses import Response
 from starlette.routing import BaseRoute, Match
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -31,6 +38,63 @@ def _parse_limit(value: str) -> RateLimitItem:
         raise ValueError(f"invalid rate limit {value!r}") from exc
 
 
+class _RefusalOnlyRetryAfterLimiter(Limiter):
+    def _check_request_limit(
+        self,
+        request: Request,
+        endpoint_func: Callable[..., Any] | None,
+        in_middleware: bool = True,
+    ) -> None:
+        try:
+            super()._check_request_limit(request, endpoint_func, in_middleware)
+        except RateLimitExceeded as exc:
+            exc.headers = self._refusal_headers(request.state.view_rate_limit)
+            raise
+
+    def _refusal_headers(self, current_limit: tuple[RateLimitItem, list[str]]) -> dict[str, str]:
+        item, identifiers = current_limit
+        reset_at, remaining = self.limiter.get_window_stats(item, *identifiers)
+        names = self._header_mapping
+        return {
+            names[HEADERS.LIMIT]: str(item.amount),
+            names[HEADERS.REMAINING]: str(remaining),
+            names[HEADERS.RESET]: str(1 + reset_at),
+            names[HEADERS.RETRY_AFTER]: str(max(1, math.ceil(reset_at - time.time()))),
+        }
+
+    def _inject_headers(
+        self, response: Response | None, current_limit: tuple[RateLimitItem, list[str]]
+    ) -> Response:
+        if not isinstance(response, Response):
+            return super()._inject_headers(cast("Response", response), current_limit)
+        original = self._retry_after_of(response.headers)
+        injected = super()._inject_headers(response, current_limit)
+        if injected.status_code == HTTPStatus.TOO_MANY_REQUESTS and original is None:
+            return injected
+        self._restore_retry_after(injected.headers, original)
+
+        return injected
+
+    def _inject_asgi_headers(
+        self, headers: MutableHeaders, current_limit: tuple[RateLimitItem, list[str]]
+    ) -> MutableHeaders:
+        original = self._retry_after_of(headers)
+        injected = super()._inject_asgi_headers(headers, current_limit)
+        self._restore_retry_after(injected, original)
+
+        return injected
+
+    def _retry_after_of(self, headers: MutableHeaders) -> str | None:
+        return headers.get(self._header_mapping[HEADERS.RETRY_AFTER])
+
+    def _restore_retry_after(self, headers: MutableHeaders, original: str | None) -> None:
+        name = self._header_mapping[HEADERS.RETRY_AFTER]
+        if original is not None:
+            headers[name] = original
+        else:
+            del headers[name]
+
+
 def build_limiter(
     default_limit: str,
     storage_uri: str = DEFAULT_STORAGE_URI,
@@ -38,7 +102,7 @@ def build_limiter(
     key_func: Callable[[Request], str] = get_remote_address,
 ) -> Limiter:
     _parse_limit(default_limit)
-    return Limiter(
+    return _RefusalOnlyRetryAfterLimiter(
         key_func=key_func,
         default_limits=[default_limit],
         headers_enabled=True,

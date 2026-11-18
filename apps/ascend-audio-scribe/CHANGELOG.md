@@ -22,6 +22,12 @@ workflow does not read; if the two ever disagree, this file wins for release pur
 - Every exported span carries the installed package version as `service.version`, read by the shared
   library. `compose.yaml` no longer sets `OTEL_RESOURCE_ATTRIBUTES` by hand, so the two cannot drift.
 
+### Fixed
+- Successful answers of rate limited routes no longer carry a `Retry-After` header, through
+  `ascend-python-common==2.1.0`. A `Retry-After` a refusal sets on purpose is kept exactly as set. The
+  `rate_limited` refusal answers the real seconds until the window resets as `Retry-After`, no longer a fixed
+  `60`, together with `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
+
 ## [0.9.4] - <release date>
 
 ### Changed

@@ -13,6 +13,16 @@ All notable changes to this project are documented in this file. The format foll
   failing, raising or timed-out advisory probe never changes `status` or the HTTP code. A service that passes no
   advisory probes answers the same `/ready` body as in 2.0.0, with no `advisory` key.
 
+### Fixed
+- An answer of a rate limited route now carries only the `Retry-After` its route set. A success carries none,
+  a route's own refusal keeps its value instead of having it raised to the window reset, and the 429 refusal
+  still carries one. That `Retry-After` is now the real number of seconds until the limit's window resets,
+  rounded up and at least 1, no longer a fixed `60`, and the 429 also carries `X-RateLimit-Limit`,
+  `X-RateLimit-Remaining` and `X-RateLimit-Reset` with the values a success sends. `build_limiter` returns a
+  `Limiter` subclass that computes these headers in the limiter that counted the request, so a decorator limiter
+  that is not `app.state.limiter` still answers its own window. An app that installs rate limiting without the
+  library error handlers keeps the headers of slowapi's own 429.
+
 ## [2.0.0] - <release date>
 
 ### Changed

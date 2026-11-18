@@ -130,6 +130,12 @@ two add their own lines.
 - Crawl results on the standalone bundle. Its object store address pointed at `host.docker.internal:4566`, where
   a bundle host runs no store, and now defaults to the bundled `floci`.
 - A NoVNC captcha window that was never polled now records the outcome `timeout` instead of `rejected`.
+- Successful answers of rate limited routes no longer carry a `Retry-After` header, through
+  `ascend-python-common==2.1.0`. A `Retry-After` a refusal sets on purpose, such as on `novnc_busy`,
+  `too_many_downloads` or `download_budget_exceeded`, is kept exactly as set. The `rate_limited` refusal answers
+  the real seconds until the window resets as `Retry-After`, no longer a fixed `60`, together with
+  `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. A `download_budget_exceeded` refusal of a
+  keep now answers with no `Retry-After`, as documented.
 
 ## [0.0.15] - <release date>
 
