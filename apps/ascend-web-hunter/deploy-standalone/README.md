@@ -27,7 +27,7 @@ Six containers run by default, and one more per extra copy when `WEB_HUNTER_REPL
 
 | Requirement | Detail |
 |---|---|
-| Docker Engine | 20.10 or newer, with the Compose plugin |
+| Docker Engine | 20.10 or newer, with the Compose plugin 2.6.0 or newer, the first that reads a secret from an environment variable |
 | Redis | Bundled and starts automatically with the stack. Point at your own instead; see below. |
 | Free RAM | Roughly 4 GB free, on top of whatever the host already uses. See [Resource footprint](#resource-footprint) |
 | CPU | 2 cores is enough. CPU contention costs scraping speed, not stability. |
@@ -48,7 +48,7 @@ This bundle ships its own Redis as a container of its own, on by default, so the
 
 ### Quick start
 
-Copy this whole directory to the host. It needs all five files, including `searxng/settings.yml`, which SearXNG will not start without, and `edge/Caddyfile`, which the edge proxy will not start without.
+Copy this whole directory to the host. It needs all six files, including `searxng/settings.yml`, which SearXNG will not start without, `edge/Caddyfile`, which the edge proxy will not start without, and the empty file `vnc/no-password`, which compose mounts as the VNC password while VNC_PASSWORD is empty.
 
 Updating an existing deployment that still has the old `docker-compose.yaml` from before this bundle was renamed to `compose.yaml`? Delete that old file after copying the new one. Compose prefers `compose.yaml` and silently ignores `docker-compose.yaml` when both are present, so a leftover copy is not read, and edits made to it do nothing.
 
@@ -63,7 +63,7 @@ Fill in the values. SEARXNG_SECRET, NGROK_AUTHTOKEN, OBJECT_STORE_S3_ACCESS_KEY 
 | Variable | Must be |
 |---|---|
 | SEARXNG_SECRET | At least 32 characters, unique to this deployment, and not the literal `ultrasecretkey`, which SearXNG rejects. Nothing ever types this by hand. |
-| VNC_PASSWORD | Optional. When set, 8 characters or fewer. The VNC protocol truncates anything longer, so only the first 8 count. See [NoVNC and CAPTCHA solving](#novnc-and-captcha-solving). |
+| VNC_PASSWORD | Optional. When set, 8 characters or fewer. The VNC protocol truncates anything longer, so only the first 8 count. The container refuses to start, and shows no part of the value, when it holds more than 1000 bytes, is only spaces, starts or ends with a space or a tab, starts with `#`, or holds a line break, `__SKIP__`, `__COMM__`, `__EMPTY__` or `__BEGIN_VIEWONLY__`. See [NoVNC and CAPTCHA solving](#novnc-and-captcha-solving). |
 | NGROK_AUTHTOKEN | Your account token from [the ngrok dashboard](https://dashboard.ngrok.com/get-started/your-authtoken). |
 | OBJECT_STORE_S3_ACCESS_KEY, OBJECT_STORE_S3_SECRET_KEY | Random values for the bundled Floci, which checks neither. An external store needs its own keys. |
 | OBJECT_STORE_S3_PUBLIC_ENDPOINT | `http://<address the owner's browser reaches this host at>:4566`, for example `http://192.168.1.20:4566`. Download links are signed for this address, and the service refuses to start without it while downloads are on. |
@@ -119,7 +119,7 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | Variable | Required | What it does |
 |---|---|---|
 | SEARXNG_SECRET | Yes | SearXNG session-signing key. Read by SearXNG from the environment, which is why `searxng/settings.yml` has no `secret_key` entry. Generate a fresh one per deployment. |
-| VNC_PASSWORD | No | Password for the NoVNC desktop. Turned into an encrypted x11vnc password file at container start. Unset means x11vnc runs with `-nopw`, the desktop accepts any client, and the container logs a warning at boot. |
+| VNC_PASSWORD | No | Password for the NoVNC desktop. Compose hands it to the container as the secret `vnc_password_from_env` with the source `environment: VNC_PASSWORD`, which needs Docker Compose 2.6.0 or newer, so it is not in the configured environment of the container and neither `docker inspect` nor a `docker compose exec` session shows it. Empty or unset, compose mounts the empty file `vnc/no-password` instead. At container start the password is written to a file on a memory-only file system (tmpfs) only the service user can open, then removed from the environment, so it is on no command line and in no other process. Empty or unset means x11vnc runs with `-nopw`, the desktop accepts any client, and the container logs a warning at boot. |
 | NGROK_AUTHTOKEN | Yes | Authenticates the ngrok tunnel. |
 | REDIS_URL | No | Where ascend-web-hunter's cookie/session cache lives. Defaults to the bundled Redis (`redis://redis:6379/0`); override to point at an external Redis instead. See [Prerequisites](#prerequisites). |
 | WEB_HUNTER_API_PORT | No | Service port of every ascend-web-hunter copy and of the API listener of the edge proxy. Code default `7021` applies when unset. |
@@ -140,9 +140,12 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | SECURITY_HSTS_MAX_AGE_SECONDS | No | Max age of the strict-transport-security header. Code default `63072000` applies when unset. |
 | WEB_HUNTER_FETCH_MAX_REDIRECT_HOPS | No | Redirect hops the URI fetch guard follows. Code default `10` applies when unset. |
 | WEB_HUNTER_MCP_ALLOWED_HOST_HEADERS | No | Host names the `/mcp` endpoint accepts in the `Host` header, filling `MCP_ALLOWED_HOST_HEADERS` of the container. Default `ascend-web-hunter,localhost,127.0.0.1` applies when unset. Set it when callers reach the service under another host name. |
-| NOVNC_PUBLIC_URL | No | One base address shared by every ascend-web-hunter copy, with no path: the edge proxy, `http://<this host>:7021`, or `https://<NGROK_DOMAIN>` from the internet. Several copies need it. Empty works with one copy only, through the ngrok tunnel's random address. |
+| NOVNC_PUBLIC_URL | No | One base address shared by every ascend-web-hunter copy, with no user part, path, query or fragment: the edge proxy, `http://<this host>:7021`, or `https://<NGROK_DOMAIN>` from the internet. Several copies need it. Empty works with one copy only, through the ngrok tunnel's random address. |
 | NOVNC_MAX_CONCURRENT_FLOWS | No | Maximum concurrent intervention windows per container. Code default `4` applies when unset. |
-| NOVNC_DISPLAY_SIZE | No | Size of the shared Xvfb display as `<width>x<height>`, read by Xvfb and the service. Code default `1920x1080` applies when unset. |
+| NOVNC_DISPLAY_SIZE | No | Size of the screen the human sees in NoVNC as `<width>x<height>`, read by Xvfb and the service. Code default `1920x1080` applies when unset. |
+| NOVNC_DISPLAY | No | X screen the NoVNC windows draw on and the remote viewer shows, a colon and a number, different from `AUTOMATIC_BROWSER_DISPLAY`. Default `:99` applies when unset. |
+| AUTOMATIC_BROWSER_DISPLAY | No | X screen the automatic browser tiers draw on, which no viewer shows and no port reaches, a colon and a number, different from `NOVNC_DISPLAY`. Default `:98` applies when unset. The service refuses to start when both name the same screen or only one is set. |
+| AUTOMATIC_BROWSER_DISPLAY_SIZE | No | Size of the automatic browser screen as `<width>x<height>`, read by Xvfb and the startup banner. Changing `NOVNC_DISPLAY_SIZE` does not change it. Code default `1920x1080` applies when unset. |
 | NOVNC_WINDOW_WIDTH_PX | No | Width in pixels of each intervention window. Code default `1280` applies when unset. |
 | NOVNC_WINDOW_HEIGHT_PX | No | Height in pixels of each intervention window. Code default `800` applies when unset. |
 | NOVNC_WINDOW_CASCADE_OFFSET_PX | No | Cascade step in pixels between intervention windows. Code default `48` applies when unset. |
@@ -276,6 +279,8 @@ The full list of tunable settings, timeouts, extraction thresholds, circuit-brea
 
 When the extraction chain hits a CAPTCHA it cannot clear on its own, it escalates to a real browser running inside the container on a virtual X server, and returns HTTP 428 to the caller. You then open that browser in your own browser, through the ngrok tunnel, solve the CAPTCHA by hand, and the cookies are captured and reused.
 
+The desktop you open shows only these intervention windows. The automatic browsers of the extraction chain draw on a second virtual screen inside the container, which no viewer shows and no port reaches, so they cannot cover your window or take the keys you type.
+
 The ngrok tunnel points at the NoVNC listener of the edge proxy `ascend-web-hunter-edge`, port 7900 inside the stack, which carries only NoVNC and never the API. Port 7021 of the host serves the same NoVNC routes under `/novnc/<host name>/`, behind the same VNC password. Each copy has its own desktop, and the 428 answer names the address of the copy that holds the window:
 
 - One copy and `NOVNC_PUBLIC_URL` empty: the answer carries the tunnel address, and the tunnel reaches the one copy.
@@ -366,6 +371,8 @@ There is no log aggregation in this stack. The Loki and Grafana setup used in de
 
 Images are pinned to exact versions rather than `latest`, so a restart never silently changes what is running and you can always roll back to a version you know worked.
 
+This bundle pins `lukk17/ascend-ai-ascend-web-hunter:v0.0.16`. Until that tag is published, `docker compose pull` and `docker compose up` stop with an image not found error. That is on purpose: the older `v0.0.15` image ignores `VNC_PASSWORD_FILE`, so with this compose file it would run the NoVNC desktop with no password even with VNC_PASSWORD set. Do not move the tag below `v0.0.16`.
+
 To move to a newer ascend-web-hunter build, change the `image:` tag on the ascend-web-hunter service, then pull and recreate.
 
 ```bash
@@ -439,6 +446,7 @@ The equivalent file in the repository root is `compose.ascend-web-hunter.yaml`. 
 | ascend-web-hunter image | Built from source with `build:` | Pulled, pinned to a published version tag |
 | Published address of port 7021 | `127.0.0.1` only, on the edge proxy `ascend-web-hunter-edge` | Every interface, on the edge proxy `ascend-web-hunter-edge` |
 | Caddyfile of the edge proxy | Mounted from `./infra/web-hunter-edge/Caddyfile` | Mounted from `./edge/Caddyfile`, a byte-identical copy |
+| Empty password file of the `vnc_password` secret | `./infra/web-hunter-vnc/no-password` | `./vnc/no-password`, a byte-identical copy |
 | SearXNG port 9020 | Published on 127.0.0.1 through `SEARXNG_HOST_PORT` so the service can run natively against it | Not published |
 | OTEL variables | Service name and version set. The endpoint is empty by default, so the file alone exports nothing, and the main stack sets it to the platform collector through `compose.ascend-web-hunter.platform.yaml` | Absent |
 | NGROK_AUTHTOKEN | Optional | Required |
@@ -477,7 +485,13 @@ diff searxng/settings.yml ../../../infra/searxng/settings.yml
 diff edge/Caddyfile ../../../infra/web-hunter-edge/Caddyfile
 ```
 
-Either command printing nothing means that pair matches. When you change one file of a pair, change the other in the same commit.
+`vnc/no-password` here is a copy of `infra/web-hunter-vnc/no-password` in the repository root, an empty file kept byte-identical the same way.
+
+```bash
+diff vnc/no-password ../../../infra/web-hunter-vnc/no-password
+```
+
+Each command printing nothing means that pair matches. When you change one file of a pair, change the other in the same commit.
 
 The same applies to environment variables. Adding one to the scrapper stack means adding it to `.env.example` here as well as the one in the repository root, and to the table under [Configuration](#configuration).
 

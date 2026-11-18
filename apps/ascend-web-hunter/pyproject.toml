@@ -38,6 +38,7 @@ dev = [
     "lupa==2.8",
     "pact-python==3.4.0",
     "pact-python-ffi==0.5.4.1",
+    "python-xlib==0.33",
 ]
 
 [tool.pytest.ini_options]
@@ -116,6 +117,7 @@ module = [
     "readability.*",
     "lxml.*",
     "filetype.*",
+    "Xlib.*",
 ]
 ignore_missing_imports = true
 

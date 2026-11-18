@@ -204,7 +204,10 @@ and `.env`. The most-used variables:
 | `PUBLIC_VNC_URL`     | `http://localhost:7900`            | NoVNC URL (or `http://ngrok-ascend-web-hunter:4040/api/tunnels`) |
 | `NOVNC_TIMEOUT_SECONDS` | `600`                           | NoVNC monitor task lifetime                          |
 | `NOVNC_MAX_CONCURRENT_FLOWS` | `4`                      | Maximum concurrent intervention windows per container |
-| `NOVNC_DISPLAY_SIZE` | `1920x1080`                      | Shared Xvfb display size, read by Xvfb and the service |
+| `NOVNC_DISPLAY_SIZE` | `1920x1080`                      | Size of the screen the human sees, read by Xvfb and the service |
+| `NOVNC_DISPLAY` | empty, `:99` in the image             | X screen of the NoVNC windows, the only screen the viewer shows |
+| `AUTOMATIC_BROWSER_DISPLAY` | empty, `:98` in the image | X screen of the automatic browser tiers, which no viewer shows |
+| `AUTOMATIC_BROWSER_DISPLAY_SIZE` | `1920x1080`          | Size of the automatic browser screen                  |
 | `NOVNC_WINDOW_WIDTH_PX` | `1280`                      | Width in pixels of each intervention window          |
 | `NOVNC_WINDOW_HEIGHT_PX` | `800`                      | Height in pixels of each intervention window         |
 | `NOVNC_WINDOW_CASCADE_OFFSET_PX` | `48`                | Cascade step in pixels between intervention windows  |

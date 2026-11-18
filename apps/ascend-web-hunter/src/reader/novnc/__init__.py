@@ -1,4 +1,4 @@
-"""Concurrent human-intervention windows on the shared NoVNC display."""
+"""Concurrent human-intervention windows on the screen the human sees."""
 
 from src.reader.novnc.flow_registry import (
     NoVNCFlow,
@@ -7,7 +7,7 @@ from src.reader.novnc.flow_registry import (
     flow_shape,
     novnc_flow_registry,
 )
-from src.reader.novnc.window_layout import WindowRect, parse_display_size, rect_for_slot
+from src.reader.novnc.window_layout import WindowRect, rect_for_slot
 
 __all__ = [
     "NoVNCFlow",
@@ -16,6 +16,5 @@ __all__ = [
     "flow_key_for",
     "flow_shape",
     "novnc_flow_registry",
-    "parse_display_size",
     "rect_for_slot",
 ]

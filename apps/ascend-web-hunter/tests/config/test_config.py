@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -184,6 +185,168 @@ def test_novnc_display_size_rejects_display_shorter_than_window_height() -> None
     assert "NOVNC_DISPLAY_SIZE" in message
     assert "1920x400" in message
     assert "NOVNC_WINDOW_HEIGHT_PX" in message
+
+
+_SCREEN_SETTINGS = ("NOVNC_DISPLAY", "AUTOMATIC_BROWSER_DISPLAY", "AUTOMATIC_BROWSER_DISPLAY_SIZE")
+
+
+def _settings_with_screens(**screens: str) -> Settings:
+    with patch.dict(os.environ, screens):
+        for name in set(_SCREEN_SETTINGS) - set(screens):
+            os.environ.pop(name, None)
+
+        return Settings()
+
+
+def _dockerfile_env(name: str) -> list[str]:
+    dockerfile = PROJECT_ROOT / "Dockerfile"
+
+    return [
+        line.split("=", 1)[1].strip()
+        for line in dockerfile.read_text(encoding="utf-8").splitlines()
+        if line.startswith(f"ENV {name}=")
+    ]
+
+
+def test_both_screen_names_default_to_empty_and_are_accepted() -> None:
+    # when
+    settings = _settings_with_screens()
+
+    # then
+    assert settings.NOVNC_DISPLAY == ""
+    assert settings.AUTOMATIC_BROWSER_DISPLAY == ""
+    assert settings.AUTOMATIC_BROWSER_DISPLAY_SIZE == "1920x1080"
+
+
+def test_two_different_screen_names_are_accepted() -> None:
+    # when
+    settings = _settings_with_screens(NOVNC_DISPLAY=":99", AUTOMATIC_BROWSER_DISPLAY=":98")
+
+    # then
+    assert settings.NOVNC_DISPLAY == ":99"
+    assert settings.AUTOMATIC_BROWSER_DISPLAY == ":98"
+
+
+@pytest.mark.parametrize(
+    "value", ["99", ":", ":x", ":99.0", ":099", " :99", ":-1", "localhost:99", ":99 -ac"]
+)
+@pytest.mark.parametrize(
+    ("setting", "other_setting", "other_value"),
+    [
+        ("NOVNC_DISPLAY", "AUTOMATIC_BROWSER_DISPLAY", ":98"),
+        ("AUTOMATIC_BROWSER_DISPLAY", "NOVNC_DISPLAY", ":99"),
+    ],
+)
+def test_a_screen_name_that_is_not_a_colon_and_a_number_is_refused(
+    setting: str, other_setting: str, other_value: str, value: str
+) -> None:
+    # when / then
+    with pytest.raises(ValidationError, match=f"{setting} .* must read a colon and a number"):
+        _settings_with_screens(**{setting: value, other_setting: other_value})
+
+
+@pytest.mark.parametrize(
+    ("present", "missing"),
+    [("NOVNC_DISPLAY", "AUTOMATIC_BROWSER_DISPLAY"), ("AUTOMATIC_BROWSER_DISPLAY", "NOVNC_DISPLAY")],
+)
+def test_only_one_screen_name_set_is_refused_naming_the_missing_one(present: str, missing: str) -> None:
+    # when / then
+    with pytest.raises(ValidationError, match=f"{missing} is empty while {present} is set"):
+        _settings_with_screens(**{present: ":99"})
+
+
+def test_the_same_screen_named_twice_is_refused_naming_both_settings() -> None:
+    # when / then
+    with pytest.raises(ValidationError, match="NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name ':99'"):
+        _settings_with_screens(NOVNC_DISPLAY=":99", AUTOMATIC_BROWSER_DISPLAY=":99")
+
+
+@pytest.mark.parametrize(
+    "value", ["wide", "1920", "1920x1080x24", "1920x", "x1080", "0x1080", "1920x0", "-5x5"]
+)
+def test_an_automatic_browser_display_size_not_reading_width_by_height_is_refused(value: str) -> None:
+    # when / then
+    with pytest.raises(ValidationError, match="AUTOMATIC_BROWSER_DISPLAY_SIZE .* must read <width>x<height>"):
+        _settings_with_screens(AUTOMATIC_BROWSER_DISPLAY_SIZE=value)
+
+
+def test_a_custom_automatic_browser_display_size_is_accepted() -> None:
+    # when
+    settings = _settings_with_screens(AUTOMATIC_BROWSER_DISPLAY_SIZE="1366x768")
+
+    # then
+    assert settings.AUTOMATIC_BROWSER_DISPLAY_SIZE == "1366x768"
+
+
+def test_resizing_the_human_screen_leaves_the_automatic_browser_screen_size_alone() -> None:
+    # when
+    with patch.dict(os.environ, {"NOVNC_DISPLAY_SIZE": "2560x1440"}):
+        settings = _settings_with_screens()
+
+    # then
+    assert settings.NOVNC_DISPLAY_SIZE == "2560x1440"
+    assert settings.AUTOMATIC_BROWSER_DISPLAY_SIZE == "1920x1080"
+
+
+def test_dockerfile_automatic_browser_display_size_matches_settings_default() -> None:
+    # when
+    settings = _settings_with_screens()
+
+    # then
+    assert _dockerfile_env("AUTOMATIC_BROWSER_DISPLAY_SIZE") == [settings.AUTOMATIC_BROWSER_DISPLAY_SIZE]
+
+
+def test_dockerfile_screen_names_are_a_pair_the_settings_accept() -> None:
+    # given
+    [novnc_display] = _dockerfile_env("NOVNC_DISPLAY")
+    [automatic_display] = _dockerfile_env("AUTOMATIC_BROWSER_DISPLAY")
+
+    # when
+    settings = _settings_with_screens(
+        NOVNC_DISPLAY=novnc_display, AUTOMATIC_BROWSER_DISPLAY=automatic_display
+    )
+
+    # then
+    assert (settings.NOVNC_DISPLAY, settings.AUTOMATIC_BROWSER_DISPLAY) == (":99", ":98")
+
+
+_PROCESS_DISPLAY_ENV = re.compile(r"^ENV\b.*\bDISPLAY[= ]")
+
+
+@pytest.mark.parametrize(
+    ("line", "sets_the_process_display"),
+    [
+        ("ENV DISPLAY=:99", True),
+        ("ENV DISPLAY :99", True),
+        ("ENV PYTHONUNBUFFERED=1 DISPLAY=:99", True),
+        ("ENV NOVNC_DISPLAY=:99", False),
+        ("ENV AUTOMATIC_BROWSER_DISPLAY=:98", False),
+        ("ENV NOVNC_DISPLAY_SIZE=1920x1080", False),
+    ],
+)
+def test_the_process_display_pattern_tells_display_from_the_screen_settings(
+    line: str, sets_the_process_display: bool
+) -> None:
+    # when
+    matched = _PROCESS_DISPLAY_ENV.search(line) is not None
+
+    # then
+    assert matched is sets_the_process_display
+
+
+def test_dockerfile_sets_no_process_display() -> None:
+    # given
+    dockerfile = PROJECT_ROOT / "Dockerfile"
+
+    # when
+    lines = [
+        line
+        for line in dockerfile.read_text(encoding="utf-8").splitlines()
+        if _PROCESS_DISPLAY_ENV.search(line)
+    ]
+
+    # then
+    assert lines == []
 
 
 def test_novnc_window_width_px_default_override_and_rejected() -> None:
@@ -401,22 +564,74 @@ def test_novnc_public_url_accepts_absolute_url_without_path(value: Any) -> None:
         assert value == settings.NOVNC_PUBLIC_URL
 
 
-@pytest.mark.parametrize("value", ["edge.example.com", "/novnc", "ftp://edge.example.com"])
-def test_novnc_public_url_refuses_non_absolute_url(value: Any) -> None:
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        ("edge.example.com", "the scheme is not http or https"),
+        ("/novnc", "the scheme is not http or https"),
+        ("ftp://edge.example.com", "the scheme is not http or https"),
+        ("https://", "it has no host"),
+    ],
+)
+def test_novnc_public_url_refuses_non_absolute_url(value: Any, problem: str) -> None:
     # given
     with patch.dict(os.environ, {"NOVNC_PUBLIC_URL": value}):
         # when / then
-        with pytest.raises(ValidationError, match="NOVNC_PUBLIC_URL"):
+        with pytest.raises(ValidationError, match=f"NOVNC_PUBLIC_URL .*: {problem}"):
             Settings()
 
 
-@pytest.mark.parametrize("value", ["https://edge.example.com/novnc", "https://edge.example.com/"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://edge.example.com/novnc",
+        "https://edge.example.com/",
+        "https://edge.example.com?key=1",
+        "https://edge.example.com#top",
+        "https://edge.example.com?",
+        "https://edge.example.com#",
+    ],
+)
 def test_novnc_public_url_refuses_url_with_path(value: Any) -> None:
     # given
     with patch.dict(os.environ, {"NOVNC_PUBLIC_URL": value}):
         # when / then
-        with pytest.raises(ValidationError, match="NOVNC_PUBLIC_URL"):
+        with pytest.raises(ValidationError, match="NOVNC_PUBLIC_URL .*: it has a path, query or fragment"):
             Settings()
+
+
+def test_novnc_public_url_refusal_shows_the_origin_only() -> None:
+    # given
+    marker = "public-url-marker-2718"
+    value = f"https://user:{marker}@edge.example.com/{marker}?key={marker}"
+    with patch.dict(os.environ, {"NOVNC_PUBLIC_URL": value}):
+        # when
+        with pytest.raises(ValidationError) as refusal:
+            Settings()
+
+    # then
+    message = refusal.value.errors()[0]["msg"]
+    assert "it has a user part, got 'https://edge.example.com'" in message
+    assert marker not in str(refusal.value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://user@edge.example.com",
+        "https://user:secret-2718@edge.example.com",
+        "https://@edge.example.com",
+    ],
+)
+def test_novnc_public_url_refuses_url_with_user_part(value: Any) -> None:
+    # given
+    with patch.dict(os.environ, {"NOVNC_PUBLIC_URL": value}):
+        # when / then
+        with pytest.raises(ValidationError, match="NOVNC_PUBLIC_URL .*: it has a user part") as refusal:
+            Settings()
+
+    # then
+    assert "secret-2718" not in str(refusal.value)
 
 
 _CHALLENGE_DEFAULTS: dict[str, Any] = {

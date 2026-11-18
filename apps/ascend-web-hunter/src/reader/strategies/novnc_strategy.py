@@ -1,8 +1,9 @@
 import asyncio
 import logging
+import os
 import socket
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from importlib.metadata import version as package_version
@@ -557,6 +558,17 @@ async def _started_playwright() -> AsyncIterator[Any]:
         await manager.__aexit__(None, None, None)
 
 
+def _launch_env(novnc_display: str, environment: Mapping[str, str]) -> dict[str, str] | None:
+    """The environment of an intervention browser: *environment* drawn on *novnc_display*.
+
+    None when *novnc_display* is empty, so the browser keeps the display of the service process.
+    """
+    if not novnc_display:
+        return None
+
+    return {**environment, "DISPLAY": novnc_display}
+
+
 def _vnc_page_address(base: str) -> str:
     """The NoVNC page under *base*, addressed by service version so an update never opens a saved copy."""
     return f"{base}/vnc.html?autoconnect=true&v={_SERVICE_VERSION}"
@@ -577,6 +589,7 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
             f"--window-size={flow.window.width},{flow.window.height}",
             *chromium_guard_args(),
         ],
+        env=_launch_env(settings.NOVNC_DISPLAY, os.environ),
     )
     context_kwargs: dict[str, Any] = {
         "locale": fp.locale,

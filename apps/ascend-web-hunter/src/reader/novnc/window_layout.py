@@ -1,4 +1,4 @@
-"""Deterministic placement of intervention windows on the shared display.
+"""Deterministic placement of intervention windows on the screen the human sees.
 
 Each slot maps to a rectangle of the configured window size. Positions
 cascade by the configured offset with a wrapping modulus, so however large
@@ -9,23 +9,18 @@ from the settings by the caller.
 
 from dataclasses import dataclass
 
+from src.config.display import parse_display_size
+
 
 @dataclass(frozen=True)
 class WindowRect:
-    """The slot and its rectangle on the shared display."""
+    """The slot and its rectangle on the screen the human sees."""
 
     slot: int
     x: int
     y: int
     width: int
     height: int
-
-
-def parse_display_size(display_size: str) -> tuple[int, int]:
-    """Split a `<width>x<height>` display size into its two sides."""
-    width_text, _, height_text = display_size.partition("x")
-
-    return int(width_text), int(height_text)
 
 
 def rect_for_slot(

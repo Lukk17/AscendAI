@@ -4,6 +4,48 @@
 
 Accepted - 2026-10-19
 
+## Amendment, 2026-11-18 (separate-automatic-browsers-from-novnc-display)
+
+The display this record shares between intervention windows is now shared by intervention windows only. Before,
+every headed browser of the container drew on the one Xvfb screen `:99` that x11vnc shows, so an automatic read could
+open a window over the human's window and take the input focus, and keys the human typed could land in the wrong
+browser.
+
+- The automatic browser screen is the process default. supervisord runs a second Xvfb with the same arguments as the
+  first, depth, GLX and render extension included, and a second fluxbox on it, and gives the uvicorn program
+  `DISPLAY` set to `AUTOMATIC_BROWSER_DISPLAY` (`:98` in the image). The Dockerfile no longer sets `DISPLAY`. Only
+  the launch in `_run_window` of `src/reader/strategies/novnc_strategy.py`, which serves `6-novnc` and
+  `POST /api/v2/web/session/establish`, names the human screen: it passes `env`, a full copy of the process
+  environment with `DISPLAY` set to `NOVNC_DISPLAY` (`:99` in the image), built by the pure function `_launch_env`,
+  because Playwright replaces the whole environment when `env` is given. A browser launch added later that names no
+  screen lands on the screen nobody sees.
+- What stays headed and what moves. `4-playwright_stealth` with its shared Chromium, `4a-patchright`,
+  `4b-camoufox` and `5-crawlee_adaptive` stay headed by `PLAYWRIGHT_HEADLESS` and move to the automatic screen, and
+  so do the page screenshots, the crawl jobs and the browser download step of ADR-020, which run through them. The
+  four tier files did not change. `6-novnc` stays headed and is the only browser on the screen the human sees.
+  Camoufox measures its screen from the process display, so it measures the automatic screen, whose size is
+  `AUTOMATIC_BROWSER_DISPLAY_SIZE`.
+- x11vnc stays attached to the human screen only. The second screen has no viewer, no websockify and no port, and
+  is reachable only by processes inside the container through `/tmp/.X11-unix`, like the first. A person on the
+  viewer therefore no longer sees pages an automatic browser opened with a stored login.
+- The settings `NOVNC_DISPLAY`, `AUTOMATIC_BROWSER_DISPLAY` and `AUTOMATIC_BROWSER_DISPLAY_SIZE` are refused at
+  startup when a name is not a colon and a number, when both name one screen, when only one is set, or when the size
+  is not `<width>x<height>`. The rule lives once, in `src/config/display.py`, and `docker-entrypoint.sh` runs it
+  through `python -m src.config.startup_check` before supervisord passes the values to Xvfb. Both names empty, a run
+  outside the container, keeps every browser on the display of the process. The container start refuses both names
+  empty too, because `startup_check` calls the same rule with `allow_unset=False`, so supervisord never starts Xvfb
+  or x11vnc without a screen name. The refusal message names each refused setting and never prints its value.
+- Each fluxbox keeps its own settings folder: the one on the automatic screen runs with `HOME` set to
+  `/home/webhunter/.automatic-screen`, so the two never write `~/.fluxbox` at the same moment. Both retry their start
+  up to 10 times, because supervisord does not wait for the Xvfb of their screen to accept connections.
+
+Rejected: a `DISPLAY` per launch on the automatic tiers, because Camoufox would measure the wrong screen and a new
+launch would default to the human screen. Changing `os.environ["DISPLAY"]` around the NoVNC launch, because it is
+process wide and a concurrent automatic launch would race onto the human screen. Headless automatic tiers and
+Camoufox `headless="virtual"`, because headless is detectable and the virtual screen is 1x1. A second `-screen` in one
+Xvfb, another fluxbox workspace or an off-screen position, because one X server has one input focus. One screen per
+flow stays rejected as Alternative 5 below.
+
 ## Context
 
 ADR-003 gave the service one human-intervention flow at a time: one browser

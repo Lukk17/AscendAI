@@ -274,7 +274,10 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 - `CHALLENGE_WEIGHT_PHRASE_TITLE` - Weight of the phrase_title signal (default: `60`)
 - `CHALLENGE_WEIGHT_PHRASE_BODY` - Weight of the phrase_body signal (default: `30`)
 - `NOVNC_MAX_CONCURRENT_FLOWS` - Maximum concurrent intervention windows per container, a memory constraint as much as a display one (default: `4`)
-- `NOVNC_DISPLAY_SIZE` - Size of the shared Xvfb display as `<width>x<height>`, read by Xvfb and the service; the Dockerfile also sets it for a container started without compose (default: `1920x1080`)
+- `NOVNC_DISPLAY_SIZE` - Size of the screen the human sees in NoVNC as `<width>x<height>`, read by Xvfb and the service. The Dockerfile also sets it for a container started without compose (default: `1920x1080`)
+- `NOVNC_DISPLAY` - X screen the NoVNC windows draw on and x11vnc shows, a colon and a number. Only the NoVNC launch names it (default: empty, which keeps the display of the process, `:99` in the image and both compose files)
+- `AUTOMATIC_BROWSER_DISPLAY` - X screen the automatic browser tiers draw on, which no viewer shows and no port reaches. supervisord makes it the `DISPLAY` of the service process. The service refuses to start when it equals `NOVNC_DISPLAY`, when only one of the two is set, or when either is malformed, and `docker-entrypoint.sh` runs the same check before supervisord starts and also refuses both names empty (default: empty, `:98` in the image and both compose files)
+- `AUTOMATIC_BROWSER_DISPLAY_SIZE` - Size of the automatic browser screen as `<width>x<height>`, read by Xvfb and the startup banner. Changing `NOVNC_DISPLAY_SIZE` does not change it (default: `1920x1080`)
 - `NOVNC_WINDOW_WIDTH_PX` - Width in pixels of each intervention window (default: `1280`)
 - `NOVNC_WINDOW_HEIGHT_PX` - Height in pixels of each intervention window (default: `800`)
 - `NOVNC_WINDOW_CASCADE_OFFSET_PX` - Cascade step in pixels between intervention windows (default: `48`)
@@ -282,11 +285,26 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 - `NOVNC_FLOW_SWEEP_INTERVAL_SECONDS` - Interval in seconds between lease-sweeper runs (default: `30.0`)
 - `NOVNC_FLOW_CANCEL_GRACE_SECONDS` - Bounds reclamation, shutdown and a window close (default: `10.0`)
 - `NOVNC_BUSY_RETRY_AFTER_SECONDS` - Short poll interval answered in the 409 Retry-After header (default: `30`)
-- `NOVNC_PUBLIC_URL` - One base address shared by every container, the address of the web-hunter edge proxy, with no path; unset keeps `PUBLIC_VNC_URL` and the one Ngrok tunnel (default: unset)
-- `VNC_PASSWORD` - Password for the NoVNC desktop. Consumed by `docker-entrypoint.sh`, not by `config.py`. Unset means
-  x11vnc runs with `-nopw` and the container logs a warning at boot. Optional in the standalone deployment too.
-  Without a password anyone who reaches the NoVNC address can control the browser, so set one on a deployment
-  reachable beyond a trusted network. The VNC protocol truncates it to 8 characters.
+- `NOVNC_PUBLIC_URL` - One base address shared by every container, the address of the web-hunter edge proxy, with no user part, path, query or fragment; unset keeps `PUBLIC_VNC_URL` and the one Ngrok tunnel (default: unset)
+- `VNC_PASSWORD` - Password for the NoVNC desktop, set in `.env`. Consumed by `docker-entrypoint.sh`,
+  not by `config.py`. Unset or empty means x11vnc runs with `-nopw` and the container logs a warning at boot. Optional
+  in the standalone deployment too. Without a password anyone who reaches the NoVNC address can control the browser,
+  so set one on a deployment reachable beyond a trusted network. The VNC protocol truncates it to 8 characters. Both
+  compose files hand it over as the compose secret `vnc_password_from_env` with the source `environment: VNC_PASSWORD`
+  (Docker Compose 2.6.0 or newer), mounted at `/run/secrets/vnc_password`, so it is not in the configured environment
+  of the container, and neither `docker inspect` nor a `docker compose exec` session shows it. Unset or empty, compose
+  mounts the empty file `../../infra/web-hunter-vnc/no-password` (`deploy-standalone/vnc/no-password` in the bundle)
+  there instead. The entrypoint writes the password to `/run/vnc/passwd`, on a memory-only file system (tmpfs) only
+  the service user can open, hands x11vnc that file with `-passwdfile`, and removes the variable from the environment
+  before supervisord starts, so it is on no command line and in no other process. It refuses the value, and the
+  container does not start, when it holds more than 1000 bytes, is only spaces, starts or ends with a space or a tab,
+  starts with `#`, or holds a line break, `__SKIP__`, `__COMM__`, `__EMPTY__` or `__BEGIN_VIEWONLY__`, which that file
+  reads differently. The refusal shows no part of the value.
+- `VNC_PASSWORD_FILE` - Path of a file holding the NoVNC password, read by `docker-entrypoint.sh` with the same rules
+  as `VNC_PASSWORD`. One final line feed, which editors add, is dropped. Any other line break and a null byte are
+  refused. An empty file, or one holding only a line feed, means no password. A missing file, or a file with content
+  the service user cannot read, is refused. Both compose files set it to `/run/secrets/vnc_password`. A plain `docker run` may set
+  `VNC_PASSWORD` or `VNC_PASSWORD_FILE`, and setting both is refused (default: unset)
 - `CRAWL_MAX_SEEDS` - Most seeds in one crawl request (default: `20`)
 - `CRAWL_MAX_PATTERNS` - Most include patterns and most exclude patterns in one crawl request (default: `50`)
 - `CRAWL_MAX_DEPTH` - Largest `max_depth` a crawl request may ask for (default: `5`)
@@ -419,7 +437,8 @@ docker compose up -d
 
 **Sync rule.** [`deploy-standalone/searxng/settings.yml`](deploy-standalone/searxng/settings.yml) is a byte-identical copy of
 `../../infra/searxng/settings.yml`, and [`deploy-standalone/edge/Caddyfile`](deploy-standalone/edge/Caddyfile) is a byte-identical
-copy of `../../infra/web-hunter-edge/Caddyfile`, so a `diff` of each pair is the whole check. When you change one file of a pair,
+copy of `../../infra/web-hunter-edge/Caddyfile`, and [`deploy-standalone/vnc/no-password`](deploy-standalone/vnc/no-password) is a
+byte-identical copy of `../../infra/web-hunter-vnc/no-password`, an empty file, so a `diff` of each pair is the whole check. When you change one file of a pair,
 change the other in the same commit. The same applies to environment variables: a new variable in the scrapper stack goes into the root
 `.env.example`, into [`deploy-standalone/.env.example`](deploy-standalone/.env.example), and into the configuration table in
 [deploy-standalone/README.md](deploy-standalone/README.md).

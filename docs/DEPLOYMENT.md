@@ -36,7 +36,8 @@ stack and compose will refuse to start without them, naming the one that is miss
 - `NGROK_AUTHTOKEN`. Only when running `ngrok-ascend-web-hunter`.
 
 `VNC_PASSWORD` is optional, locally and in the standalone deployment. Leaving it empty means the NoVNC desktop accepts
-any client and the container logs a warning at boot. Port 7900 is never published outside the compose network, but the
+any client and the container logs a warning at boot. Compose hands it to the container as a secret read from that
+variable, which needs Docker Compose 2.6.0 or newer, so `docker inspect` does not show it. Port 7900 is never published outside the compose network, but the
 ngrok tunnel puts that desktop on the public internet, so anyone who reaches the tunnel address can control the browser.
 Set it on a deployment reachable beyond a trusted network.
 

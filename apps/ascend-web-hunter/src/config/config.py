@@ -1,12 +1,12 @@
 import tempfile
 from pathlib import Path
 from typing import Final, Literal
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ascend_python_common.settings import CsvTuple, RateLimit, ServiceSettings
+from ascend_python_common.settings import CsvTuple, RateLimit, ServiceSettings, require_http_url
 from pydantic import Field, field_validator, model_validator
 
+from src.config.display import check_display_pair, parse_display_size
 from src.download.families import DOWNLOAD_MODULE, FILE_FAMILIES
 from src.session.profile_pattern import PROFILE_PATTERN, is_valid_profile
 
@@ -128,8 +128,30 @@ class Settings(ServiceSettings):
     NOVNC_DISPLAY_SIZE: str = Field(
         default="1920x1080",
         description=(
-            "Size of the shared Xvfb display as <width>x<height>. Xvfb and the service read "
-            "the same variable; the Dockerfile also sets it for a container started without compose."
+            "Size of the screen the human sees as <width>x<height>. Xvfb and the service read "
+            "the same variable. The Dockerfile also sets it for a container started without compose."
+        ),
+    )
+    NOVNC_DISPLAY: str = Field(
+        default="",
+        description=(
+            "X screen the intervention windows draw on and the remote viewer shows, a colon and a number. "
+            "Empty keeps the display of the service process. Set together with AUTOMATIC_BROWSER_DISPLAY."
+        ),
+    )
+    AUTOMATIC_BROWSER_DISPLAY: str = Field(
+        default="",
+        description=(
+            "X screen every automatic browser tier draws on, which no viewer shows, a colon and a number. "
+            "supervisord makes it the DISPLAY of the service process. Empty keeps the display of the "
+            "service process. Set together with NOVNC_DISPLAY."
+        ),
+    )
+    AUTOMATIC_BROWSER_DISPLAY_SIZE: str = Field(
+        default="1920x1080",
+        description=(
+            "Size of the automatic browser screen as <width>x<height>. Xvfb and the startup banner read "
+            "the same variable. The Dockerfile also sets it for a container started without compose."
         ),
     )
     NOVNC_WINDOW_WIDTH_PX: int = Field(
@@ -237,8 +259,10 @@ class Settings(ServiceSettings):
         default=None,
         description=(
             "One base address shared by every ascend-web-hunter container, the address of the "
-            "web-hunter edge proxy, an absolute http or https URL with no path. Unset keeps "
-            "today's PUBLIC_VNC_URL resolution and the one Ngrok tunnel, which serve one container."
+            "web-hunter edge proxy, an absolute http or https URL with no user part, path, query or "
+            "fragment. "
+            "Unset keeps today's PUBLIC_VNC_URL resolution and the one Ngrok tunnel, which serve one "
+            "container."
         ),
     )
     REDIS_URL: str = Field(
@@ -889,12 +913,7 @@ class Settings(ServiceSettings):
 
     @model_validator(mode="after")
     def _validate_novnc_display_size(self) -> "Settings":
-        parts = self.NOVNC_DISPLAY_SIZE.split("x")
-        if len(parts) != 2 or not all(part.isdigit() for part in parts):
-            raise ValueError(
-                f"NOVNC_DISPLAY_SIZE {self.NOVNC_DISPLAY_SIZE!r} must read <width>x<height>, e.g. '1920x1080'"
-            )
-        width, height = int(parts[0]), int(parts[1])
+        width, height = _parsed_display_size("NOVNC_DISPLAY_SIZE", self.NOVNC_DISPLAY_SIZE)
         if width < self.NOVNC_WINDOW_WIDTH_PX:
             raise ValueError(
                 f"NOVNC_DISPLAY_SIZE {self.NOVNC_DISPLAY_SIZE!r} is smaller than "
@@ -907,16 +926,18 @@ class Settings(ServiceSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def _validate_displays(self) -> "Settings":
+        _parsed_display_size("AUTOMATIC_BROWSER_DISPLAY_SIZE", self.AUTOMATIC_BROWSER_DISPLAY_SIZE)
+        check_display_pair(self.NOVNC_DISPLAY, self.AUTOMATIC_BROWSER_DISPLAY, allow_unset=True)
+        return self
+
     @field_validator("NOVNC_PUBLIC_URL")
     @classmethod
     def _validate_novnc_public_url(cls, value: str | None) -> str | None:
         if value is None or value == "":
             return None
-        parsed = urlparse(value)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.path != "":
-            raise ValueError(
-                f"NOVNC_PUBLIC_URL must be an absolute http or https URL with no path, got {value!r}"
-            )
+        require_http_url("NOVNC_PUBLIC_URL", value, base_only=True)
         return value
 
     @field_validator("SESSION_DEFAULT_PROFILE")
@@ -1053,6 +1074,13 @@ class Settings(ServiceSettings):
     def download_work_dir(self) -> Path:
         """The subfolder of ``DOWNLOAD_TEMP_DIR`` the service owns and alone cleans."""
         return Path(self.DOWNLOAD_TEMP_DIR) / DOWNLOAD_TEMP_FOLDER
+
+
+def _parsed_display_size(setting: str, value: str) -> tuple[int, int]:
+    try:
+        return parse_display_size(value)
+    except ValueError as exc:
+        raise ValueError(f"{setting} {exc}") from exc
 
 
 settings = Settings()

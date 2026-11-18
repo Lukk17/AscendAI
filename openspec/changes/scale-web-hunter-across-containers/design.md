@@ -288,7 +288,7 @@ ship as one release, ascend-web-hunter `0.0.16`, after the last of them. `add-fi
 `docs/architecture/arc42/02-constraints.md`, and writes the shared `## [0.0.16]` entry at the top of `CHANGELOG.md`.
 This change bumps no version and adds its own lines to that entry (task 7.2). It publishes no image, runs no release
 workflow, moves no image tag in the bundle and updates no homelab deployment. The image publish through the release
-workflow, the bundle's image tag `v0.0.16` and the homelab update are the final tasks of
+workflow, the check of the bundle's image tag `v0.0.16` and the homelab update are the final tasks of
 `separate-automatic-browsers-from-novnc-display`, each with the owner's approval at run time. The development compose
 file of ascend-web-hunter carries no `service.version` line today (checked on 2026-11-11), so nothing there moves.
 

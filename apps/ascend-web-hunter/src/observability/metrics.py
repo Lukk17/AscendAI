@@ -64,7 +64,7 @@ CIRCUIT_BREAKER_OPEN_TOTAL = Counter(
 
 NOVNC_FLOW_BUSY_TOTAL = Counter(
     "novnc_flow_busy_total",
-    "Requests rejected because a NoVNC intervention was already holding the shared browser/display",
+    "Requests rejected because a NoVNC intervention was already holding the screen the human sees",
 )
 
 NOVNC_ACTIVE_FLOWS = Gauge(

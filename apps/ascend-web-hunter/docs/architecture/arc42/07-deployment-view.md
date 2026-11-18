@@ -98,7 +98,7 @@ process from starting at all, not something a probe needs to model. See
 
 ### Docker image
 
-The service uses `mcr.microsoft.com/playwright/python:v1.58.0-noble` as its base image. This provides Chromium,
+The service uses `mcr.microsoft.com/playwright/python:v1.60.0-noble` as its base image. This provides Chromium,
 Xvfb, and the full Playwright browser dependencies required by `PlaywrightStrategy`, `CrawleeStrategy`, and
 `NoVNCStrategy`. The image is significantly larger than a minimal Python image; browser dependencies are the
 dominant size contributor.
@@ -106,5 +106,21 @@ dominant size contributor.
 `src/assets/fanboy-annoyance.txt` ships inside the image via the same `COPY src/ src/` that already carries
 `src/assets/user_agents.json`; no separate `COPY` step exists for it. A blocklist refreshed via
 `POST /api/v1/blocklist/refresh` writes back to that same in-container path, so it only persists across a
-container restart if that path is bind-mounted or volume-mounted to somewhere durable - this deployment does not
+container restart if that path is bind-mounted or volume-mounted to somewhere durable. This deployment does not
 mount one, so a restart reverts to whatever was last baked into the image.
+
+### Two virtual screens in each container
+
+Each container runs two Xvfb screens under supervisord, each with its own fluxbox, both with the same depth, GLX and
+render extension. The service process and every browser it starts without naming a screen draw on the second one.
+
+| Screen | Setting (image default) | Size setting | Who draws on it | Who can see it |
+| :--- | :--- | :--- | :--- | :--- |
+| The screen the human sees | `NOVNC_DISPLAY` (`:99`) | `NOVNC_DISPLAY_SIZE` | Only the `6-novnc` windows, also opened by `POST /api/v2/web/session/establish` | x11vnc, websockify on port 7900, the edge proxy and the Ngrok tunnel |
+| The automatic browser screen | `AUTOMATIC_BROWSER_DISPLAY` (`:98`) | `AUTOMATIC_BROWSER_DISPLAY_SIZE` | `4-playwright_stealth`, `4a-patchright`, `4b-camoufox`, `5-crawlee_adaptive`, and the screenshots, crawl jobs and browser download step that use them | Nobody: no viewer and no port, only processes inside the container |
+
+`docker-entrypoint.sh` checks the settings with `python -m src.config.startup_check` before supervisord starts, so a
+pair that names one screen twice, or two empty names, never reaches Xvfb. The fluxbox of the automatic screen keeps
+its settings under `/home/webhunter/.automatic-screen`, apart from the other one. The memory cost of the second Xvfb and fluxbox is not measured
+yet. See the 2026-11-18 amendment of
+[ADR-013](../decisions/ADR-013-concurrent-human-intervention-windows.md).

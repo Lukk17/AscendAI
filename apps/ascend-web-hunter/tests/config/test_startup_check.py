@@ -1,0 +1,201 @@
+import os
+import subprocess
+import sys
+from importlib import import_module
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from pydantic import ValidationError
+
+from src.config.config import Settings, settings
+from src.config.startup_check import main
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_REFUSED = "[ascend-web-hunter] The settings are refused, nothing is started:"
+_INPUT_MARKER = "input-value-marker-4711"
+_INTERPRETER_VARIABLES = ("PATH", "SYSTEMROOT")
+_BOTH_SCREENS = {"NOVNC_DISPLAY": ":99", "AUTOMATIC_BROWSER_DISPLAY": ":98"}
+
+
+def _run_the_check(working_directory: Path, **environment: str) -> subprocess.CompletedProcess[str]:
+    interpreter = {name: os.environ[name] for name in _INTERPRETER_VARIABLES if name in os.environ}
+
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "src.config.startup_check"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=working_directory,
+        env={
+            **interpreter,
+            "HOME": str(working_directory),
+            "PYTHONPATH": os.pathsep.join((str(PROJECT_ROOT), str(PROJECT_ROOT / "src"))),
+            **environment,
+        },
+    )
+
+
+def _refusal(**environment: str) -> ValidationError:
+    with patch.dict(os.environ, environment), pytest.raises(ValidationError) as refusal:
+        Settings()
+
+    return refusal.value
+
+
+@pytest.fixture
+def _both_screens_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "NOVNC_DISPLAY", ":99")
+    monkeypatch.setattr(settings, "AUTOMATIC_BROWSER_DISPLAY", ":98")
+
+
+@pytest.mark.usefixtures("_both_screens_set")
+def test_accepted_settings_pass_the_check_after_building_the_settings_module() -> None:
+    # when
+    with patch("src.config.startup_check.import_module", wraps=import_module) as importer:
+        exit_code = main()
+
+    # then
+    assert exit_code == 0
+    importer.assert_called_once_with("src.config.config")
+
+
+def test_both_screens_empty_fail_the_check_and_name_both_settings(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # given
+    monkeypatch.setattr(settings, "NOVNC_DISPLAY", "")
+    monkeypatch.setattr(settings, "AUTOMATIC_BROWSER_DISPLAY", "")
+
+    # when
+    exit_code = main()
+
+    # then
+    assert exit_code == 1
+    error_output = capsys.readouterr().err
+    assert error_output.startswith(_REFUSED)
+    assert "NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY are both empty" in error_output
+
+
+def test_refused_settings_fail_the_check_and_name_the_setting(capsys: pytest.CaptureFixture[str]) -> None:
+    # given
+    refusal = _refusal(NOVNC_DISPLAY=":99", AUTOMATIC_BROWSER_DISPLAY=":99")
+
+    # when
+    with patch("src.config.startup_check.import_module", side_effect=refusal):
+        exit_code = main()
+
+    # then
+    assert exit_code == 1
+    assert "NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name ':99'" in capsys.readouterr().err
+
+
+def test_a_refused_field_is_named_without_its_input_value(capsys: pytest.CaptureFixture[str]) -> None:
+    # given
+    refusal = _refusal(NOVNC_MAX_CONCURRENT_FLOWS=_INPUT_MARKER)
+
+    # when
+    with patch("src.config.startup_check.import_module", side_effect=refusal):
+        exit_code = main()
+
+    # then
+    assert exit_code == 1
+    error_output = capsys.readouterr().err
+    assert "NOVNC_MAX_CONCURRENT_FLOWS: " in error_output
+    assert _INPUT_MARKER not in error_output
+
+
+def test_an_unexpected_failure_fails_the_check_with_its_type_name_only(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # given
+    failure = RuntimeError(f"cannot read {_INPUT_MARKER}")
+
+    # when
+    with patch("src.config.startup_check.import_module", side_effect=failure):
+        exit_code = main()
+
+    # then
+    assert exit_code == 1
+    error_output = capsys.readouterr().err
+    assert error_output == f"{_REFUSED} RuntimeError\n"
+
+
+def test_the_module_run_as_a_program_exits_zero_on_accepted_settings(tmp_path: Path) -> None:
+    # when
+    answer = _run_the_check(tmp_path, **_BOTH_SCREENS)
+
+    # then
+    assert answer.returncode == 0, answer.stderr
+
+
+def test_the_module_run_as_a_program_exits_one_on_refused_settings(tmp_path: Path) -> None:
+    # when
+    answer = _run_the_check(tmp_path, NOVNC_DISPLAY=":99", AUTOMATIC_BROWSER_DISPLAY=":99")
+
+    # then
+    assert answer.returncode == 1
+    assert answer.stderr.startswith(_REFUSED)
+    assert "NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name ':99'" in answer.stderr
+
+
+def test_the_module_run_as_a_program_exits_one_when_both_screens_are_empty(tmp_path: Path) -> None:
+    # when
+    answer = _run_the_check(tmp_path, NOVNC_DISPLAY="", AUTOMATIC_BROWSER_DISPLAY="")
+
+    # then
+    assert answer.returncode == 1
+    assert answer.stderr.startswith(_REFUSED)
+    assert "NOVNC_DISPLAY" in answer.stderr
+    assert "AUTOMATIC_BROWSER_DISPLAY" in answer.stderr
+
+
+def test_the_module_run_as_a_program_never_prints_an_input_value(tmp_path: Path) -> None:
+    # when
+    answer = _run_the_check(tmp_path, **_BOTH_SCREENS, NOVNC_MAX_CONCURRENT_FLOWS=_INPUT_MARKER)
+
+    # then
+    assert answer.returncode == 1
+    assert "NOVNC_MAX_CONCURRENT_FLOWS" in answer.stderr
+    assert _INPUT_MARKER not in answer.stderr
+
+
+def test_the_module_run_as_a_program_never_prints_the_user_part_of_a_refused_address(tmp_path: Path) -> None:
+    # when
+    answer = _run_the_check(
+        tmp_path, **_BOTH_SCREENS, NOVNC_PUBLIC_URL=f"https://user:{_INPUT_MARKER}@edge.example/path"
+    )
+
+    # then
+    assert answer.returncode == 1
+    assert "NOVNC_PUBLIC_URL" in answer.stderr
+    assert _INPUT_MARKER not in answer.stderr
+
+
+def test_the_module_run_as_a_program_names_an_unparsable_setting_without_its_value(tmp_path: Path) -> None:
+    # when
+    answer = _run_the_check(tmp_path, **_BOTH_SCREENS, ERROR_KEYWORDS=_INPUT_MARKER)
+
+    # then
+    assert answer.returncode == 1
+    assert answer.stderr.startswith(_REFUSED)
+    assert "ERROR_KEYWORDS" in answer.stderr
+    assert _INPUT_MARKER not in answer.stderr
+
+
+def test_the_module_run_as_a_program_never_prints_a_secret_beside_another_refusal(tmp_path: Path) -> None:
+    # when
+    answer = _run_the_check(
+        tmp_path,
+        NOVNC_DISPLAY=":99",
+        AUTOMATIC_BROWSER_DISPLAY=":99",
+        EXTRACTION_LLM_API_KEY=_INPUT_MARKER,
+        OBJECT_STORE_S3_SECRET_KEY=_INPUT_MARKER,
+        OBJECT_STORE_S3_ACCESS_KEY=_INPUT_MARKER,
+        REDIS_URL=f"redis://:{_INPUT_MARKER}@redis:6379/0",
+    )
+
+    # then
+    assert answer.returncode == 1
+    assert "NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name ':99'" in answer.stderr
+    assert _INPUT_MARKER not in answer.stderr

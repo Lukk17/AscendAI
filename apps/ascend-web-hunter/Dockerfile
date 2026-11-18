@@ -45,6 +45,7 @@ RUN groupadd --gid 10001 webhunter && \
     useradd --uid 10001 --gid 10001 --create-home --home-dir /home/webhunter --shell /usr/sbin/nologin webhunter && \
     install -d -m 1777 /tmp/.X11-unix && \
     install -d -m 0700 -o webhunter -g webhunter /run/vnc && \
+    install -d -m 0700 -o webhunter -g webhunter /home/webhunter/.automatic-screen && \
     install -d -m 0755 -o webhunter -g webhunter /app/.crawlee_storage
 
 COPY --from=builder /opt/venv /opt/venv
@@ -79,8 +80,10 @@ RUN pip install --no-cache-dir --no-deps . && \
 
 # Environment variables
 ENV PYTHONUNBUFFERED=1
-ENV DISPLAY=:99
+ENV NOVNC_DISPLAY=:99
 ENV NOVNC_DISPLAY_SIZE=1920x1080
+ENV AUTOMATIC_BROWSER_DISPLAY=:98
+ENV AUTOMATIC_BROWSER_DISPLAY_SIZE=1920x1080
 ENV DBUS_SESSION_BUS_ADDRESS=autolaunch:
 ENV API_HOST=0.0.0.0
 ENV API_PORT=7021

@@ -94,6 +94,20 @@ two add their own lines.
 - Part B, "Two copies", of the e2e spec `20-concurrent-interventions-test.md`, with the Bruno requests
   `edge-mcp-initialize-stateless.yml`, `edge-mcp-session-interventions.yml`, `edge-novnc-page.yml`,
   `edge-novnc-unknown-name.yml` and `edge-ready.yml`.
+- A second virtual screen in each container, with its own Xvfb and fluxbox and no viewer, no websockify and no
+  port. The automatic browser tiers `4-playwright_stealth`, `4a-patchright`, `4b-camoufox` and
+  `5-crawlee_adaptive`, and the screenshots, crawl jobs and browser download step that use them, draw on it, headed
+  as before. The screen the human sees in NoVNC carries only intervention windows, so an automatic read can no
+  longer cover a human's window, take the input focus or receive the keys the human types, and a person on the
+  viewer no longer sees pages an automatic browser opened. Recorded as the 2026-11-18 amendment of ADR-013.
+- The settings `NOVNC_DISPLAY` and `AUTOMATIC_BROWSER_DISPLAY` (empty in the code, `:99` and `:98` in the image and
+  in both compose files) and `AUTOMATIC_BROWSER_DISPLAY_SIZE` (default `1920x1080`). The service refuses to start
+  when a screen name is not a colon and a number, when both name one screen, when only one is set, or when the size
+  is not `<width>x<height>`.
+- The startup banner line `Automatic browser display`, with the screen the service process draws on and its size,
+  and a warning when that screen is not `AUTOMATIC_BROWSER_DISPLAY`. The `NoVNC display` line keeps its format.
+- The development dependency `python-xlib` pinned to `0.33` (LGPL 2 or later, tests only, not in the image) for
+  the integration test `tests/integration/test_automatic_browser_display.py`.
 
 ### Changed
 - The `ascend-web-hunter` service of both compose files has no fixed container name, no fixed host name and no
@@ -142,6 +156,17 @@ two add their own lines.
   of a host now counts the private part of the public suffix list, so `alice.github.io` and `bob.github.io` are two
   sites for stored sessions, the tier memory, the NoVNC windows, the extraction recipes, the read cache purge and
   the same-site rule of crawl jobs.
+- The image no longer sets `DISPLAY`. supervisord gives the service process the screen `AUTOMATIC_BROWSER_DISPLAY`,
+  and only the NoVNC launch names `NOVNC_DISPLAY`. `NOVNC_DISPLAY_SIZE` is the size of the screen the human sees
+  only.
+- `docker-entrypoint.sh` checks every setting with `python -m src.config.startup_check` before supervisord starts.
+  A setting the service refuses, or both screen names empty, now stops the container with a message that names the
+  setting and never its value, before Xvfb or uvicorn starts, instead of leaving uvicorn failing under supervisord.
+- Upgrade note: an operator who changed `NOVNC_DISPLAY_SIZE` sees the automatic browsers back at `1920x1080` until
+  `AUTOMATIC_BROWSER_DISPLAY_SIZE` is set to the same size.
+- The standalone bundle pulls `v0.0.16`. An older image ignores `VNC_PASSWORD_FILE` and would run the NoVNC
+  desktop with no password under the new compose file, so the bundle refuses to start with an image not found
+  error until `v0.0.16` is published, rather than run open.
 
 ### Fixed
 - Stored login cookies are sent per request after RFC 6265 on the first address and on every redirect hop: a
@@ -167,6 +192,24 @@ two add their own lines.
 - Crawl results on the standalone bundle. Its object store address pointed at `host.docker.internal:4566`, where
   a bundle host runs no store, and now defaults to the bundled `floci`.
 - A NoVNC captcha window that was never polled now records the outcome `timeout` instead of `rejected`.
+- An automatic browser read no longer opens a window over the human's NoVNC window or takes its keys. Every
+  automatic browser tier draws on a second screen that no viewer shows, so the screen of NoVNC carries only the
+  intervention windows.
+- The VNC password is no longer on a process command line or in the environment of supervisord, uvicorn and the
+  browsers. `docker-entrypoint.sh` writes it into a file only the service user can read, x11vnc reads that file
+  with `-passwdfile` instead of `-rfbauth`, and the entrypoint unsets `VNC_PASSWORD` before anything else starts.
+  A `VNC_PASSWORD` that starts with `#`, holds a line break, `__SKIP__`, `__COMM__`, `__EMPTY__` or
+  `__BEGIN_VIEWONLY__`, is only spaces, starts or ends with a space or a tab, or holds more than 1000 bytes now stops
+  the container with a message that shows no part of it. Recorded as the 2026-11-18 amendment of ADR-003.
+- Both compose files hand `VNC_PASSWORD` to the container as a compose secret mounted at
+  `/run/secrets/vnc_password`, so `docker inspect` and `docker compose exec` sessions no longer show it, and keep
+  `/run/vnc` on a memory-only file system. This needs Docker Compose 2.6.0 or newer. `.env` is unchanged, and an
+  empty or unset `VNC_PASSWORD` still means no password. The entrypoint also reads the new `VNC_PASSWORD_FILE`,
+  drops one final line feed from it, and refuses any other line break and a null byte.
+- A refused `NOVNC_PUBLIC_URL` no longer shows its `user:password@` part, path or query in the error, only its
+  scheme, host and port, and names the rule it broke. Through `ascend-python-common==2.1.0` no refused setting
+  shows its value at all. A user part, a query or a fragment in `NOVNC_PUBLIC_URL`, an empty `?` or `#`
+  included, is now refused like a path.
 - Successful answers of rate limited routes no longer carry a `Retry-After` header, through
   `ascend-python-common==2.1.0`. A `Retry-After` a refusal sets on purpose, such as on `novnc_busy`,
   `too_many_downloads` or `download_budget_exceeded`, is kept exactly as set. The `rate_limited` refusal answers

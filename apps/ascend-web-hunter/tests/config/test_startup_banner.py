@@ -15,6 +15,7 @@ from ascend_python_common.startup_banner import (
     FAILED,
     NOT_CONFIGURED,
     BannerCheck,
+    BannerLine,
     warning,
 )
 
@@ -350,6 +351,84 @@ def test_banner_prints_default_novnc_display_size(
     # then
     assert "NoVNC display" in text
     assert Settings().NOVNC_DISPLAY_SIZE in text
+
+
+def _external_service_entry(label: str) -> BannerLine | BannerCheck:
+    [external] = [section for section in _stubbed_sections() if section.title == "External services"]
+    [entry] = [entry for entry in external.entries if entry.label == label]
+
+    return entry
+
+
+def _external_service_line(label: str) -> str:
+    entry = _external_service_entry(label)
+    assert isinstance(entry, BannerLine)
+
+    return entry.value
+
+
+def test_banner_names_the_automatic_browser_screen_the_process_draws_on_and_its_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    monkeypatch.setenv("DISPLAY", ":98")
+    monkeypatch.setattr(settings, "AUTOMATIC_BROWSER_DISPLAY", ":98")
+    monkeypatch.setattr(settings, "AUTOMATIC_BROWSER_DISPLAY_SIZE", "1600x900")
+
+    # when
+    value = _external_service_line("Automatic browser display")
+
+    # then
+    assert value == ":98 1600x900"
+
+
+@pytest.mark.parametrize(("process_display", "shown"), [(":99", ":99"), (None, "no DISPLAY")])
+def test_banner_warns_when_the_process_draws_elsewhere_than_the_automatic_browser_screen(
+    monkeypatch: pytest.MonkeyPatch, process_display: str | None, shown: str
+) -> None:
+    # given
+    if process_display is None:
+        monkeypatch.delenv("DISPLAY", raising=False)
+    else:
+        monkeypatch.setenv("DISPLAY", process_display)
+    monkeypatch.setattr(settings, "AUTOMATIC_BROWSER_DISPLAY", ":98")
+    monkeypatch.setattr(settings, "AUTOMATIC_BROWSER_DISPLAY_SIZE", "1600x900")
+
+    # when
+    entry = _external_service_entry("Automatic browser display")
+
+    # then
+    assert entry == BannerCheck(
+        label="Automatic browser display",
+        target=f"{shown} 1600x900",
+        status=warning("AUTOMATIC_BROWSER_DISPLAY is :98"),
+    )
+
+
+def test_banner_names_the_process_display_when_no_automatic_browser_screen_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    monkeypatch.setattr(settings, "AUTOMATIC_BROWSER_DISPLAY", "")
+
+    # when
+    value = _external_service_line("Automatic browser display")
+
+    # then
+    assert value == "the display of the service process"
+
+
+def test_banner_novnc_display_line_still_carries_the_size_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.setattr(settings, "NOVNC_DISPLAY", ":99")
+    monkeypatch.setattr(settings, "AUTOMATIC_BROWSER_DISPLAY", ":98")
+    monkeypatch.setattr(settings, "NOVNC_DISPLAY_SIZE", "1600x900")
+
+    # when
+    value = _external_service_line("NoVNC display")
+
+    # then
+    assert value == "1600x900"
 
 
 def test_banner_sections_have_expected_titles() -> None:

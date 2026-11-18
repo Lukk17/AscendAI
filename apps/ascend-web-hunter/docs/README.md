@@ -24,7 +24,7 @@ docs/
 | :--- | :--- |
 | [ADR-001](architecture/decisions/ADR-001-multi-tier-extraction-strategy.md) | Multi-tier extraction: six strategies in fixed escalation order, `BeautifulSoup` first, `NoVNC` last. |
 | [ADR-002](architecture/decisions/ADR-002-cloudflare-cookie-persistence-redis.md) | Cloudflare cookie persistence in Redis with 2-hour TTL and in-process fallback. |
-| [ADR-003](architecture/decisions/ADR-003-novnc-ngrok-captcha-intervention.md) | NoVNC + Ngrok for human CAPTCHA and login-wall intervention. Dynamic URL extraction from Ngrok API. |
+| [ADR-003](architecture/decisions/ADR-003-novnc-ngrok-captcha-intervention.md) | NoVNC + Ngrok for human CAPTCHA and login-wall intervention. Dynamic URL extraction from Ngrok API. Amended 2026-11-18: the VNC password reaches the container as a compose secret and x11vnc through a file on a memory-only file system, never a command line or another process. |
 | [ADR-004](architecture/decisions/ADR-004-searxng-meta-search-backend.md) | SearXNG as the sole meta-search backend. Privacy-first, self-hosted, no per-query API key. |
 | [ADR-005](architecture/decisions/ADR-005-strategy-budget-and-singleton-chromium.md) | READ_TOTAL_BUDGET=90s strategy chain deadline, singleton Chromium in lifespan, escalation recursion guard. |
 | [ADR-006](architecture/decisions/ADR-006-proxy-seam-and-fingerprint.md) | Outbound proxy seam and browser fingerprint rotation. |
@@ -34,7 +34,7 @@ docs/
 | [ADR-010](architecture/decisions/ADR-010-producer-aware-session-replay.md) | Every session record names the tier that produced it; a stored session starts the read at the browser tiers. |
 | [ADR-011](architecture/decisions/ADR-011-caller-selectable-starting-tier.md) | A caller may name the tier the escalation chain starts at, and escalation continues from there. |
 | [ADR-012](architecture/decisions/ADR-012-connect-time-address-pinning.md) | Every fetch connects to the address its own SSRF lookup validated; the browser tiers too, since 2026-11-09 through a local pinned tunnel. |
-| [ADR-013](architecture/decisions/ADR-013-concurrent-human-intervention-windows.md) | Concurrent human-intervention windows on one shared display: per-container slots, Redis flow records, joins, ephemeral CDP ports, cascade layout, owner-named VNC URLs. |
+| [ADR-013](architecture/decisions/ADR-013-concurrent-human-intervention-windows.md) | Concurrent human-intervention windows on one shared display: per-container slots, Redis flow records, joins, ephemeral CDP ports, cascade layout, owner-named VNC URLs. Amended 2026-11-18: automatic browsers draw on a second screen that no viewer shows. |
 | [ADR-014](architecture/decisions/ADR-014-scored-challenge-detection.md) | Scored challenge verdict over five signal families, catalogue with provenance, fixture corpus as the admission rule. |
 | [ADR-015](architecture/decisions/ADR-015-patched-browser-tiers-and-tier-memory.md) | Patched browser tiers (`4a-patchright`, `4b-camoufox`), FlareSolverr off by default (removed by ADR-018), the guarded browser route handler and per-domain tier memory. Amended 2026-11-06 for the tier memory write rule. |
 | [ADR-016](architecture/decisions/ADR-016-scored-ensemble-replaces-recall-pass.md) | Scored ensemble of trafilatura and readability-lxml replacing the recall pass; higher score wins, ties to trafilatura. |

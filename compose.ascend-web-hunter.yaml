@@ -328,6 +328,9 @@ services:
       - NOVNC_PUBLIC_URL=${NOVNC_PUBLIC_URL:-}
       - NOVNC_MAX_CONCURRENT_FLOWS=${NOVNC_MAX_CONCURRENT_FLOWS:-4}
       - NOVNC_DISPLAY_SIZE=${NOVNC_DISPLAY_SIZE:-1920x1080}
+      - NOVNC_DISPLAY=${NOVNC_DISPLAY:-:99}
+      - AUTOMATIC_BROWSER_DISPLAY=${AUTOMATIC_BROWSER_DISPLAY:-:98}
+      - AUTOMATIC_BROWSER_DISPLAY_SIZE=${AUTOMATIC_BROWSER_DISPLAY_SIZE:-1920x1080}
       - NOVNC_WINDOW_WIDTH_PX=${NOVNC_WINDOW_WIDTH_PX:-1280}
       - NOVNC_WINDOW_HEIGHT_PX=${NOVNC_WINDOW_HEIGHT_PX:-800}
       - NOVNC_WINDOW_CASCADE_OFFSET_PX=${NOVNC_WINDOW_CASCADE_OFFSET_PX:-48}
@@ -335,9 +338,14 @@ services:
       - NOVNC_FLOW_SWEEP_INTERVAL_SECONDS=${NOVNC_FLOW_SWEEP_INTERVAL_SECONDS:-30.0}
       - NOVNC_FLOW_CANCEL_GRACE_SECONDS=${NOVNC_FLOW_CANCEL_GRACE_SECONDS:-10.0}
       - NOVNC_BUSY_RETRY_AFTER_SECONDS=${NOVNC_BUSY_RETRY_AFTER_SECONDS:-30}
-      - VNC_PASSWORD=${VNC_PASSWORD:-}
+      - VNC_PASSWORD_FILE=/run/secrets/vnc_password
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       - OTEL_SERVICE_NAME=ascend-web-hunter
+    secrets:
+      - source: vnc_password${VNC_PASSWORD:+_from_env}
+        target: vnc_password
+    tmpfs:
+      - /run/vnc:uid=10001,gid=10001,mode=0700
     shm_size: "2gb"
     depends_on:
       searxng:
@@ -433,6 +441,12 @@ configs:
       AlertExceedsMax yes
       AlertEncrypted yes
       AlertEncryptedArchive yes
+
+secrets:
+  vnc_password:
+    file: ./infra/web-hunter-vnc/no-password
+  vnc_password_from_env:
+    environment: VNC_PASSWORD
 
 volumes:
   clamavdb:

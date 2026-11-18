@@ -1,4 +1,5 @@
 import logging
+import os
 import socket
 import urllib.error
 import urllib.request
@@ -42,6 +43,9 @@ APP_NAME = "ascend-web-hunter"
 _ALLOWED_PROBE_SCHEMES = ("http://", "https://")
 _HEALTH_PATH = "/health"
 _ROUTE_OFF = "route off"
+_PROCESS_DISPLAY = "the display of the service process"
+_NO_PROCESS_DISPLAY = "no DISPLAY"
+_AUTOMATIC_BROWSER_DISPLAY_LABEL = "Automatic browser display"
 
 
 def _probe_url_sync(label: str, url: str) -> BannerCheck:
@@ -100,6 +104,22 @@ def _blocklist_entry() -> BannerLine:
         label="Blocklist",
         value=f"{blocklist_loader.blocklist_path} ({state.rule_count} rules)",
     )
+
+
+def _automatic_browser_display_entry() -> BannerLine | BannerCheck:
+    if not settings.AUTOMATIC_BROWSER_DISPLAY:
+        return BannerLine(label=_AUTOMATIC_BROWSER_DISPLAY_LABEL, value=_PROCESS_DISPLAY)
+
+    process_display = os.environ.get("DISPLAY", "")
+    screen = f"{process_display or _NO_PROCESS_DISPLAY} {settings.AUTOMATIC_BROWSER_DISPLAY_SIZE}"
+    if process_display != settings.AUTOMATIC_BROWSER_DISPLAY:
+        return BannerCheck(
+            label=_AUTOMATIC_BROWSER_DISPLAY_LABEL,
+            target=screen,
+            status=warning(f"AUTOMATIC_BROWSER_DISPLAY is {settings.AUTOMATIC_BROWSER_DISPLAY}"),
+        )
+
+    return BannerLine(label=_AUTOMATIC_BROWSER_DISPLAY_LABEL, value=screen)
 
 
 def _crawl_result_expiry_entry() -> BannerCheck:
@@ -212,6 +232,7 @@ def service_banner_sections(routers: Sequence[APIRouter]) -> list[BannerSection]
                 _crawl_result_expiry_entry(),
                 _blocklist_entry(),
                 BannerLine(label="NoVNC display", value=settings.NOVNC_DISPLAY_SIZE),
+                _automatic_browser_display_entry(),
             ),
         ),
         *download_sections,

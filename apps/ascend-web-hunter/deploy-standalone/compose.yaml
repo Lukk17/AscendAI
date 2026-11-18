@@ -164,7 +164,7 @@ services:
           - ngrok-ascend-web-hunter
 
   ascend-web-hunter:
-    image: lukk17/ascend-ai-ascend-web-hunter:v0.0.15
+    image: lukk17/ascend-ai-ascend-web-hunter:v0.0.16
     restart: unless-stopped
     logging: *default-logging
     extra_hosts:
@@ -315,6 +315,9 @@ services:
       - NOVNC_PUBLIC_URL=${NOVNC_PUBLIC_URL:-}
       - NOVNC_MAX_CONCURRENT_FLOWS=${NOVNC_MAX_CONCURRENT_FLOWS:-4}
       - NOVNC_DISPLAY_SIZE=${NOVNC_DISPLAY_SIZE:-1920x1080}
+      - NOVNC_DISPLAY=${NOVNC_DISPLAY:-:99}
+      - AUTOMATIC_BROWSER_DISPLAY=${AUTOMATIC_BROWSER_DISPLAY:-:98}
+      - AUTOMATIC_BROWSER_DISPLAY_SIZE=${AUTOMATIC_BROWSER_DISPLAY_SIZE:-1920x1080}
       - NOVNC_WINDOW_WIDTH_PX=${NOVNC_WINDOW_WIDTH_PX:-1280}
       - NOVNC_WINDOW_HEIGHT_PX=${NOVNC_WINDOW_HEIGHT_PX:-800}
       - NOVNC_WINDOW_CASCADE_OFFSET_PX=${NOVNC_WINDOW_CASCADE_OFFSET_PX:-48}
@@ -322,7 +325,12 @@ services:
       - NOVNC_FLOW_SWEEP_INTERVAL_SECONDS=${NOVNC_FLOW_SWEEP_INTERVAL_SECONDS:-30.0}
       - NOVNC_FLOW_CANCEL_GRACE_SECONDS=${NOVNC_FLOW_CANCEL_GRACE_SECONDS:-10.0}
       - NOVNC_BUSY_RETRY_AFTER_SECONDS=${NOVNC_BUSY_RETRY_AFTER_SECONDS:-30}
-      - VNC_PASSWORD=${VNC_PASSWORD:-}
+      - VNC_PASSWORD_FILE=/run/secrets/vnc_password
+    secrets:
+      - source: vnc_password${VNC_PASSWORD:+_from_env}
+        target: vnc_password
+    tmpfs:
+      - /run/vnc:uid=10001,gid=10001,mode=0700
     # 1gb rather than the development stack's 2gb. /dev/shm is charged to this
     # container's memory cgroup, so shared memory eats the ceiling below.
     # Docker's 64m default is what crashes Chromium; 1gb is ample for one browser.
@@ -408,6 +416,12 @@ services:
 
 networks:
   web-hunter-edge: {}
+
+secrets:
+  vnc_password:
+    file: ./vnc/no-password
+  vnc_password_from_env:
+    environment: VNC_PASSWORD
 
 volumes:
   # Holds the bundled Redis's solved-session data (Cloudflare clearance
