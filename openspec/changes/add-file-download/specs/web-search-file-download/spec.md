@@ -75,12 +75,32 @@ Every request a browser makes during a download SHALL pass the guarded route of 
 
 ### Requirement: Cookies stay on the site
 
-A replayed cookie SHALL be sent only to a hop on the registrable site of the first URL, and never to an `http` hop when the first URL was `https`.
+A replayed cookie SHALL be sent only to a hop on the registrable site of the first URL, and never to an `http` hop when the first URL was `https`. The registrable site SHALL count the private part of the public suffix list, so `alice.github.io` and `bob.github.io` are two sites. On every hop, the first one included, a stored cookie SHALL be sent only when it matches the hop's address by RFC 6265: a host-only cookie only to its own host, a domain cookie to its domain and the hosts under it, a cookie with a path only to request paths under that path, and a cookie marked Secure only over `https`.
 
 #### Scenario: Redirect to another site
 
 - WHEN a download with stored cookies for `files.example.com` is redirected to `cdn.other.test`
 - THEN the request to `cdn.other.test` carries no cookie
+
+#### Scenario: Another owner of a shared suffix
+
+- WHEN a session is stored for `victim.github.io` and a download asks for a file on `attacker.github.io`
+- THEN the request to `attacker.github.io` carries no cookie of that session
+
+#### Scenario: Host-only cookie stays on its host
+
+- WHEN the stored login holds a host-only cookie of `login.example.com` and the file is on `files.example.com`
+- THEN the request to `files.example.com` carries no such cookie
+
+#### Scenario: Secure cookie and plain http
+
+- WHEN the stored login holds a cookie marked Secure and the file address is `http`
+- THEN the request carries no such cookie
+
+#### Scenario: Domain cookie on a subdomain
+
+- WHEN the stored login holds a domain cookie of `.example.com` and the file is on `https://files.example.com`
+- THEN the request carries that cookie
 
 ### Requirement: Streaming with a size limit
 
@@ -125,6 +145,20 @@ The file family SHALL be decided from the bytes of the file, never from the serv
 - WHEN `DOWNLOAD_ALLOWED_FAMILIES` leaves out `archive` and the URL serves a zip archive
 - THEN the answer is `file_type_not_allowed`
 
+### Requirement: Zip archives are bounded
+
+A zip SHALL be refused with code `file_type_not_allowed` before the scan when its end record counts more than `DOWNLOAD_ZIP_MAX_ENTRIES` entries, when its central directory is larger than `DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES` (default 8 MiB), or when an entry declares an unpacked size above `DOWNLOAD_ZIP_MAX_ENTRY_BYTES` (default 400 MiB). While `DOWNLOAD_SCAN_MODE` is `clamav`, every entry that is not encrypted SHALL be unpacked in a stream, never whole in memory, and the zip SHALL also be refused when an entry unpacks to more than `DOWNLOAD_ZIP_MAX_ENTRY_BYTES`, to another size than it declares, or when all entries together unpack to more than 419430400 bytes (owner decision 104 of 2026-11-17).
+
+#### Scenario: Huge entry list refused unread
+
+- WHEN the end record of a zip says its central directory is 9 MiB
+- THEN the answer is `file_type_not_allowed` and the entry list is never read
+
+#### Scenario: Entry that hides its size
+
+- WHEN scanning is on and a zip entry declares 1 MiB but unpacks to 449 MiB
+- THEN the answer is `file_type_not_allowed` before clamd sees the file, and nothing is stored
+
 ### Requirement: Dangerous types always refused
 
 Executables, Java and Android archives, HTML, XHTML, SVG, text starting with `#!`, macro-enabled Office Open XML files and legacy OLE office files SHALL always be refused with code `file_type_not_allowed` (HTTP 422), whatever the settings, and SHALL store nothing.
@@ -160,6 +194,18 @@ When a URL serves HTML where a file was asked for, the service SHALL decide with
 ### Requirement: Stored session replayed on the direct fetch
 
 A download SHALL replay the stored cookies and user agent of the target domain and profile, an imported session included, on its first request. A login kept only in localStorage SHALL NOT be replayed by that request, so such a download SHALL go on to the browser step, which restores localStorage.
+
+Until `add-tenant-isolation` gives each tenant its own stored sessions, the stored sessions SHALL serve only the tenant `default`. A download of any other tenant SHALL behave as if no session were stored: no stored cookie, user agent or localStorage on any step, no `session_expired` answer for a login of `default`, no session saved by a browser tier, and no human help, because a session saved by human help would land under the key every tenant shares. When such a download meets a wall that no automated step passes, it SHALL be answered with code `download_failed` and a detail that says human help serves only the tenant `default`.
+
+#### Scenario: Another tenant gets no stored session
+
+- WHEN a login is stored for the target and tenant `e2e-dl-b` downloads the file
+- THEN the direct request carries no stored cookie and the browser step restores no stored state
+
+#### Scenario: Another tenant gets no human help
+
+- WHEN tenant `e2e-dl-b` downloads a file behind a captcha that every automated step meets
+- THEN the answer is `download_failed` and no NoVNC window is opened
 
 #### Scenario: Imported session used
 
@@ -262,6 +308,29 @@ A download SHALL be refused before any fetch when the tenant has reached the bud
 - THEN reading stops when the count passes 1 MiB and the answer is `download_budget_exceeded`
 - AND nothing is stored and the count is unchanged
 
+### Requirement: Monthly download budget of all tenants
+
+All tenants together SHALL be allowed to store at most `DOWNLOAD_MONTHLY_TOTAL_BUDGET_BYTES` (default 50,000,000,000 bytes) through downloads in one calendar month, with the same month boundary, counting and refusal as the budget of one tenant (owner decision 106 of 2026-11-17). The refusal detail SHALL name the budget of all tenants.
+
+#### Scenario: Total budget reached
+
+- WHEN all tenants together have stored 50 GB this month and tenant `acme`, far below its own budget, asks for a file
+- THEN the answer is `download_budget_exceeded`, no request is sent to the file's host, and the detail names the budget of all tenants
+
+### Requirement: Kept bytes limit
+
+One tenant SHALL keep at most `DOWNLOAD_KEPT_MAX_BYTES` (default 10,000,000,000 bytes). A keep that would pass it SHALL be refused with code `download_budget_exceeded` (HTTP 429 on REST, without `Retry-After`), SHALL name the setting and the bytes kept, and SHALL copy nothing (owner decision 106 of 2026-11-17). Keeping a file that is already kept SHALL count nothing.
+
+#### Scenario: Keep over the limit
+
+- WHEN tenant `acme` keeps 9.9 GB and keeps one more download of 200 MB
+- THEN the answer is `download_budget_exceeded`, no `Retry-After` is sent, and the kept files are unchanged
+
+#### Scenario: Deleting a kept file makes room
+
+- WHEN tenant `acme` deletes a kept file of 200 MB and then keeps the download again
+- THEN the keep succeeds
+
 ### Requirement: No scanner by default
 
 No virus scanner SHALL run by default anywhere (owner decision 51.2 of 2026-10-03). `DOWNLOAD_SCAN_MODE` SHALL default to `off`, the root `.env.example` SHALL NOT put `clamav` in `COMPOSE_PROFILES`, and no committed setting SHALL turn scanning on. With the scan mode `off` the record SHALL carry `scan.status` `skipped`.
@@ -273,11 +342,16 @@ No virus scanner SHALL run by default anywhere (owner decision 51.2 of 2026-10-0
 
 ### Requirement: Scan when switched on
 
-With `DOWNLOAD_SCAN_MODE` `clamav` every new file SHALL be scanned before it is stored. A detection SHALL be answered with code `malware_detected` (HTTP 422). A scanner that cannot be reached or fails SHALL be answered with code `scanner_unavailable` (HTTP 503). Neither SHALL store anything. A deduplicated file SHALL keep the scan result recorded when it was first stored.
+With `DOWNLOAD_SCAN_MODE` `clamav` every new file SHALL be scanned before it is stored. A detection SHALL be answered with code `malware_detected` (HTTP 422). A file clamd could not check whole, reported as a signature starting with `Heuristics.Limits.Exceeded` (a scan limit passed) or `Heuristics.Encrypted` (an encrypted archive or document), SHALL be refused the same way with code `malware_detected`. A scanner that cannot be reached or fails SHALL be answered with code `scanner_unavailable` (HTTP 503). Neither SHALL store anything. A deduplicated file SHALL keep the scan result recorded when it was first stored, except that a file recorded as `skipped` SHALL be scanned now, and deleted and refused with `malware_detected` when clamd names it.
 
 #### Scenario: Infected file refused
 
 - WHEN scanning is on and clamd reports the EICAR test signature in the file
+- THEN the answer is `malware_detected` and nothing is stored
+
+#### Scenario: Encrypted archive refused
+
+- WHEN scanning is on and clamd answers `Heuristics.Encrypted.Zip` for a password protected zip
 - THEN the answer is `malware_detected` and nothing is stored
 
 #### Scenario: Scanner down while scanning is on
@@ -287,7 +361,12 @@ With `DOWNLOAD_SCAN_MODE` `clamav` every new file SHALL be scanned before it is 
 
 ### Requirement: ClamAV container placement
 
-The ClamAV container SHALL be the compose service `clamav` under the profile `clamav` in `compose.ascend-web-hunter.yaml` only, started only when `COMPOSE_PROFILES` in `.env` holds `clamav`. The standalone bundle SHALL carry no ClamAV container, SHALL still carry the scan settings with `DOWNLOAD_SCAN_MODE` set to `off`, and its README SHALL list the missing container as an intended difference.
+The ClamAV container SHALL be the compose service `clamav` under the profile `clamav` in `compose.ascend-web-hunter.yaml` only, started only when `COMPOSE_PROFILES` in `.env` holds `clamav`. It SHALL run with a read-only root file system, every capability dropped except `CHOWN`, `DAC_OVERRIDE`, `SETGID` and `SETUID`, no new privileges, a CPU limit, a process limit, and its own network shared only with `ascend-web-hunter` (owner decision 107.1 of 2026-11-17). The standalone bundle SHALL carry no ClamAV container, SHALL still carry the scan settings with `DOWNLOAD_SCAN_MODE` set to `off`, and its README SHALL list the missing container as an intended difference.
+
+#### Scenario: Only the web hunter reaches clamd
+
+- WHEN another container of the stack opens port 3310 on the host name `clamav`
+- THEN the name does not resolve for it, because it is not on the network `clamav-scan`
 
 #### Scenario: ClamAV starts only with its profile
 
@@ -305,12 +384,27 @@ A caller `file_name` that is empty, longer than `DOWNLOAD_FILE_NAME_MAX_LENGTH` 
 
 ### Requirement: Stored file names match the content
 
-A name taken from the server SHALL be cleaned by the caller name rules instead of refused. A missing extension, or one that belongs to another family, SHALL be replaced by the usual extension of the sniffed type, for a caller name and a server name alike.
+A name taken from the server SHALL be cleaned by the caller name rules instead of refused. Each family SHALL have an allow list of extensions: `pdf` for `pdf`, the usual image extensions for `image`, the usual archive extensions for `archive`, `docx`, `xlsx` and `pptx` for `office`, and for `text` `txt`, `csv`, `tsv`, `md`, `json`, `log`, the KiCad, Eagle, Gerber, drill, STEP and SPICE extensions. An extension outside the allow list of the sniffed family, a missing one included, SHALL be replaced by the usual extension of the sniffed type, for a caller name, a server name, a keep and a rename alike.
 
 #### Scenario: Wrong extension corrected
 
 - WHEN a caller names the file `board.pdf` and the content is a zip archive
 - THEN the stored `file_name` ends in `.zip`
+
+#### Scenario: Shortcut name on a text file
+
+- WHEN the server names a text file `a.url`
+- THEN the stored `file_name` is `a.txt`
+
+#### Scenario: XML stored as plain text
+
+- WHEN the server names a text file `feed.xml`
+- THEN the stored `file_name` is `feed.txt`, so a browser never opens it as XML
+
+#### Scenario: KiCad board kept
+
+- WHEN the server names a text file `board.kicad_pcb`
+- THEN the stored `file_name` is `board.kicad_pcb`
 
 ### Requirement: Problem bodies for errors
 
