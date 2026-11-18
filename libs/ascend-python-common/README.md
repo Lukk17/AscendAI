@@ -198,7 +198,7 @@ The `/ready` body when the core probe is fine and the advisory probe fails, answ
 | File | What it holds |
 |---|---|
 | [src/ascend_python_common/app.py](src/ascend_python_common/app.py) | `ServiceDefinition` (with `probes` and `advisory_probes`) and `create_service_app`, the `/mcp`-only route, lifespan order |
-| [src/ascend_python_common/settings.py](src/ascend_python_common/settings.py) | `ServiceSettings`, `McpFetchSettings`, `CsvTuple`, upper-casing `LogLevel` |
+| [src/ascend_python_common/settings.py](src/ascend_python_common/settings.py) | `ServiceSettings`, `McpFetchSettings`, `CsvTuple`, upper-casing `LogLevel`, `url_origin` (scheme, host and port of a URL for an error message, never its user part, path or query), `require_http_url` (refuses a URL that is not absolute http or https, naming the rule it broke and showing only `url_origin`) |
 | [src/ascend_python_common/log_config.py](src/ascend_python_common/log_config.py) | `configure_logging`, JSON or color format, `trace_id` and `span_id` fields, MCP session token masking |
 | [src/ascend_python_common/request_context.py](src/ascend_python_common/request_context.py) | Request id and MCP session digest as pure ASGI middleware plus the FastMCP log context middleware |
 | [src/ascend_python_common/tracing.py](src/ascend_python_common/tracing.py) | Tracer provider carrying `service.name` and, when given, `service.version` (the app wiring passes the service's installed package version), with the OTLP exporter only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, span processor dropping `mcp.session.id` at span start plus an exporter scrubbing it on the way out, `current_trace_id` |
@@ -232,7 +232,7 @@ A private package index would add hosting, credentials and a publish step to eve
 
 ### Configuration
 
-Every service reads these base settings from its environment and its `.env` file. A value outside its bounds stops start-up with an error naming the field.
+Every service reads these base settings from its environment and its `.env` file. A value outside its bounds stops start-up with an error naming the field. The error never carries the refused value: `ServiceSettings` sets pydantic's `hide_input_in_errors`, and a refused URL is shown through `url_origin` only.
 
 | Setting | Type and bounds | Default |
 |---|---|---|

@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 from limits import parse as parse_rate_limit
 from pydantic import BeforeValidator, Field, field_validator, model_validator
@@ -43,11 +43,59 @@ def _check_rate_limit(value: object) -> object:
 RateLimit = Annotated[str, BeforeValidator(_check_rate_limit)]
 
 
+_HTTP_URL = "an absolute http or https URL"
+_BASE_HTTP_URL = "an absolute http or https URL with no user part, path, query or fragment"
+
+
+def url_origin(url: str) -> str:
+    """Scheme, host and port of a URL, safe for a log line or an error message.
+
+    Returns an empty string when the value has no host or holds an @ after its host, so a value that only
+    looks like a URL, or a user part the parser took for the host, is never shown.
+    """
+    parts = urlsplit(url)
+    if not parts.hostname or any("@" in part for part in (parts.path, parts.query, parts.fragment)):
+        return ""
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    authority = host if port is None else f"{host}:{port}"
+
+    return f"{parts.scheme}://{authority}" if parts.scheme else f"//{authority}"
+
+
+def require_http_url(setting: str, url: str, *, base_only: bool) -> None:
+    """Refuse a value that is not an absolute http or https URL, naming the rule and showing only its origin.
+
+    Args:
+        base_only: True also refuses a user part, a path, a query or a fragment, even an empty one.
+
+    Raises:
+        ValueError: naming the setting and the rule that failed.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        problem = "the scheme is not http or https"
+    elif not parts.hostname:
+        problem = "it has no host"
+    elif base_only and (parts.username is not None or parts.password is not None):
+        problem = "it has a user part"
+    elif base_only and (parts.path or "?" in url or "#" in url):
+        problem = "it has a path, query or fragment"
+    else:
+        return
+    shape = _BASE_HTTP_URL if base_only else _HTTP_URL
+    raise ValueError(f"{setting} must be {shape}: {problem}, got {url_origin(url)!r}")
+
+
 class ServiceSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     API_HOST: str = Field(default="0.0.0.0")
@@ -84,11 +132,7 @@ class ServiceSettings(BaseSettings):
     def _validate_otel_endpoint(cls, value: str | None) -> str | None:
         if value is None or value == "":
             return value
-        parsed = urlparse(value)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            raise ValueError(
-                f"OTEL_EXPORTER_OTLP_ENDPOINT must be an absolute http or https URL, got {value!r}"
-            )
+        require_http_url("OTEL_EXPORTER_OTLP_ENDPOINT", value, base_only=False)
         return value
 
 

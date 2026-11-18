@@ -10,6 +10,8 @@ from ascend_python_common.settings import (
     McpFetchSettings,
     RateLimit,
     ServiceSettings,
+    require_http_url,
+    url_origin,
 )
 
 
@@ -233,6 +235,53 @@ def test_non_url_otel_endpoint_is_refused(monkeypatch: pytest.MonkeyPatch) -> No
     assert excinfo.value.errors()[0]["loc"] == ("OTEL_EXPORTER_OTLP_ENDPOINT",)
 
 
+_SECRET_MARKER = "secret-marker-5150"
+
+
+def test_otel_endpoint_refusal_never_shows_the_user_part_path_or_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    monkeypatch.setenv(
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        f"ftp://user:{_SECRET_MARKER}@collector:4317/{_SECRET_MARKER}?token={_SECRET_MARKER}",
+    )
+    # when
+    with pytest.raises(ValidationError) as excinfo:
+        _TestSettings()
+    # then
+    message = excinfo.value.errors()[0]["msg"]
+    assert "the scheme is not http or https, got 'ftp://collector:4317'" in message
+    assert _SECRET_MARKER not in message
+    assert _SECRET_MARKER not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("url", "origin"),
+    [
+        (
+            f"https://user:{_SECRET_MARKER}@edge.example:8443/path?key={_SECRET_MARKER}#frag",
+            "https://edge.example:8443",
+        ),
+        ("http://otel-collector/v1", "http://otel-collector"),
+        ("http://[::1]:4317", "http://[::1]:4317"),
+        ("http://collector:not-a-port/", "http://collector"),
+        ("//collector:4317/v1", "//collector:4317"),
+        ("not-a-url", ""),
+        (f"user:{_SECRET_MARKER}@collector", ""),
+        ("https://bob:4711/x@edge.example", ""),
+        ("grpc://bob:4711/x@collector:4317", ""),
+        ("https://bob:p@ss/x@edge.example", ""),
+        ("", ""),
+    ],
+)
+def test_url_origin_keeps_scheme_host_and_port_only(url: str, origin: str) -> None:
+    # when
+    shown = url_origin(url)
+    # then
+    assert shown == origin
+
+
 def test_allowed_private_hosts_read_from_csv(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
     monkeypatch.setenv("ALLOWED_PRIVATE_HOSTS", "host.docker.internal,localhost,127.0.0.1")
@@ -377,3 +426,40 @@ def test_fetch_policy_carries_the_configured_hop_count(
     policy = _TestFetchSettings().fetch_policy()
     # then
     assert policy.max_redirect_hops == 2
+
+
+@pytest.mark.parametrize(
+    ("url", "base_only", "problem"),
+    [
+        ("ftp://edge.example", False, "the scheme is not http or https, got 'ftp://edge.example'"),
+        ("http://", False, "it has no host, got ''"),
+        ("https://edge.example/novnc", True, "it has a path, query or fragment, got 'https://edge.example'"),
+        ("https://edge.example?key=1", True, "it has a path, query or fragment, got 'https://edge.example'"),
+        ("https://edge.example#top", True, "it has a path, query or fragment, got 'https://edge.example'"),
+        ("https://edge.example?", True, "it has a path, query or fragment, got 'https://edge.example'"),
+        ("https://edge.example#", True, "it has a path, query or fragment, got 'https://edge.example'"),
+        ("https://user@edge.example", True, "it has a user part, got 'https://edge.example'"),
+        ("https://user:secret@edge.example", True, "it has a user part, got 'https://edge.example'"),
+        ("https://:secret@edge.example", True, "it has a user part, got 'https://edge.example'"),
+        ("https://@edge.example", True, "it has a user part, got 'https://edge.example'"),
+    ],
+)
+def test_require_http_url_names_the_rule_that_failed(url: str, base_only: bool, problem: str) -> None:
+    # when
+    with pytest.raises(ValueError, match="^ADDRESS must be an absolute http or https URL") as excinfo:
+        require_http_url("ADDRESS", url, base_only=base_only)
+    # then
+    assert str(excinfo.value).endswith(f": {problem}")
+
+
+@pytest.mark.parametrize(
+    ("url", "base_only"),
+    [
+        ("http://otel-collector:4318/v1/traces", False),
+        ("http://user:secret@otel-collector:4318/v1/traces?x=1#y", False),
+        ("https://edge.example:7021", True),
+    ],
+)
+def test_require_http_url_accepts_an_absolute_http_url(url: str, base_only: bool) -> None:
+    # when / then nothing is raised
+    require_http_url("ADDRESS", url, base_only=base_only)

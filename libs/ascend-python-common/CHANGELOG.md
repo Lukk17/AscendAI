@@ -14,6 +14,14 @@ All notable changes to this project are documented in this file. The format foll
   advisory probes answers the same `/ready` body as in 2.0.0, with no `advisory` key.
 
 ### Fixed
+- A refused setting no longer prints its value. `ServiceSettings` sets pydantic's `hide_input_in_errors`, so the
+  error of any refused setting leaves out the value, and the refusal of `OTEL_EXPORTER_OTLP_ENDPOINT` shows only the
+  scheme, host and port of the address, never a `user:password@` part, a path or a query, so neither reaches a
+  container log. The refusal names the rule the address broke: a scheme other than http or https, no host, or,
+  where only a base address is allowed, a user part, a path, a query or a fragment, an empty `?` or `#` included. The new functions `url_origin` and
+  `require_http_url` in `ascend_python_common.settings` give that part of a URL and that refusal, for a service
+  validator that refuses an address. `url_origin` shows nothing when a user part holds an unencoded `/`, `?` or `#`
+  that would make the parser end the host early.
 - An answer of a rate limited route now carries only the `Retry-After` its route set. A success carries none,
   a route's own refusal keeps its value instead of having it raised to the window reset, and the 429 refusal
   still carries one. That `Retry-After` is now the real number of seconds until the limit's window resets,
