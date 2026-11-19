@@ -30,7 +30,7 @@ jobs:
       # compose.yaml), so wait on the actuator endpoint directly.
       - name: Wait for ascend-weather-mcp health
         run: |
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -fsS http://localhost:9998/actuator/health | grep -q '"status":"UP"'; then
               exit 0
             fi
@@ -87,7 +87,7 @@ jobs:
           # state requires a cold geocoding cache, so restart the container
           # between the previous specs and this one.
           docker restart ascend-weather-mcp
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -fsS http://localhost:9998/actuator/health | grep -q '"status":"UP"' && break
             sleep 5
           done
@@ -141,7 +141,7 @@ jobs:
       # The OCR specs need the default-language engine warm, which is /ready.
       - name: Wait for OCR engine warm-up
         run: |
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             if curl -fsS http://localhost:7022/ready | grep -q '"status":"ready"'; then
               exit 0
             fi
