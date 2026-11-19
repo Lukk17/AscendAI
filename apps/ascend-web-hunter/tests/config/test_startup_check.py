@@ -21,7 +21,7 @@ _BOTH_SCREENS = {"NOVNC_DISPLAY": ":99", "AUTOMATIC_BROWSER_DISPLAY": ":98"}
 def _run_the_check(working_directory: Path, **environment: str) -> subprocess.CompletedProcess[str]:
     interpreter = {name: os.environ[name] for name in _INTERPRETER_VARIABLES if name in os.environ}
 
-    return subprocess.run(  # noqa: S603
+    return subprocess.run(
         [sys.executable, "-m", "src.config.startup_check"],
         capture_output=True,
         text=True,

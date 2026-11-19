@@ -446,7 +446,7 @@ def test_fetch_policy_carries_the_configured_hop_count(
 )
 def test_require_http_url_names_the_rule_that_failed(url: str, base_only: bool, problem: str) -> None:
     # when
-    with pytest.raises(ValueError, match="^ADDRESS must be an absolute http or https URL") as excinfo:
+    with pytest.raises(ValueError, match=r"^ADDRESS must be an absolute http or https URL") as excinfo:
         require_http_url("ADDRESS", url, base_only=base_only)
     # then
     assert str(excinfo.value).endswith(f": {problem}")

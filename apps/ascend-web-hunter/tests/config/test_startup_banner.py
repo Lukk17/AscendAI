@@ -16,6 +16,7 @@ from ascend_python_common.startup_banner import (
     NOT_CONFIGURED,
     BannerCheck,
     BannerLine,
+    BannerSection,
     warning,
 )
 
@@ -54,7 +55,7 @@ class _Resp503:
         return None
 
 
-def _stubbed_sections() -> list[Any]:
+def _stubbed_sections() -> list[BannerSection]:
     with (
         patch.object(urllib.request, "urlopen", return_value=_Resp200()),
         patch("src.config.startup_banner.socket.create_connection") as mock_conn,

@@ -265,8 +265,11 @@ def test_the_same_screen_named_twice_is_refused_naming_both_settings() -> None:
     "value", ["wide", "1920", "1920x1080x24", "1920x", "x1080", "0x1080", "1920x0", "-5x5"]
 )
 def test_an_automatic_browser_display_size_not_reading_width_by_height_is_refused(value: str) -> None:
+    # given
+    refusal = r"AUTOMATIC_BROWSER_DISPLAY_SIZE .* must read <width>x<height>"
+
     # when / then
-    with pytest.raises(ValidationError, match="AUTOMATIC_BROWSER_DISPLAY_SIZE .* must read <width>x<height>"):
+    with pytest.raises(ValidationError, match=refusal):
         _settings_with_screens(AUTOMATIC_BROWSER_DISPLAY_SIZE=value)
 
 
@@ -596,7 +599,7 @@ def test_novnc_public_url_refuses_url_with_path(value: Any) -> None:
     # given
     with patch.dict(os.environ, {"NOVNC_PUBLIC_URL": value}):
         # when / then
-        with pytest.raises(ValidationError, match="NOVNC_PUBLIC_URL .*: it has a path, query or fragment"):
+        with pytest.raises(ValidationError, match=r"NOVNC_PUBLIC_URL .*: it has a path, query or fragment"):
             Settings()
 
 
@@ -627,7 +630,7 @@ def test_novnc_public_url_refuses_url_with_user_part(value: Any) -> None:
     # given
     with patch.dict(os.environ, {"NOVNC_PUBLIC_URL": value}):
         # when / then
-        with pytest.raises(ValidationError, match="NOVNC_PUBLIC_URL .*: it has a user part") as refusal:
+        with pytest.raises(ValidationError, match=r"NOVNC_PUBLIC_URL .*: it has a user part") as refusal:
             Settings()
 
     # then
