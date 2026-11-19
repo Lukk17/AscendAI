@@ -38,8 +38,8 @@ end to end check has ever run two containers together.
   domain with the agent flag `--url`, passed only when the setting is set. The owner then sets
   `NOVNC_PUBLIC_URL=https://<that domain>`, so several copies are reachable from the internet. Empty keeps today's
   random address, which works with one copy.
-- Each copy reads the caller's address from the `X-Forwarded-For` header the proxy writes (`FORWARDED_ALLOW_IPS`, `*` by default, safe
-  because no copy publishes a port), so the per caller rate limit still keys on the caller and not on the proxy.
+- Each copy reads the caller's address from the `X-Forwarded-For` header the proxy writes (`FORWARDED_ALLOW_IPS`, `*` by default, a
+  caller that reaches a copy directly being an accepted risk of owner decision 118 of 2026-11-19), so the per caller rate limit still keys on the caller and not on the proxy.
 - Every value of this change that has a default is a setting (owner rule 98 of 2026-10-08, design D13):
   `WEB_HUNTER_REPLICAS`, `FORWARDED_ALLOW_IPS` and the two edge proxy waits `WEB_HUNTER_EDGE_DNS_REFRESH_SECONDS` and
   `WEB_HUNTER_EDGE_TRY_DURATION_SECONDS`, each passed as `${VAR:-default}` in both compose files and listed in

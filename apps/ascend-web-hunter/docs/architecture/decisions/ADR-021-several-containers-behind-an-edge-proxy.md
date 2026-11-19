@@ -3,7 +3,8 @@
 ## Status
 
 Accepted, 2026-11-18. Change `scale-web-hunter-across-containers` (owner answers 96, 97 and 98 of 2026-10-08, answer
-100.6 of 2026-10-09, owner decisions 1 to 7 of 2026-11-18, security review fixes of 2026-11-18 in D9).
+100.6 of 2026-10-09, owner decisions 1 to 7 of 2026-11-18, security review fixes of 2026-11-18 in D9, owner decisions
+118 and 119 of 2026-11-19).
 
 ## Context
 
@@ -62,9 +63,10 @@ Caddy keeps the `Host` header and writes `X-Forwarded-For`, replacing any value 
 `FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-*}`, which uvicorn 0.54 reads from the environment, so the rate limit key is
 the caller in front of the proxy. A native run keeps uvicorn's own default `127.0.0.1,::1`.
 
-Open until owner decision 118. No copy publishes a port, but the proxy is not the only way in: in the main stack every
-service of `compose.yaml` and every process on the host can reach a copy directly and send its own `X-Forwarded-For`,
-which `*` trusts, so such a caller can choose the address its rate limit is counted under.
+Owner decision 118 of 2026-11-19: the copies keep `FORWARDED_ALLOW_IPS=*`, and `web-hunter-edge` gets no fixed address
+range that a narrower list could name. Accepted risk: no copy publishes a port, but the proxy is not the only way in. In
+the main stack every service of `compose.yaml` and every process on the host can reach a copy directly and send its own
+`X-Forwarded-For`, which `*` trusts, so such a caller can choose the address its rate limit is counted under.
 
 ### D4, in-stack callers keep the service name
 
@@ -100,8 +102,16 @@ own TLS, so the name rule lives in one place. The gateway joins the network `web
 ### D9, security review fixes of 2026-11-18
 
 A security review of the proxy and the tunnel found six defects. Each is fixed in both compose files and in the one
-Caddyfile. Two further items stay open, waiting on owner decisions 118 and 119: the copies trust the forwarded caller
-address of any sender (`FORWARDED_ALLOW_IPS=*`, D3), and the edge proxy runs as the root user of its image.
+Caddyfile. Two further findings are accepted by the owner on 2026-11-19 rather than fixed:
+
+- Decision 118: the copies keep trusting the forwarded caller address of any sender (`FORWARDED_ALLOW_IPS=*`), with the
+  accepted risk stated in D3.
+- Decision 119: the edge proxy keeps running as the root user of its image, with every capability dropped except
+  `NET_BIND_SERVICE` and `no-new-privileges` set. A non-root user needs a derived image with the file capability of
+  the Caddy binary removed, which the standalone bundle would have to publish with every release. Accepted risk: code
+  run through a future Caddy bug runs as root inside the container, still without any special rights.
+
+The six fixes:
 
 - A, name lookups stay inside Docker. Docker's embedded DNS answers the names of the container's networks itself and
   forwards any other name to the host's resolvers, and Caddy's Go resolver also tries the host's search domains. So

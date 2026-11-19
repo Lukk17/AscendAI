@@ -13,7 +13,7 @@ against environment variables and `.env`. The source of truth is
 | `API_PORT` | `7021` | Service port. Compose passes `WEB_HUNTER_API_PORT`, which also sets the API listener of the edge proxy `ascend-web-hunter-edge` |
 | `WEB_HUNTER_HOST_PORT` | `7021` | Host port of the edge proxy `ascend-web-hunter-edge`, the only published port of the service in both compose files. Added by `add-ascend-python-common`. |
 | `WEB_HUNTER_REPLICAS` | `1` | Number of ascend-web-hunter copies behind the edge proxy, read by compose as `deploy.replicas` in both compose files. Each copy adds its own memory limit, and several copies need `NOVNC_PUBLIC_URL`. Added by `scale-web-hunter-across-containers`. |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Addresses whose `X-Forwarded-For` header uvicorn trusts, so the rate limit keys on the caller in front of the edge proxy. A native run keeps uvicorn's own default, and both compose files set `*` behind the edge proxy, safe there because no copy publishes a port. Added by `scale-web-hunter-across-containers`. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Addresses whose `X-Forwarded-For` header uvicorn trusts, so the rate limit keys on the caller in front of the edge proxy. A native run keeps uvicorn's own default, and both compose files set `*` behind the edge proxy. A caller that reaches a copy directly can still choose the address its rate limit counts under, an accepted risk (ADR-021 D3). Added by `scale-web-hunter-across-containers`. |
 | `API_HOST` | `0.0.0.0` | Bind address (deliberately broad for the container case) |
 | `LOG_LEVEL` | `INFO` | `DEBUG | INFO | WARNING | ERROR | CRITICAL` |
 | `LOG_FORMAT` | `json` | `json` for log sinks, `color` for a local terminal |

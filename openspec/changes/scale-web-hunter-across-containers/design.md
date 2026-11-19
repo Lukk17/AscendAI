@@ -143,9 +143,9 @@ check of `add-python-runtime-upgrades` (D14 there) sees `localhost:7021` or `127
 
 Each copy sets `FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-*}` (a setting of D13), which uvicorn reads as the default of its trusted proxy list, so
 `request.client.host` and therefore the rate limit key of `get_remote_address` is the caller in front of the proxy. The
-proxy rewrites the header of every caller that comes through it. Whether `*` is safe is open until owner decision 118:
-no copy publishes a port, but in the main stack every service of `compose.yaml` and every process on the host can reach
-a copy directly and send its own header (Risks). Task 1.3 confirms in the
+proxy rewrites the header of every caller that comes through it. Owner decision 118 of 2026-11-19 keeps `*` and adds no
+fixed address range for `web-hunter-edge`, with an accepted risk: no copy publishes a port, but in the main stack every
+service of `compose.yaml` and every process on the host can reach a copy directly and send its own header (Risks). Task 1.3 confirms in the
 installed uvicorn that the environment variable is read, and the e2e check of D10 proves the key. Read on 2026-11-18 in
 uvicorn 0.54.0, the version `ascend-python-common` pins: `config.py` line 363 reads `FORWARDED_ALLOW_IPS` from the
 environment with the default `127.0.0.1,::1`, and supervisord starts uvicorn without `--forwarded-allow-ips`, so the
@@ -321,7 +321,8 @@ default), and a row in the configuration table of the bundle README. Each gets a
 
 `FORWARDED_ALLOW_IPS` has two defaults on purpose. uvicorn's own default, `127.0.0.1,::1`, stays for a native run, where
 the copy publishes its port and no proxy writes the header, so `*` would let any caller choose its address. The compose
-default `*` is meant for callers behind the edge proxy, and whether it holds is open until owner decision 118 (D3). This is the same split `OBJECT_STORE_S3_ENDPOINT` and `REDIS_URL` have
+default `*` is meant for callers behind the edge proxy, and a caller that reaches a copy directly is an accepted risk of
+owner decision 118 (D3). This is the same split `OBJECT_STORE_S3_ENDPOINT` and `REDIS_URL` have
 (native default in code, container default in compose, owner answer 94.3).
 
 Values that stay fixed, with the reason:
@@ -351,9 +352,13 @@ Values that stay fixed, with the reason:
 - [`NGROK_DOMAIN` set to a domain the ngrok account does not hold, or written with a scheme] → the tunnel is expected not to
   start (not measured, no such domain was tried). The `.env.example` comment and the README row say host name only and a
   domain of the owner's account.
-- [`FORWARDED_ALLOW_IPS=*`] → open until owner decision 118. A caller that reaches a copy directly can send its own
-  `X-Forwarded-For` and claim another caller address. No copy publishes a port, but in the main stack every service of
-  `compose.yaml` and every process on the host can reach a copy directly, so this is not limited to trusted services.
+- [`FORWARDED_ALLOW_IPS=*`] → accepted by owner decision 118 of 2026-11-19. A caller that reaches a copy directly can
+  send its own `X-Forwarded-For` and choose the address its rate limit counts under. No copy publishes a port, but in
+  the main stack every service of `compose.yaml` and every process on the host can reach a copy directly, so this is not
+  limited to trusted services. No fixed address range is set for `web-hunter-edge`.
+- [The edge proxy runs as the root user of its image] → accepted by owner decision 119 of 2026-11-19. Every capability
+  is dropped except `NET_BIND_SERVICE` and `no-new-privileges` is set, so code run through a future Caddy bug runs as
+  root inside the container, still without any special rights.
 - [A name that looks like a short container ID but is not a copy] → joining only the network `web-hunter-edge` is
   not enough on its own. Docker's embedded DNS forwards a name it does not hold to the host's resolvers, and Caddy's Go
   resolver also tries the host's search domains, so such a name could resolve to a device of the local network and be
@@ -514,5 +519,18 @@ Rule G: any service that joins `web-hunter-edge` and listens on port 7900 is rea
 route by its short container ID, so none may, apart from the copies and the proxy itself. Ngrok listens on 4040 and the
 gateway of `harden-cloud-deployment` on 80 and 443.
 
-The live checks of every fix are tasks 9.2 to 9.7. `FORWARDED_ALLOW_IPS` and the edge's user are not changed here,
-they wait for owner decisions.
+The live checks of every fix are tasks 9.2 to 9.7. `FORWARDED_ALLOW_IPS` and the edge's user are not changed. The owner
+accepted both on 2026-11-19 (decisions 118 and 119 below).
+
+## Owner decisions of 2026-11-19
+
+Decision 118 (owner answer "not needed"): the copies keep `FORWARDED_ALLOW_IPS=*`, and the network `web-hunter-edge`
+gets no fixed address range. Accepted risk: any service of the main stack and any process on the host that reaches a
+copy directly can send its own `X-Forwarded-For` and choose the address its rate limit counts under. D3, D13 and Risks
+carry it, and ADR-021 D3 and D9 record it.
+
+Decision 119 (owner answer "ok"): the edge proxy keeps running as the root user of its image, with every capability
+dropped except `NET_BIND_SERVICE` and `no-new-privileges` set. A non-root user needs a derived image with the file
+capability of the Caddy binary removed, which the standalone bundle would have to publish with every release. Accepted
+risk: code run through a future Caddy bug runs as root inside the container, still without any special rights. Risks
+carries it, and ADR-021 D9 records it.
