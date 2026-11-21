@@ -90,6 +90,7 @@ Copy this file to `../runs/<UTC-timestamp>_20-concurrent-interventions-tasks.md`
 - [ ] Scans of `novnc_flow:e2e-fake-site:e2e-x*` and `session:e2e-fake-site:e2e-x*` print nothing, and the `DEL` of `novnc_window_result:e2e-fake-site:e2e-x1` answered `0` or `1`
 - [ ] Crawl objects and `crawl_*:e2e-crawl-a:*` keys of the tenant `e2e-crawl-a` deleted
 - [ ] When downloads are on, every download of `e2e-dl-a` and its `download_budget:e2e-dl-a:*` keys deleted
+- [ ] When downloads are on, the `DEL` of `download_retention_lock` answered `0` or `1`
 
 ### Part B: run
 

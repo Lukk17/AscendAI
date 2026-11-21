@@ -729,7 +729,16 @@ PowerShell:
 docker exec redis redis-cli --scan --pattern "download_budget:e2e-dl-a:*" | ForEach-Object { docker exec redis redis-cli DEL $_ }
 ```
 
-Expect no output from the download deletes and the count of keys removed, or nothing, from the budget delete.
+Expect no output from the download deletes and the count of keys removed, or nothing, from the budget delete. When
+downloads are on, also delete the retention lock. A copy that ran before the recreate took `download_retention_lock`
+for its own `DOWNLOAD_RETENTION_SWEEP_SECONDS`, 900 by default (`src/download/retention.py`), and without this delete
+neither new copy can sweep during step B6.
+
+```bash
+docker exec redis redis-cli DEL download_retention_lock
+```
+
+Expect `0` or `1`.
 
 ### Run
 
