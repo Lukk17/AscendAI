@@ -1,5 +1,6 @@
 import asyncio
 import dataclasses
+import functools
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -8,16 +9,19 @@ from importlib.metadata import version as package_version
 from typing import Any
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.testclient import TestClient
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from limits.storage import MemoryStorage
 from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
+from prometheus_client import CollectorRegistry
+from prometheus_fastapi_instrumentator import Instrumentator
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Match
 from starlette.types import Message, Receive, Scope, Send
 
+from ascend_python_common import app as app_module
 from ascend_python_common.app import (
     MCP_PATH,
     McpPathRoute,
@@ -25,7 +29,7 @@ from ascend_python_common.app import (
     _CorrelatedFastAPI,
     create_service_app,
 )
-from ascend_python_common.errors import ErrorRegistry
+from ascend_python_common.errors import ErrorRegistry, operation_of
 from ascend_python_common.errors.codes import VALIDATION
 from ascend_python_common.readiness import ProbeResult
 from ascend_python_common.request_context import CorrelationIdMiddleware
@@ -513,6 +517,39 @@ def test_metrics_excludes_health_ready_and_metrics_handlers() -> None:
     assert "http_requests_total" in response.text or "http_request_duration_seconds" in response.text
 
 
+def _requests_total(metrics_text: str, handler: str) -> float:
+    label = f'handler="{handler}"'
+    return sum(
+        float(line.rsplit(" ", 1)[1])
+        for line in metrics_text.splitlines()
+        if line.startswith("http_requests_total{") and label in line
+    )
+
+
+@pytest.mark.parametrize("path", [MCP_PATH, MCP_PATH + "/"])
+def test_mcp_request_is_counted_under_the_mcp_handler_not_none(
+    path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    monkeypatch.setattr(
+        app_module, "Instrumentator", functools.partial(Instrumentator, registry=CollectorRegistry())
+    )
+    app = create_service_app(_definition())
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
+    with TestClient(app) as client:
+        # when
+        client.post(
+            path, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers=headers, follow_redirects=False
+        )
+        metrics_text = client.get("/metrics").text
+    # then
+    assert _requests_total(metrics_text, MCP_PATH) == 1
+    assert _requests_total(metrics_text, "none") == 0
+
+
 def test_mcp_initialize_answers_through_the_mcp_path() -> None:
     # given
     app = create_service_app(_definition(name="probe-service"))
@@ -554,6 +591,18 @@ def test_mcp_path_route_matches_only_the_mcp_paths() -> None:
     assert slashed == Match.FULL
     assert nested == Match.NONE
     assert other == Match.NONE
+
+
+def test_error_on_the_mcp_route_is_reported_under_the_mcp_operation() -> None:
+    # given
+    async def _noop(scope: Scope, receive: Receive, send: Send) -> None:
+        return None
+
+    request = Request({"type": "http", "path": MCP_PATH, "route": McpPathRoute(_noop)})
+    # when
+    operation = operation_of(request)
+    # then
+    assert operation == MCP_PATH
 
 
 def test_mcp_route_passes_the_scope_through_unchanged() -> None:

@@ -48,6 +48,7 @@ MCP_PATH: Final[str] = "/mcp"
 class McpPathRoute(BaseRoute):
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
+        self.path = MCP_PATH
 
     def matches(self, scope: Scope) -> tuple[Match, Scope]:
         if scope.get("path") in (MCP_PATH, MCP_PATH + "/"):

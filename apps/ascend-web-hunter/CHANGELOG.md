@@ -120,7 +120,8 @@ two add their own lines.
   and the edge proxy reach its agent API on port 4040, which can open a public tunnel to any address.
 - Prometheus finds every copy through DNS service discovery on the service name and scrapes each as its own target
   with its own `instance` label.
-- The service follows `ascend-python-common==2.1.0`, which adds advisory readiness probes.
+- The service follows `ascend-python-common==2.1.1`, which adds advisory readiness probes. Through 2.1.1 the MCP
+  endpoint is counted under `handler="/mcp"` instead of `handler="none"` in the request metrics.
 - `OBJECT_STORE_S3_PUBLIC_ENDPOINT` is also the address download links are signed for. With `web-download` in
   `ASCEND_MODULES` and the setting empty, the service refuses to start.
 - The object store defaults `OBJECT_STORE_S3_ENDPOINT` and `OBJECT_STORE_S3_PUBLIC_ENDPOINT` moved from

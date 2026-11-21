@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/). Newest entry on top.
 
+## [2.1.1] - 2026-11-21
+
+### Fixed
+- The MCP endpoint is now counted in `http_requests_total` and the other request metrics under `handler="/mcp"`
+  instead of `handler="none"`, the label an unmatched path gets. `McpPathRoute` now carries a `path` equal to
+  `MCP_PATH`, which prometheus-fastapi-instrumentator reads to name the handler, so `/mcp` and `/mcp/` both count
+  under `handler="/mcp"`. An error that escapes the MCP endpoint into the REST error handlers is counted in
+  `ascend_service_errors_total` under `operation="/mcp"` instead of `operation="unmatched"`.
+
 ## [2.1.0] - <release date>
 
 ### Added
