@@ -19,8 +19,16 @@ apps/ascend-web-hunter/e2e/
 │   ├── session-clear-seed.json          # synthetic session record seeded by test 8
 │   ├── session-import-mixed.json        # synthetic storage_state seeded by test 17
 │   └── session-status-expired-seed.json # synthetic session record seeded by test 9
-├── harness/                             # scripted-login helper for test 7
-│   └── seed_authenticated_session.py
+├── fake-site/                           # deterministic fake site on port 7031 (see fixtures/README.md)
+│   ├── app.py
+│   ├── Dockerfile
+│   ├── fixtures/                        # login.json (test values) and novnc-layout.json (marker layout)
+│   ├── pages/                           # challenge pages served unchanged
+│   ├── files/                           # canary files served under /files/
+│   └── tests/                           # pytest suite of the fake site and of the NoVNC driver
+├── harness/                             # scripted helpers
+│   ├── seed_authenticated_session.py    # scripted-login helper for test 7
+│   └── novnc_driver.py                  # clicks and types inside a NoVNC window, no human needed
 └── testing/                             # numbered specs + templates/ + runs/
     ├── README.md
     ├── 1-invalid-input-test.md          # immutable spec (lowest cost - no SearXNG, no internet egress)
@@ -160,7 +168,7 @@ pipeline plus an in-process blocklist. The execution constraints:
 | Domain-scoped Redis session keys, no egress | 8 | Mutates only `session:example.net:default`, seeded and removed by the test itself, and clears `session:example.edu:default` and the read cache of `example.edu`, a domain no other spec of this suite reads, so no other spec fills that cache. Conflicts with test 10, whose regression would write `session:example.net:e2e-establish` as a side effect of `session/establish` (see test 10's own spec): a different key, but one that would appear in the `session:*` scan this test compares before and after. Its final "no collateral damage" check compares the whole `session:*` key set against a pre-test baseline. That comparison is meaningful only when test 8 runs in isolation, since any test that writes or deletes a session key while it is running makes it fail: tests 3, 6, 7, 9, 10, 12, 17 and 22. Safe in parallel with 1, 2, 4, 5, 15. |
 | Domain-scoped Redis session key, no egress | 9 | Mutates only `session:example.org:default`, seeded twice and removed by the test itself. No overlap with the `example.net` keys of tests 8, 10 and 17 or any other test's domains. Its key would appear in the `session:*` scans tests 8 and 17 compare before and after their run, so not beside them. Safe in parallel with 1, 2, 4, 5, 10, 19. |
 | `session:example.net:e2e-establish` (asserted absent) and `session:example.net:e2e-establish-auth` (imported, then cleared), plus two short-lived browsers | 10 | `session/establish` opens a login flow, and a login flow saves the session only after a real login: a login page was seen, the page stopped being one, and an auth cookie appeared or changed. `example.net` never shows a login, so a passing run writes no `session:example.net:e2e-establish` record, and the test removes one only if a regression wrote it. See the spec's "Two behaviours this spec depends on" section. The spec closes that window with `DELETE /api/v2/session/interventions/{flow_id}` and checks `last_window` reads `cancelled`. Its second part imports a login for `example.net` under `e2e-establish-auth`, opens a second window, and checks it ends on its own with `already_authenticated`, then clears the import. Test 8 and test 17 compare a scan of `session:*` before and after their run, so not beside 8 or 17. Each window holds one NoVNC window slot until it ends, so not beside spec 20, which fills every slot on purpose, test 11's human window, spec 22's human window, the wall rows of spec 19, or test 7, whose 428 rows can hold every slot. |
-| Human-in-the-loop, must run on the main session | 11 | Call 1's read of the democaptcha hCaptcha demo form surfaces a `vnc_url` a human must open, and the capture check then proves the solve left `session:democaptcha.com:default` behind with the `hmt_id` cookie. Reuse is not asserted here, that is test 12's job. It cannot be delegated to a fanned-out subagent whose output is never shown to the user. Mutates `session:democaptcha.com:default`, `session:democaptcha.com:e2e-h1` and `session:democaptcha.com:e2e-h2`, and holds up to two NoVNC window slots while the human windows are open, so it conflicts with any spec that opens a NoVNC flow (test 7's 428 rows, test 10, spec 19's wall rows, spec 20). Part 3 downloads the fake site's `/gate/canary.pdf` for the tenant `e2e-dl-gate` and resets the fake site's session, tier memory and window result keys, so not beside specs 13, 18, 19 or 23. Runs alone, last, and only on a human's go. |
+| Human-in-the-loop, must run on the main session | 11 | Call 1's read of the democaptcha hCaptcha demo form surfaces a `vnc_url` a human must open, and the capture check then proves the solve left `session:democaptcha.com:default` behind with the `hmt_id` cookie. Reuse is not asserted here, that is test 12's job. It cannot be delegated to a fanned-out subagent whose output is never shown to the user. Mutates `session:democaptcha.com:default`, `session:democaptcha.com:e2e-h1` and `session:democaptcha.com:e2e-h2`, and holds up to two NoVNC window slots while the human windows are open, so it conflicts with any spec that opens a NoVNC flow (test 7's 428 rows, test 10, spec 19's wall rows, spec 20). Part 3 downloads the fake site's `/gate/canary.pdf` for the tenant `default` and resets the fake site's session, tier memory and window result keys, so not beside specs 13, 18, 19 or 23. Runs alone, last, and only on a human's go. |
 | Domain-scoped Redis session key, shared with test 6, fully automated | 12 | Mutates `session:scrapingcourse.com:default`, the tier memory key `tier_memory:scrapingcourse.com` and the reader's in-process read cache for that domain, the same site and key test 6's Cloudflare row writes, so it must not run alongside test 6 and runs after it. Its key would appear in the `session:*` scans tests 8 and 17 compare, and test 10 extends that scan, so it must not run alongside them either. On the F54 failure path its Call 2 holds one NoVNC window slot, and spec 20 fills every window slot on purpose, so never beside it. Safe in parallel with 1, 2, 3, 4, 5, 9. No human, except in the human branch. |
 | Fake site request log and tier memory | 13 | Fetches three fake-site pages through the tier chain with a real browser for the screenshot step. Opens no NoVNC flow. Steps 1 and 2 name no tier and send `heavy_mode` false, so each of them that the read cache does not answer writes `tier_memory:e2e-fake-site` with a TTL of `TIER_MEMORY_TTL_SECONDS`. Step 3 names a tier and writes nothing. Its reset empties the fake site request log and restores the product page to layout 1, and its Expected counts the `/article` requests in that log, so not beside 14, 15, 16 or 18, which empty the same log, and not beside 15, which switches the product page to layout 2. Not beside 18, which asserts on that key, or 19, whose reads a remembered tier would start partway up the ladder. Its Expected does not depend on the key, and the specs that do (14, 18 and 19) delete it in their own reset, so this spec leaves it. |
 | Quarantine lane, full stack | 14 | Docling-bound (step 1) and OCR engine-bound (step 2), so the whole spec runs alone in the quarantine lane with the other exclusive specs. Writes no `session:*` key (no login), but its OCR jobs live in the shared ascend-ocr queue, so no other OCR or docling work may run beside it. Its reset empties the fake site request log, which its Expected reads, and checks that the ascend-ocr queue lists `0` waiting or running jobs. It cannot delete finished jobs of an earlier run, which no check counts and ascend-ocr removes after `OCR_JOB_RETENTION_SECONDS`. Safe beside nothing while it runs. |
@@ -362,6 +370,72 @@ cd docs/api/request/AscendAI
 
 ```powershell
 bru run "web-hunter/testing" --env ascend-local
+```
+
+### Solving a fake site wall with no human
+
+The fake site serves its own captcha walls under `/captcha/<kind>/` and a fake login site under `/app/`, listed in [fixtures/README.md](fixtures/README.md#fake-site-fake-site). When a read of one of them answers HTTP 428, [harness/novnc_driver.py](harness/novnc_driver.py) opens the `vnc_url` of that answer in its own headless Chromium, finds the colour markers the wall page draws by reading the pixels of the noVNC screen, and clicks, drags or types at fixed offsets from them. The offsets live in one file, [fake-site/fixtures/novnc-layout.json](fake-site/fixtures/novnc-layout.json), which the fake site and the driver both read. The driver opens the address with `autoconnect=true`, `resize=off` and `quality=9`, then sets its viewport to the size of the noVNC screen it receives, so it follows `NOVNC_DISPLAY_SIZE`. It expects one open intervention window on the NoVNC display: with several windows open, the markers of another window can be the ones it finds. When `VNC_PASSWORD` is set in the shell, the driver types it into the password dialog of noVNC. It never puts a password in the address, because the edge proxy access log and the Ngrok inspector record addresses. It runs through the web-hunter virtual environment, which already holds Playwright, from `apps/ascend-web-hunter`.
+
+Click a vendor widget (`hcaptcha`, `turnstile` or `recaptcha`) and press Continue. The driver clicks the widget only once the vendor has drawn it in the noVNC screen, skips the click when the widget already shows its green check mark, and presses Continue only once the mark shows, as [fixtures/README.md](fixtures/README.md#fake-site-fake-site) describes. Linux or macOS:
+
+```bash
+.venv/bin/python e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" --timeout 120 click-captcha --kind hcaptcha
+```
+
+Windows PowerShell:
+
+```powershell
+.venv/Scripts/python.exe e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" --timeout 120 click-captcha --kind hcaptcha
+```
+
+Drag the slider piece into its gap. The driver finds the gap on the track by its colour, `gap_color` in the layout file. Linux or macOS:
+
+```bash
+.venv/bin/python e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" click-captcha --kind slider
+```
+
+Windows PowerShell:
+
+```powershell
+.venv/Scripts/python.exe e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" click-captcha --kind slider
+```
+
+Press the button of the `/gate/canary.pdf` wall, Linux or macOS:
+
+```bash
+.venv/bin/python e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" click-gate
+```
+
+Windows PowerShell:
+
+```powershell
+.venv/Scripts/python.exe e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" click-gate
+```
+
+Sign in on the fake login site with the test values of `fake-site/fixtures/login.json`, Linux or macOS:
+
+```bash
+.venv/bin/python e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" login --fixture e2e/fake-site/fixtures/login.json
+```
+
+Windows PowerShell:
+
+```powershell
+.venv/Scripts/python.exe e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" login --fixture e2e/fake-site/fixtures/login.json
+```
+
+After its last action the driver waits until no marker shows in the window for four polls in a row, which is the content page or the closed window, or until `--timeout` seconds (default 120, more than 0) have passed for the whole run. A screen with no marker is not enough on its own: the driver then reads the fake site's `GET /__requests` at `--fake-site-url` (`http://127.0.0.1:7031` by default, an option written before the action) and needs, among the requests logged after it connected, the submit POST of its action followed by the GET of the content page: `POST /captcha/<kind>/verify` then `GET /captcha/<kind>/`, `POST /gate/open` then `GET /gate/canary.pdf`, or `POST /app/login` then `GET /app/feed`. It exits 0 when both hold, 1 with a one-line reason when a step failed, the log lacks those requests, Chromium did not start or the time ran out, and 2 on bad arguments. It never prints the password.
+
+The fake site and the driver have their own pytest suite. It runs the service's own scorer over every served wall, login and content page, and needs no container and no network. From `apps/ascend-web-hunter`, Linux or macOS:
+
+```bash
+.venv/bin/python -m pytest e2e/fake-site/tests -q --no-cov
+```
+
+Windows PowerShell:
+
+```powershell
+.venv/Scripts/python.exe -m pytest e2e/fake-site/tests -q --no-cov
 ```
 
 ## Capability tests

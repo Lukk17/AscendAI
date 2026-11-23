@@ -6,10 +6,12 @@ spec can assert on observable state instead of service logs.
 
 Control paths (never written to the request log):
   GET  /__requests  the log, one entry per content request
-  POST /__reset     empties the log, answers {"reset": true}
+  POST /__reset     empties the log, the captcha passes, the login sessions and
+                    the slider gaps, answers {"reset": true}
   POST /__state     {"page": "/article", "present": false} makes a page 404,
                     {"page": "/article", "present": true} restores it,
                     {"page": "/product", "layout": 2} selects layout 2.
+  POST /__revoke    empties the login sessions, answers {"revoked": true}
 
 Log entry shape: method, path, if_none_match, if_modified_since, bytes_sent.
 Pages answer a stable ETag; a matching If-None-Match gets HTTP 304.
@@ -17,10 +19,17 @@ Pages answer a stable ETag; a matching If-None-Match gets HTTP 304.
 
 import asyncio
 import hashlib
+import hmac
 import json
+import secrets
+from dataclasses import dataclass
+from html import escape as html_escape
 from pathlib import Path
+from string import Template
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
+import httpx
 from anyio import Path as AnyioPath
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -29,13 +38,35 @@ from starlette.responses import (
     HTMLResponse,
     JSONResponse,
     PlainTextResponse,
+    RedirectResponse,
     Response,
     StreamingResponse,
 )
 
 FILES_DIR = "files"
 PAGES_DIR = Path(__file__).resolve().parent / "pages"
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 PORT = 7031
+
+LAYOUT: dict[str, Any] = json.loads((FIXTURES_DIR / "novnc-layout.json").read_text(encoding="utf-8"))
+LOGIN_ACCOUNT: dict[str, str] = json.loads((FIXTURES_DIR / "login.json").read_text(encoding="utf-8"))
+MARKER_SIZE_PX: int = LAYOUT["marker_size_px"]
+PRIMARY_COLOR: list[int] = LAYOUT["primary_color"]
+SECONDARY_COLOR: list[int] = LAYOUT["secondary_color"]
+TERTIARY_COLOR: list[int] = LAYOUT["tertiary_color"]
+SIDE_MARKER_OFFSET: dict[str, int] = LAYOUT["side_marker_offset_px"]
+PIECE_MARKER_OFFSET: dict[str, int] = LAYOUT["piece_marker_offset_px"]
+BUTTON_SIZE: dict[str, int] = LAYOUT["button_size_px"]
+INPUT_SIZE: dict[str, int] = LAYOUT["input_size_px"]
+WIDGET_SIZE: dict[str, int] = LAYOUT["widget_size_px"]
+SLIDER_TRACK_WIDTH_PX: int = LAYOUT["slider"]["track_width_px"]
+SLIDER_PIECE_PX: int = LAYOUT["slider"]["piece_size_px"]
+SLIDER_TOLERANCE_PX: int = LAYOUT["slider"]["tolerance_px"]
+SLIDER_TRACK_COLOR: list[int] = LAYOUT["slider"]["track_color"]
+SLIDER_GAP_COLOR: list[int] = LAYOUT["slider"]["gap_color"]
+SLIDER_PIECE_COLOR: list[int] = LAYOUT["slider"]["piece_color"]
+ANCHOR_INDENT_PX = 48
+ANCHOR_GAP_PX = 16
 
 CANARY_ARTICLE = (
     "The QUARRY-THRUSH survey logged 47 nesting pairs along the basalt cliffs of Lake Mirell on June 9th."
@@ -59,9 +90,43 @@ GATE_OPEN_PATH = "/gate/open"
 GATE_COOKIE = "e2e_gate"
 GATE_COOKIE_OPEN = "open"
 GATE_FILE = "canary.pdf"
+
+
+def css_rgb(color: list[int]) -> str:
+    red, green, blue = color
+    return f"rgb({red},{green},{blue})"
+
+
+def marker_html(color: list[int], offset: dict[str, int]) -> str:
+    return (
+        f'<div class="e2e-marker" style="position:absolute;left:{offset["x"]}px;top:{offset["y"]}px;'
+        f'width:{MARKER_SIZE_PX}px;height:{MARKER_SIZE_PX}px;background:{css_rgb(color)}"></div>'
+    )
+
+
+def anchored(color: list[int], inner: str) -> str:
+    return (
+        f'<div class="e2e-anchor" style="position:relative;margin:{ANCHOR_GAP_PX}px 0 {ANCHOR_GAP_PX}px '
+        f'{ANCHOR_INDENT_PX}px">{marker_html(color, SIDE_MARKER_OFFSET)}{inner}</div>'
+    )
+
+
+def fixed_box_style(size: dict[str, int], padding: str = "0 8px") -> str:
+    return (
+        f"display:block;box-sizing:border-box;width:{size['width']}px;height:{size['height']}px;"
+        f"margin:0;padding:{padding}"
+    )
+
+
+def submit_button(label: str) -> str:
+    return anchored(
+        SECONDARY_COLOR, f'<button type="submit" style="{fixed_box_style(BUTTON_SIZE)}">{label}</button>'
+    )
+
+
 GATE_BUTTON = (
     f'<form id="gate-open" action="{GATE_OPEN_PATH}" method="post">'
-    '<button type="submit">I am human, open the file</button></form>'
+    f"{submit_button('I am human, open the file')}</form>"
 )
 
 request_log: list[dict[str, Any]] = []
@@ -415,14 +480,374 @@ async def gate_open_handler(request: Request) -> Response:
     return response
 
 
+CAPTCHA_ROOT = "/captcha"
+CAPTCHA_COOKIE_PREFIX = "e2e_captcha_"
+SLIDER_KIND = "slider"
+SLIDER_OFFSET_FIELD = "captcha_offset"
+SLIDER_RENDER_FIELD = "captcha_render"
+SLIDER_RENDERS_MAX = 256
+SLIDER_GAP_MIN_PX = 2 * SLIDER_PIECE_PX
+SLIDER_GAP_MAX_PX = SLIDER_TRACK_WIDTH_PX - SLIDER_PIECE_PX
+WALL_STATUS = 403
+SITEVERIFY_TIMEOUT_SECONDS = 10.0
+FORM_MAX_FIELDS = 16
+TOKEN_BYTES = 32
+WALL_TITLE = "Human check"
+WALL_HEADING = "Verify you are human"
+
+APP_FEED_PATH = "/app/feed"
+APP_LOGIN_PATH = "/app/login"
+RETURN_PARAMETER = "next"
+SESSION_COOKIE = "e2e_session"
+LOGIN_REFUSED_STATUS = 401
+NEXT_REFUSED_STATUS = 400
+LOGIN_ERROR_LINE = "The user name or password is wrong."
+
+
+@dataclass(frozen=True)
+class VendorCaptcha:
+    script_url: str
+    widget_class: str
+    site_key: str
+    siteverify_key: str
+    response_field: str
+    siteverify_url: str
+
+
+VENDOR_CAPTCHAS: dict[str, VendorCaptcha] = {
+    "hcaptcha": VendorCaptcha(
+        script_url="https://js.hcaptcha.com/1/api.js",
+        widget_class="h-captcha",
+        site_key="10000000-ffff-ffff-ffff-000000000001",
+        siteverify_key="0x0000000000000000000000000000000000000000",
+        response_field="h-captcha-response",
+        siteverify_url="https://api.hcaptcha.com/siteverify",
+    ),
+    "turnstile": VendorCaptcha(
+        script_url="https://challenges.cloudflare.com/turnstile/v0/api.js",
+        widget_class="cf-turnstile",
+        site_key="1x00000000000000000000AA",
+        siteverify_key="1x0000000000000000000000000000000AA",
+        response_field="cf-turnstile-response",
+        siteverify_url="https://challenges.cloudflare.com/turnstile/v0/siteverify",
+    ),
+    "recaptcha": VendorCaptcha(
+        script_url="https://www.google.com/recaptcha/api.js",
+        widget_class="g-recaptcha",
+        site_key="6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI",
+        siteverify_key="6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe",
+        response_field="g-recaptcha-response",
+        siteverify_url="https://www.google.com/recaptcha/api/siteverify",
+    ),
+}
+CAPTCHA_KINDS: tuple[str, ...] = (*VENDOR_CAPTCHAS, SLIDER_KIND)
+
+CAPTCHA_CANARIES: dict[str, str] = {
+    "hcaptcha": "The OSPREY-LANTERN ledger lists 31 ferry crossings logged at Mirell harbour in March.",
+    "turnstile": "The TERN-COMPASS ledger lists 14 tide gauges read at the Mirell breakwater at dawn.",
+    "recaptcha": "The GANNET-ANVIL ledger lists 58 rope coils stored in the Mirell net loft.",
+    "slider": "The PETREL-SPINDLE ledger lists 9 signal flags mended in the Mirell sail shed.",
+}
+FEED_CANARY = "The WREN-HARBOUR journal records 23 lantern repairs on the north quay in May."
+
+CONTENT_LINKS: tuple[tuple[str, str], ...] = (
+    ("/", "Fake site index"),
+    ("/article", "Lake Mirell survey"),
+    ("/tables", "Field store stock"),
+    ("/crawl/", "Shore trail"),
+    ("/product", "Brassbound Meridian Astrolabe"),
+    ("/article-ja", "Survey in Japanese"),
+)
+HARBOUR_PARAGRAPHS: tuple[str, ...] = (
+    "The Mirell harbour office keeps a daily ledger of every boat that leaves the inner basin. "
+    "Clerks write the hour, the weather and the crew count before the morning bell, and the "
+    "harbour master signs each page at noon.",
+    "Fishing crews return in the late afternoon with crates of herring and mackerel. Dock hands "
+    "weigh the catch on the old iron scale beside the customs shed and chalk the totals on a "
+    "board the whole quay can read.",
+    "In winter the ledger also notes ice on the slipway and the state of the lamps along the "
+    "breakwater. Keepers trim the wicks twice a night and record any lamp that failed so the "
+    "smith can repair it before the next storm.",
+    "Visitors may read the bound ledgers in the reading room above the office. The oldest "
+    "volumes go back two hundred years and show how the harbour grew from a single wooden pier "
+    "to the stone quays in use today.",
+)
+
+captcha_passes: dict[str, set[str]] = {kind: set() for kind in CAPTCHA_KINDS}
+login_sessions: set[str] = set()
+slider_gaps: dict[str, int] = {}
+
+SLIDER_SCRIPT = Template(
+    """(() => {
+  const piece = document.getElementById("slider-piece");
+  const form = document.getElementById("e2e-captcha");
+  const field = document.getElementById("slider-offset");
+  const maxLeft = $max_left;
+  let startX = null;
+  let startLeft = 0;
+  piece.addEventListener("pointerdown", (event) => {
+    startX = event.clientX;
+    startLeft = piece.offsetLeft;
+    piece.setPointerCapture(event.pointerId);
+  });
+  piece.addEventListener("pointermove", (event) => {
+    if (startX === null) { return; }
+    const left = Math.min(Math.max(startLeft + event.clientX - startX, 0), maxLeft);
+    piece.style.left = left + "px";
+  });
+  piece.addEventListener("pointerup", () => {
+    if (startX === null) { return; }
+    startX = null;
+    field.value = String(piece.offsetLeft);
+    form.submit();
+  });
+})();"""
+)
+
+
+def _document(title: str, body: str, head: str = "") -> str:
+    return f"<!DOCTYPE html><html><head><title>{title}</title>{head}</head><body>{body}</body></html>"
+
+
+def captcha_path(kind: str) -> str:
+    return f"{CAPTCHA_ROOT}/{kind}/"
+
+
+def _wall_form(kind: str, inner: str) -> str:
+    return (
+        f'<form id="e2e-captcha" action="{captcha_path(kind)}verify" method="post">'
+        f"<h1>{WALL_HEADING}</h1>{inner}</form>"
+    )
+
+
+def vendor_wall_page(kind: str) -> str:
+    vendor = VENDOR_CAPTCHAS[kind]
+    widget = (
+        f'<div class="{vendor.widget_class}" data-sitekey="{vendor.site_key}" '
+        f'style="{fixed_box_style(WIDGET_SIZE, padding="0")}"></div>'
+    )
+    inner = (
+        "<p>Complete the security check below, then press Continue to open the page.</p>"
+        f"{anchored(PRIMARY_COLOR, widget)}{submit_button('Continue')}"
+    )
+    head = f'<script src="{vendor.script_url}" async defer></script>'
+    return _document(WALL_TITLE, _wall_form(kind, inner), head)
+
+
+def slider_wall_page(render_id: str, gap_px: int) -> str:
+    square = f"width:{SLIDER_PIECE_PX}px;height:{SLIDER_PIECE_PX}px"
+    track = (
+        f'<div id="slider-track" class="slider-captcha-track" style="position:relative;'
+        f'width:{SLIDER_TRACK_WIDTH_PX}px;height:{SLIDER_PIECE_PX}px;background:{css_rgb(SLIDER_TRACK_COLOR)}">'
+        f'<div id="slider-gap" style="position:absolute;left:{gap_px}px;top:0;{square};'
+        f'background:{css_rgb(SLIDER_GAP_COLOR)}"></div>'
+        f'<div id="slider-piece" style="position:absolute;left:0;top:0;{square};'
+        f'background:{css_rgb(SLIDER_PIECE_COLOR)};cursor:grab;touch-action:none">'
+        f"{marker_html(PRIMARY_COLOR, PIECE_MARKER_OFFSET)}</div></div>"
+    )
+    inner = (
+        "<p>Drag the green piece into the dark gap to open the page.</p>"
+        f"{anchored(SECONDARY_COLOR, track)}"
+        f'<input type="hidden" name="{SLIDER_RENDER_FIELD}" value="{render_id}">'
+        f'<input type="hidden" id="slider-offset" name="{SLIDER_OFFSET_FIELD}" value="">'
+    )
+    script = SLIDER_SCRIPT.substitute(max_left=SLIDER_TRACK_WIDTH_PX - SLIDER_PIECE_PX)
+    return _document(WALL_TITLE, f"{_wall_form(SLIDER_KIND, inner)}<script>{script}</script>")
+
+
+def _content_article(heading: str, canary: str) -> str:
+    paragraphs = "".join(f"<p>{text}</p>" for text in HARBOUR_PARAGRAPHS)
+    links = "".join(f'<li><a href="{href}">{label}</a></li>' for href, label in CONTENT_LINKS)
+    return f"<article><h1>{heading}</h1><p>{canary}</p>{paragraphs}</article><nav><ul>{links}</ul></nav>"
+
+
+def captcha_content_page(kind: str) -> str:
+    return _document(
+        "Mirell harbour ledger", _content_article("Mirell harbour ledger", CAPTCHA_CANARIES[kind])
+    )
+
+
+def feed_page() -> str:
+    return _document("Mirell field journal", _content_article("Mirell field journal", FEED_CANARY))
+
+
+def login_page(next_path: str, *, refused: bool = False) -> str:
+    input_style = fixed_box_style(INPUT_SIZE)
+    error = f'<p class="login-error">{LOGIN_ERROR_LINE}</p>' if refused else ""
+    form = (
+        f'<form id="e2e-login" action="{APP_LOGIN_PATH}" method="post"><h1>Sign in</h1>{error}'
+        '<label for="username">User name</label>'
+        + anchored(
+            PRIMARY_COLOR,
+            f'<input id="username" name="username" type="text" autocomplete="off" style="{input_style}">',
+        )
+        + '<label for="password">Password</label>'
+        + anchored(
+            TERTIARY_COLOR,
+            f'<input id="password" name="password" type="password" autocomplete="off" style="{input_style}">',
+        )
+        + f'<input type="hidden" name="{RETURN_PARAMETER}" value="{html_escape(next_path)}">'
+        + submit_button("Sign in")
+        + "</form>"
+    )
+    return _document("Sign in", form)
+
+
+def _logged(request: Request, response: Response) -> Response:
+    _log_request(request, request.url.path, len(response.body))
+    return response
+
+
+async def _form_fields(request: Request) -> dict[str, str]:
+    try:
+        pairs = parse_qsl(
+            (await request.body()).decode("utf-8"), keep_blank_values=True, max_num_fields=FORM_MAX_FIELDS
+        )
+    except (UnicodeDecodeError, ValueError):
+        return {}
+    return dict(pairs)
+
+
+def _new_token() -> str:
+    return secrets.token_urlsafe(TOKEN_BYTES)
+
+
+def _has_captcha_pass(request: Request, kind: str) -> bool:
+    return request.cookies.get(f"{CAPTCHA_COOKIE_PREFIX}{kind}", "") in captcha_passes[kind]
+
+
+def _new_slider_render() -> tuple[str, int]:
+    render_id = _new_token()
+    gap = SLIDER_GAP_MIN_PX + secrets.randbelow(SLIDER_GAP_MAX_PX - SLIDER_GAP_MIN_PX + 1)
+    slider_gaps[render_id] = gap
+    while len(slider_gaps) > SLIDER_RENDERS_MAX:
+        del slider_gaps[next(iter(slider_gaps))]
+    return render_id, gap
+
+
+def _slider_passed(fields: dict[str, str]) -> bool:
+    gap = slider_gaps.pop(fields.get(SLIDER_RENDER_FIELD, ""), None)
+    if gap is None:
+        return False
+    try:
+        dropped = int(fields.get(SLIDER_OFFSET_FIELD, ""))
+    except ValueError:
+        return False
+    return abs(dropped - gap) <= SLIDER_TOLERANCE_PX
+
+
+async def _vendor_token_passed(
+    vendor: VendorCaptcha, token: str, transport: httpx.AsyncBaseTransport | None
+) -> bool:
+    if not token:
+        return False
+    async with httpx.AsyncClient(timeout=SITEVERIFY_TIMEOUT_SECONDS, transport=transport) as client:
+        try:
+            response = await client.post(
+                vendor.siteverify_url, data={"secret": vendor.siteverify_key, "response": token}
+            )
+            response.raise_for_status()
+            outcome = response.json()
+        except (httpx.HTTPError, ValueError):
+            return False
+    return isinstance(outcome, dict) and outcome.get("success") is True
+
+
+async def captcha_handler(request: Request) -> Response:
+    kind = request.path_params["kind"]
+    if kind not in CAPTCHA_KINDS:
+        return _logged(request, PlainTextResponse("not found", status_code=404))
+    if _has_captcha_pass(request, kind):
+        return _logged(request, HTMLResponse(captcha_content_page(kind)))
+    html = slider_wall_page(*_new_slider_render()) if kind == SLIDER_KIND else vendor_wall_page(kind)
+    return _logged(request, HTMLResponse(html, status_code=WALL_STATUS))
+
+
+async def captcha_verify_handler(request: Request) -> Response:
+    kind = request.path_params["kind"]
+    if kind not in CAPTCHA_KINDS:
+        return _logged(request, PlainTextResponse("not found", status_code=404))
+    fields = await _form_fields(request)
+    if kind == SLIDER_KIND:
+        passed = _slider_passed(fields)
+    else:
+        vendor = VENDOR_CAPTCHAS[kind]
+        transport = request.app.state.siteverify_transport
+        passed = await _vendor_token_passed(vendor, fields.get(vendor.response_field, ""), transport)
+    response = RedirectResponse(captcha_path(kind), status_code=303)
+    if passed:
+        token = _new_token()
+        captcha_passes[kind].add(token)
+        response.set_cookie(f"{CAPTCHA_COOKIE_PREFIX}{kind}", token, path=captcha_path(kind), httponly=True)
+    return _logged(request, response)
+
+
+def same_site_path(value: str) -> str | None:
+    parts = urlsplit(value)
+    if parts.scheme or parts.netloc or not value.startswith("/") or value.startswith("//"):
+        return None
+    if "\\" in value or not value.isprintable():
+        return None
+    return value
+
+
+def _credentials_match(fields: dict[str, str]) -> bool:
+    username_ok = hmac.compare_digest(fields.get("username", "").encode(), LOGIN_ACCOUNT["username"].encode())
+    password_ok = hmac.compare_digest(fields.get("password", "").encode(), LOGIN_ACCOUNT["password"].encode())
+    return username_ok and password_ok
+
+
+async def feed_handler(request: Request) -> Response:
+    if request.cookies.get(SESSION_COOKIE, "") in login_sessions:
+        return _logged(request, HTMLResponse(feed_page()))
+    location = f"{APP_LOGIN_PATH}?{RETURN_PARAMETER}={APP_FEED_PATH}"
+    return _logged(request, RedirectResponse(location, status_code=302))
+
+
+async def login_page_handler(request: Request) -> Response:
+    next_path = request.query_params.get(RETURN_PARAMETER) or APP_FEED_PATH
+    return _logged(request, HTMLResponse(login_page(next_path)))
+
+
+async def login_submit_handler(request: Request) -> Response:
+    fields = await _form_fields(request)
+    next_path = same_site_path(fields.get(RETURN_PARAMETER) or APP_FEED_PATH)
+    if next_path is None:
+        return _logged(
+            request, PlainTextResponse("next must be a path on this site", status_code=NEXT_REFUSED_STATUS)
+        )
+    if not _credentials_match(fields):
+        return _logged(
+            request, HTMLResponse(login_page(next_path, refused=True), status_code=LOGIN_REFUSED_STATUS)
+        )
+    token = _new_token()
+    login_sessions.add(token)
+    response = RedirectResponse(next_path, status_code=303)
+    response.set_cookie(SESSION_COOKIE, token, path="/", httponly=True)
+    return _logged(request, response)
+
+
+async def revoke_handler(_request: Request) -> Response:
+    login_sessions.clear()
+    return JSONResponse({"revoked": True})
+
+
 async def requests_handler(_request: Request) -> Response:
     return JSONResponse({"requests": request_log})
 
 
-async def reset_handler(_request: Request) -> Response:
+def reset_state() -> None:
     request_log.clear()
     gone_pages.clear()
     _state["product_layout"] = 1
+    for passes in captcha_passes.values():
+        passes.clear()
+    login_sessions.clear()
+    slider_gaps.clear()
+
+
+async def reset_handler(_request: Request) -> Response:
+    reset_state()
     return JSONResponse({"reset": True})
 
 
@@ -449,8 +874,15 @@ async def state_handler(request: Request) -> Response:
 
 
 app = Starlette()
+app.state.siteverify_transport = None
 app.add_route("/__requests", requests_handler, methods=["GET"])
 app.add_route("/__reset", reset_handler, methods=["POST"])
 app.add_route("/__state", state_handler, methods=["POST"])
+app.add_route("/__revoke", revoke_handler, methods=["POST"])
 app.add_route(GATE_OPEN_PATH, gate_open_handler, methods=["POST"])
+app.add_route(CAPTCHA_ROOT + "/{kind}/", captcha_handler, methods=["GET"])
+app.add_route(CAPTCHA_ROOT + "/{kind}/verify", captcha_verify_handler, methods=["POST"])
+app.add_route(APP_FEED_PATH, feed_handler, methods=["GET"])
+app.add_route(APP_LOGIN_PATH, login_page_handler, methods=["GET"])
+app.add_route(APP_LOGIN_PATH, login_submit_handler, methods=["POST"])
 app.add_route("/{path:path}", content_handler)
