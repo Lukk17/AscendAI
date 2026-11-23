@@ -146,7 +146,7 @@ Security check of the startup refusal, 2026-11-18. The entrypoint check of D5 se
 
 Two more long-running processes per container: one Xvfb and one fluxbox. There is no second x11vnc or websockify.
 
-The only figure known without measuring is the framebuffer: 1920 x 1080 x 4 bytes is 7.9 MiB for one screen. Xvfb and fluxbox baseline memory was not measured for this proposal, because Xvfb is not installed on the machine where it was written and no container was started. Rendering memory for automatic browsers moves from the first server to the second, so it is not an added cost. Task 6.3 measures the real cost before anything is written into a document.
+The framebuffer is 1920 x 1080 x 4 bytes, 7.9 MiB for one screen. Measured 2026-11-23 on the running copy `ascend-scrapper-ascend-web-hunter-1` of image 0.0.16 (`f7d15ce803c5`), read-only with `ps -eo pid,rss,pcpu,args` and `/proc/<pid>/status` and `smaps_rollup`: `Xvfb :98` RSS about 4 MB, but Pss 3.3 MB plus SwapPss 42.6 MB, so its real cost is about 46 MB, mostly swapped out. `fluxbox -display :98` holds about 1 MB, and `Xvfb :98` used 0.1 percent of one core averaged over its 51 minutes of life. The owner dropped the before comparison on 2026-11-23, because the old image is gone. Rendering memory for automatic browsers moves from the first server to the second, so it is not an added cost. The earlier measurements of 2026-11-21, idle and with four flows open, are in task 6.3.
 
 `DBUS_SESSION_BUS_ADDRESS=autolaunch:` may start one more session bus per X display. That is from memory, not from code, so the same measurement counts `dbus-daemon` processes.
 
