@@ -6,6 +6,11 @@ from src.reader.strategies.base_strategy import FetchedHtml
 
 DEFAULT_STATUS = 200
 
+_SUCCESS_STATUSES = range(200, 300)
+_CONTENT_TYPE_HEADER = "content-type"
+_MEDIA_TYPE_PARAMETER_SEPARATOR = ";"
+_HTML_MEDIA_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+
 
 def is_main_frame_document(response: Response) -> bool:
     """True when *response* answers a navigation of a page's main frame."""
@@ -41,6 +46,17 @@ class MainFrameResponses:
             return {}
 
         return await self._latest.all_headers()
+
+    async def serves_file(self) -> bool:
+        """True when the latest main-frame response is a 2xx answer of a media type other than HTML."""
+        if self._latest is None or self._latest.status not in _SUCCESS_STATUSES:
+            return False
+        content_type = (await self.headers()).get(_CONTENT_TYPE_HEADER)
+        if not content_type:
+            return False
+        media_type = content_type.split(_MEDIA_TYPE_PARAMETER_SEPARATOR, 1)[0].strip().lower()
+
+        return media_type not in _HTML_MEDIA_TYPES
 
     async def page_html(self, content: str) -> FetchedHtml:
         """*content* with the cache validators of the latest main-frame response."""

@@ -275,6 +275,14 @@ def _record_final_verdict(progress: _FlowProgress | None) -> None:
         record_window_verdict(progress.last_verdict, _VERDICT_TIER)
 
 
+async def _clears_window(verdict: ChallengeVerdict, responses: MainFrameResponses) -> bool:
+    """True when the window shows accepted content, or a file the main frame was served past any wall."""
+    if verdict.accepted:
+        return True
+
+    return not verdict.wall and await responses.serves_file()
+
+
 async def _poll_captcha(
     page: Any,
     responses: MainFrameResponses,
@@ -292,7 +300,7 @@ async def _poll_captcha(
     CookieManager).
     """
     verdict = await _assess_page(await bounded_page_content(page), responses, storage_state, flow, progress)
-    if not verdict.accepted:
+    if not await _clears_window(verdict, responses):
         return False, verdict.wall
 
     user_agent = await page.evaluate("navigator.userAgent")
@@ -330,8 +338,10 @@ def _is_login_page(
     return verdict.wall
 
 
-def _already_authenticated(verdict: ChallengeVerdict, flow: NoVNCFlow, progress: _FlowProgress) -> str | None:
-    if not progress.starts_logged_in or not verdict.accepted:
+async def _already_authenticated(
+    verdict: ChallengeVerdict, responses: MainFrameResponses, flow: NoVNCFlow, progress: _FlowProgress
+) -> str | None:
+    if not progress.starts_logged_in or not await _clears_window(verdict, responses):
         return None
     logger.info(
         "NoVNC Strategy: %s is already logged in (profile=%s) flow_id=%s slot=%s, "
@@ -391,7 +401,7 @@ async def _poll_login(
     if not on_site:
         return None
     if not progress.login_wall_seen:
-        return _already_authenticated(verdict, flow, progress)
+        return await _already_authenticated(verdict, responses, flow, progress)
     if progress.login_wall_entries is None or entries <= progress.login_wall_entries:
         return None
 

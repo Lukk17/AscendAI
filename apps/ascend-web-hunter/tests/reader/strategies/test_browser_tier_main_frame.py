@@ -854,3 +854,45 @@ async def test_a_login_address_refused_before_navigation_logs_no_query(
     # then
     assert _URL in caplog.text
     assert "login=secret" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "headers", "expected"),
+    [
+        pytest.param(
+            200, {"content-type": "application/PDF; charset=x"}, True, id="file-any-case-with-parameters"
+        ),
+        pytest.param(206, {"content-type": "image/png"}, True, id="partial-file"),
+        pytest.param(200, {"content-type": "text/html; charset=utf-8"}, False, id="html"),
+        pytest.param(200, {"content-type": "Application/XHTML+XML"}, False, id="xhtml"),
+        pytest.param(200, {}, False, id="no-content-type"),
+        pytest.param(403, {"content-type": "application/pdf"}, False, id="refused"),
+        pytest.param(302, {"content-type": "application/pdf"}, False, id="redirect"),
+    ],
+)
+async def test_the_latest_main_frame_response_serves_a_file_only_when_it_answered_a_non_html_success(
+    status: int, headers: dict[str, str], expected: bool
+) -> None:
+    # given
+    page = _page()
+    responses = MainFrameResponses(page)
+    _response_listener(page)(_response(status, headers))
+
+    # when
+    serves_file = await responses.serves_file()
+
+    # then
+    assert serves_file is expected
+
+
+@pytest.mark.asyncio
+async def test_no_main_frame_response_yet_serves_no_file() -> None:
+    # given
+    responses = MainFrameResponses(_page())
+
+    # when
+    serves_file = await responses.serves_file()
+
+    # then
+    assert serves_file is False

@@ -217,6 +217,11 @@ two add their own lines.
   the real seconds until the window resets as `Retry-After`, no longer a fixed `60`, together with
   `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`. A `download_budget_exceeded` refusal of a
   keep now answers with no `Retry-After`, as documented.
+- A NoVNC captcha window whose human passes the wall and lands on a file, such as a PDF in the browser viewer, now
+  clears and saves the session, so a download behind a human gate finishes. The window clears when the main frame
+  answered 2xx with a media type other than HTML and the page is no wall. A window opened on a stored login that
+  lands on such a file ends as already authenticated. Read tiers still never take the empty markup of a shown file
+  as page content.
 
 ## [0.0.15] - <release date>
 

@@ -9,7 +9,9 @@ import pytest
 from src.config.config import settings
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for, novnc_flow_registry
 from src.reader.novnc.window_layout import rect_for_slot
+from src.reader.strategies.main_frame_response import MainFrameResponses
 from src.reader.strategies.novnc_strategy import (
+    _ALREADY_AUTHENTICATED_OUTCOME,
     _BROWSER_GONE_OUTCOME,
     _RESOLVED_OUTCOME,
     _FlowProgress,
@@ -31,6 +33,11 @@ _LOGIN_FORM = (
     "<html><head><title>Shop</title></head><body><form action='/session' method='post'>"
     "<input type='text' name='user'><input type='password' name='password'>"
     "<button type='submit'>Go</button></form></body></html>"
+)
+_PDF_VIEWER = (
+    "<html><head></head><body style='height: 100%; width: 100%; overflow: hidden; margin:0px;'>"
+    "<embed name='viewer' style='position:absolute; left: 0; top: 0;' width='100%' height='100%' "
+    "src='about:blank' type='application/pdf'></body></html>"
 )
 _CHALLENGE = (403, {"cf-mitigated": "challenge", "content-type": "text/html"})
 _OK = (200, {"content-type": "text/html"})
@@ -62,6 +69,21 @@ def _flow(url: str, intervention_type: str) -> NoVNCFlow:
 def _responses(status_and_headers: tuple[int, dict[str, str]]) -> MagicMock:
     responses = MagicMock()
     responses.status_and_headers = AsyncMock(return_value=status_and_headers)
+
+    return responses
+
+
+def _recorded_responses(status_and_headers: tuple[int, dict[str, str]] | None) -> MainFrameResponses:
+    page = MagicMock()
+    responses = MainFrameResponses(page)
+    if status_and_headers is None:
+        return responses
+    status, headers = status_and_headers
+    response = MagicMock(status=status)
+    response.all_headers = AsyncMock(return_value=headers)
+    response.request.is_navigation_request = MagicMock(return_value=True)
+    response.frame.parent_frame = None
+    page.on.call_args.args[1](response)
 
     return responses
 
@@ -360,3 +382,100 @@ async def test_a_failed_whole_state_read_is_tried_again_at_the_next_poll() -> No
     # then
     assert context.storage_state.await_count == 2
     assert list(progress.site_storage) == [_ORIGIN_A]
+
+
+async def test_a_captcha_window_that_lands_on_a_file_resolves_and_saves_the_state_once() -> None:
+    # given
+    full_state = {"cookies": [_clearance_cookie()], "origins": []}
+    page = _page(_ACCOUNT_URL, _PDF_VIEWER)
+    context = _context([page], cookies=[_clearance_cookie()], full_states=[full_state])
+    responses = _recorded_responses((200, {"content-type": "application/pdf"}))
+    save = AsyncMock()
+
+    # when
+    with patch(_SAVE, new=save):
+        outcome, page_blocked = await _poll_once(
+            page, responses, context, _flow(_ACCOUNT_URL, "captcha"), _FlowProgress(site=_SITE)
+        )
+
+    # then
+    assert (outcome, page_blocked) == (_RESOLVED_OUTCOME, False)
+    assert context.storage_state.await_count == 1
+    assert save.await_count == 1
+    assert save.await_args is not None
+    assert save.await_args.args[1] == full_state
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        pytest.param((200, {"content-type": "text/html"}), id="html-page"),
+        pytest.param((403, {"content-type": "application/pdf"}), id="refused-file"),
+        pytest.param(None, id="no-response-yet"),
+        pytest.param(
+            (200, {"content-type": "application/pdf", "cf-mitigated": "challenge"}), id="file-behind-wall"
+        ),
+    ],
+)
+async def test_a_captcha_window_with_an_empty_page_that_is_no_served_file_stays_open(
+    recorded: tuple[int, dict[str, str]] | None,
+) -> None:
+    # given
+    page = _page(_ACCOUNT_URL, _PDF_VIEWER)
+    context = _context([page], cookies=[_clearance_cookie()])
+    save = AsyncMock()
+
+    # when
+    with patch(_SAVE, new=save):
+        outcome, _ = await _poll_once(
+            page,
+            _recorded_responses(recorded),
+            context,
+            _flow(_ACCOUNT_URL, "captcha"),
+            _FlowProgress(site=_SITE),
+        )
+
+    # then
+    assert outcome is None
+    save.assert_not_awaited()
+    assert context.storage_state.await_count == 0
+
+
+async def test_a_logged_in_window_that_lands_on_a_file_settles_as_already_authenticated() -> None:
+    # given
+    page = _page(_ACCOUNT_URL, _PDF_VIEWER)
+    context = _context([page])
+    responses = _recorded_responses((200, {"content-type": "application/pdf"}))
+    save = AsyncMock()
+
+    # when
+    with patch(_SAVE, new=save):
+        outcome, _ = await _poll_once(
+            page,
+            responses,
+            context,
+            _flow(_ACCOUNT_URL, "login"),
+            _FlowProgress(site=_SITE, starts_logged_in=True),
+        )
+
+    # then
+    assert outcome == _ALREADY_AUTHENTICATED_OUTCOME
+    save.assert_not_awaited()
+
+
+async def test_a_logged_in_window_on_an_empty_html_page_stays_open() -> None:
+    # given
+    page = _page(_ACCOUNT_URL, _PDF_VIEWER)
+    context = _context([page])
+
+    # when
+    outcome, _ = await _poll_once(
+        page,
+        _recorded_responses((200, {"content-type": "text/html"})),
+        context,
+        _flow(_ACCOUNT_URL, "login"),
+        _FlowProgress(site=_SITE, starts_logged_in=True),
+    )
+
+    # then
+    assert outcome is None
