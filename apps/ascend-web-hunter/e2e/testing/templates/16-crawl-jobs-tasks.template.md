@@ -56,7 +56,9 @@ Copy this file to `../runs/<UTC-timestamp>_16-crawl-jobs-tasks.md` before starti
 
 ## Result summary
 
+Input tokens:
 
+Output tokens:
 
 Start (UTC):
 

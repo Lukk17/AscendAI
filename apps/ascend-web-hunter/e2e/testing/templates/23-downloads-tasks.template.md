@@ -55,7 +55,9 @@ Copy this file to `../runs/<UTC-timestamp>_23-downloads-tasks.md` before startin
 
 ## Result summary
 
+Input tokens:
 
+Output tokens:
 
 Start (UTC):
 
