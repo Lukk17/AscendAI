@@ -28,5 +28,3 @@ variables:
     value: ""
   - name: dlTenantRealworld
     value: e2e-dl-realworld
-  - name: dlTenantGate
-    value: e2e-dl-gate

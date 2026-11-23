@@ -45,7 +45,7 @@ That tier must pass with the stored `cf_clearance` and serve the page, so a 428 
 reused and Cloudflare challenged the read again until it ended at the human window. Record the response body
 verbatim in the run record so the register entry can cite it.
 
-Why this site and not the democaptcha form spec 11 uses: the democaptcha form renders its hCaptcha widget on every
+Why this site and not the democaptcha form spec 11 used until 2026-11-23: the democaptcha form renders its hCaptcha widget on every
 load regardless of cookies, so a second read of it always carries a block signature and can never show reuse
 (register F55). A Cloudflare-protected page serves plain content once the browser holds its clearance, so the wall
 disappears when the clearance is reused, and the test needs nobody at the keyboard unless Call 1 answers 428.

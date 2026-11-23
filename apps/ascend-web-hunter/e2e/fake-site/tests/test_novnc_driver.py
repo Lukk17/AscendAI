@@ -179,6 +179,55 @@ def test_largest_patch_wins_over_a_smaller_one() -> None:
     assert centre == DRIVER.Point(108, 68)
 
 
+def test_marker_search_inside_a_window_ignores_a_larger_patch_outside_it() -> None:
+    # given
+    frame = _frame([(10, 10, 20, (255, 0, 255)), (120, 70, 16, (255, 0, 255))])
+    window = DRIVER.Region(100, 50, 100, 70)
+
+    # when
+    centre = DRIVER.find_marker(frame, _magenta(), region=window)
+
+    # then
+    assert centre == DRIVER.Point(128, 78)
+
+
+def test_marker_outside_the_window_is_no_marker() -> None:
+    # given
+    frame = _frame([(10, 10, 16, (255, 0, 255))])
+
+    # when / then
+    assert DRIVER.find_marker(frame, _magenta(), region=DRIVER.Region(100, 50, 100, 70)) is None
+
+
+def test_window_reaching_past_the_screen_is_cut_to_the_screen() -> None:
+    # given
+    frame = _frame([(183, 103, 16, (255, 0, 255))])
+
+    # when
+    centre = DRIVER.find_marker(frame, _magenta(), region=DRIVER.Region(150, 80, 1280, 800))
+
+    # then
+    assert centre == DRIVER.Point(191, 111)
+
+
+def test_marker_area_is_a_box_around_the_centre_cut_to_the_window() -> None:
+    # when
+    area = DRIVER.marker_area(DRIVER.Point(60, 90), DRIVER.Region(48, 48, 1280, 800))
+
+    # then
+    half = DRIVER.SAME_PLACE_HALF_SIZE_PX
+    assert area == DRIVER.Region(48, 90 - half, 60 + half - 48, 2 * half)
+
+
+def test_marker_area_without_a_window_is_the_whole_box() -> None:
+    # when
+    area = DRIVER.marker_area(DRIVER.Point(100, 90), None)
+
+    # then
+    half = DRIVER.SAME_PLACE_HALF_SIZE_PX
+    assert area == DRIVER.Region(100 - half, 90 - half, 2 * half, 2 * half)
+
+
 def test_element_origin_undoes_the_marker_offset() -> None:
     # given
     marker_centre = DRIVER.Point(132, 208)
@@ -497,6 +546,81 @@ async def test_viewer_wait_for_frame_fails_with_its_reason_when_the_time_runs_ou
         await viewer.wait_for_frame(lambda _shown: True, "never drawn")
 
 
+async def test_viewer_with_a_window_finds_the_markers_of_that_window_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    monkeypatch.setattr(DRIVER, "POLL_INTERVAL_SECONDS", 0)
+    shown = _frame([(10, 10, 20, (255, 0, 255)), (120, 70, 16, (255, 0, 255))])
+    page = FakePage(canvas_sizes=deque([_canvas_read(shown)]))
+    viewer = DRIVER.Viewer(page, DRIVER.Deadline(30), DRIVER.Region(100, 50, 100, 70))
+
+    # when
+    (marker,), _, _ = await viewer.wait_for_markers([_magenta()])
+
+    # then
+    assert marker == DRIVER.Point(128, 78)
+
+
+async def test_wall_still_shown_at_its_place_is_not_cleared(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.setattr(DRIVER, "POLL_INTERVAL_SECONDS", 0.01)
+    wall = _frame([(120, 70, 16, (255, 0, 255))])
+    viewer = DRIVER.Viewer(FakePage(canvas_sizes=deque([_canvas_read(wall)] * 100)), DRIVER.Deadline(0.1))
+
+    # when / then
+    with pytest.raises(DRIVER.DriverError, match="still shown"):
+        await viewer.wait_until_cleared([DRIVER.Marker(_magenta(), DRIVER.Point(128, 78))])
+
+
+async def test_wall_of_the_older_window_showing_below_counts_as_cleared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    monkeypatch.setattr(DRIVER, "POLL_INTERVAL_SECONDS", 0)
+    newer = _frame([(200, 150, 16, (255, 0, 255))], width=400, height=300)
+    older = _frame([(152, 102, 16, (255, 0, 255))], width=400, height=300)
+    page = FakePage(canvas_sizes=deque([_canvas_read(newer)] + [_canvas_read(older)] * DRIVER.CLEARED_POLLS))
+    viewer = DRIVER.Viewer(page, DRIVER.Deadline(30), DRIVER.Region(100, 100, 300, 200))
+
+    # when
+    await viewer.wait_until_cleared([DRIVER.Marker(_magenta(), DRIVER.Point(208, 158))])
+
+    # then
+    assert not page.canvas_sizes
+
+
+async def test_gate_action_waits_for_its_button_marker_to_go() -> None:
+    # given
+    layout = DRIVER.load_layout()
+    button = DRIVER.Point(100, 260)
+    viewer = ScriptedViewer(reads=deque([([button], None, None)]))
+
+    # when
+    markers = await DRIVER.press_gate_button(viewer, layout)
+
+    # then
+    assert markers == [DRIVER.Marker(layout.secondary, button)]
+
+
+async def test_vendor_action_waits_for_the_widget_and_button_markers_to_go() -> None:
+    # given
+    layout = DRIVER.load_layout()
+    solved = _widget_frame(drawn=True, check=VENDOR_CHECK_GREENS[1])
+    widget_marker = _widget_marker(layout)
+    button = DRIVER.Point(100, 260)
+    viewer = ScriptedViewer(
+        reads=deque([([widget_marker, DRIVER.Point(1, 1)], solved, None), ([button], solved, None)]),
+        frames=deque([solved]),
+    )
+
+    # when
+    markers = await DRIVER.solve_vendor_captcha(viewer, layout, "turnstile")
+
+    # then
+    assert markers == [DRIVER.Marker(layout.primary, widget_marker), DRIVER.Marker(layout.secondary, button)]
+
+
 def test_slider_gap_is_found_by_its_colour_on_the_track() -> None:
     # given
     layout = DRIVER.load_layout()
@@ -688,6 +812,35 @@ def test_parser_refuses_a_timeout_that_is_not_more_than_zero(timeout: str) -> No
     # when / then
     with pytest.raises(SystemExit) as refused:
         parser.parse_args(["http://x/vnc.html", "--timeout", timeout, "click-gate"])
+    assert refused.value.code == 2
+
+
+def test_parser_reads_the_window_rectangle_before_the_action() -> None:
+    # when
+    args = _parse(["http://x/vnc.html", "--window", "48,48,1280,800", "click-captcha", "--kind", "turnstile"])
+
+    # then
+    assert args.window == DRIVER.Region(48, 48, 1280, 800)
+
+
+def test_parser_without_a_window_searches_the_whole_screen() -> None:
+    # when
+    args = _parse(["http://x/vnc.html", "click-gate"])
+
+    # then
+    assert args.window is None
+
+
+@pytest.mark.parametrize(
+    "window", ["48,48,1280", "48,48,1280,800,1", "a,b,c,d", "0,0,0,800", "0,0,1280,-1", "-1,0,10,10"]
+)
+def test_parser_refuses_a_window_that_is_not_a_rectangle_on_the_screen(window: str) -> None:
+    # given
+    parser = DRIVER.build_parser(DRIVER.load_layout())
+
+    # when / then
+    with pytest.raises(SystemExit) as refused:
+        parser.parse_args(["http://x/vnc.html", "--window", window, "click-gate"])
     assert refused.value.code == 2
 
 

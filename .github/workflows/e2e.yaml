@@ -244,10 +244,10 @@ jobs:
       - name: Install Bruno CLI
         run: npm install -g @usebruno/cli
 
-      # Spec 11 (captcha-solve-and-capture) is excluded: it requires a human to
-      # tick the hCaptcha widget on the democaptcha demo form through NoVNC
-      # (the captured hmt_id cookie is the proof), and cannot run unattended
-      # on a hosted runner.
+      # Specs 11 (captcha-solve-and-capture) and 24 (fake-login-capture) are
+      # excluded: they need the e2e fake site, a NoVNC window and the NoVNC
+      # click driver in the web-hunter virtual environment, which this job
+      # does not start.
       - name: Run free e2e specs
         working-directory: docs/api/request/AscendAI
         run: |

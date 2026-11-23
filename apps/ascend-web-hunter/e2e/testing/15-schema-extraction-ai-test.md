@@ -77,8 +77,16 @@ environment, not from the repository `.env` file. Compose sets `EXTRACTION_LLM_A
 (`compose.ascend-web-hunter.yaml`). The command prints the endpoint and the model, and only whether the key
 is set, never its value. It is identical in PowerShell and Unix shells.
 
+When the main stack runs (project `ascend-ai`):
+
 ```bash
 docker compose exec ascend-web-hunter sh -c 'echo "$EXTRACTION_LLM_BASE_URL $EXTRACTION_LLM_MODEL"; [ -n "$EXTRACTION_LLM_API_KEY" ] && echo key-set || echo key-empty'
+```
+
+When the scraping file runs alone (project `ascend-scrapper`), use this one instead:
+
+```bash
+docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter sh -c 'echo "$EXTRACTION_LLM_BASE_URL $EXTRACTION_LLM_MODEL"; [ -n "$EXTRACTION_LLM_API_KEY" ] && echo key-set || echo key-empty'
 ```
 
 Expect `https://api.minimax.io/v1 MiniMax-M2.7` and `key-set`. On `key-empty` every schema read answers HTTP

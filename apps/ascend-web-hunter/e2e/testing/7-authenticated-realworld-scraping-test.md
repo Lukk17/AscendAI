@@ -12,9 +12,9 @@ Two things, both against **real sites** (no mocks):
    session) returns no logged-in content, then **(2) after** a scripted login + session seed returns logged-in
    content. Proves the auth session is **stored and reused**.
 
-The human-solved hCaptcha that used to be Part 3 of this spec is spec 11
-([11-captcha-solve-and-capture-test.md](11-captcha-solve-and-capture-test.md)), which asserts the capture that
-solve leaves behind. This spec has no human step and runs fully automated.
+The captcha solve that used to be Part 3 of this spec is spec 11
+([11-captcha-solve-and-capture-test.md](11-captcha-solve-and-capture-test.md)), which since 2026-11-23 solves the
+fake site walls with the NoVNC click driver and asserts the capture that solve leaves behind. This spec has no human step and runs fully automated.
 
 ### Contract (how the service signals each verdict)
 
@@ -148,8 +148,7 @@ runs out. A window can also end on its own when the wall clears without a person
 intervention is a valid recorded verdict and **no human is expected to solve it**: record the `vnc_url` in the run
 record, and do not stall the sweep waiting on a human. The window is closed by
 the busy-row step or by Post-run cleanup (see "Closing this spec's windows" under Run). The mandatory print-and-wait rule lives in
-spec 11 ([11-captcha-solve-and-capture-test.md](11-captcha-solve-and-capture-test.md)), whose whole point is the
-human solve.
+spec 22 ([22-human-login-reuse-test.md](22-human-login-reuse-test.md)), the one spec with a human solve.
 
 **Intervention handling on rows aa to ae.** Each of rows aa to ae returns `428` and spawns a NoVNC monitor
 that holds a headful browser and one window slot until the window is closed or `NOVNC_TIMEOUT_SECONDS` (600 s by default)
@@ -336,6 +335,18 @@ Unix:
 
 ```bash
 docker compose exec -T -e PYTHONPATH=/app -w /app ascend-web-hunter python - < ../../../../apps/ascend-web-hunter/e2e/harness/seed_authenticated_session.py
+```
+
+When the scraping file runs alone (project `ascend-scrapper`), the command above targets the wrong project. Add the scraping file right after `docker compose`, with the path below from the Bruno collection root. PowerShell:
+
+```powershell
+Get-Content -Raw ../../../../apps/ascend-web-hunter/e2e/harness/seed_authenticated_session.py | docker compose -f ../../../../compose.ascend-web-hunter.yaml exec -T -e PYTHONPATH=/app -w /app ascend-web-hunter python -
+```
+
+Unix:
+
+```bash
+docker compose -f ../../../../compose.ascend-web-hunter.yaml exec -T -e PYTHONPATH=/app -w /app ascend-web-hunter python - < ../../../../apps/ascend-web-hunter/e2e/harness/seed_authenticated_session.py
 ```
 
 Expect the line `[seed] saucedemo: session seeded under profile 'e2e'.`

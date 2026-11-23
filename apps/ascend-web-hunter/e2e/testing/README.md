@@ -75,14 +75,15 @@ be run on its own.
     and that a second window on an imported `example.net` login ends on its own with `already_authenticated`.
     Launches two real headful Patchright browsers. Do not run in parallel with tests 7, 8 or 17, or with itself.
     See the spec's own cost note.
-11. [11-captcha-solve-and-capture-test.md](11-captcha-solve-and-capture-test.md). Human-solved hCaptcha on the
-    democaptcha demo form, proven by the `hmt_id` cookie a human's checkbox click sets and captured under
-    `session:democaptcha.com:default`. Asserts the capture only, since the form renders its widget on every load and
-    a second read of it can never show reuse (register A60). Part 2 opens two windows at once (profiles `e2e-h1`
-    then `e2e-h2`) and solves them out of order (`e2e-h2` first), asserting the listing frees exactly that flow's
-    slot each time and each profile's session holds `hmt_id` with the other key unchanged. Part 3 downloads the
-    fake site's `/gate/canary.pdf` behind a gate a human opens with one click. Runs last of all, alone,
-    on the main session, and only on a human's go.
+11. [11-captcha-solve-and-capture-test.md](11-captcha-solve-and-capture-test.md). The four fake site captcha
+    walls (`hcaptcha`, `turnstile`, `recaptcha`, `slider`), each solved in its NoVNC window by the click driver
+    `../harness/novnc_driver.py`: the window ends `resolved`, `session:e2e-fake-site:default` holds
+    `e2e_captcha_<kind>` by name, and a second read answers 200 with the kind's canary word. Part 2 opens two windows
+    at once (profiles `e2e-h1` then `e2e-h2`) and the driver solves them out of order (`e2e-h2` first, with
+    `--window`), asserting the listing frees exactly that flow each time and the other profile's record is
+    unchanged. Part 3 downloads the fake site's `/gate/canary.pdf` behind a gate the driver opens with one click.
+    No human. Runs alone, because the driver needs the only window on the display and reads the fake site request
+    log.
 12. [12-clearance-reuse-test.md](12-clearance-reuse-test.md). Stored Cloudflare clearance reused on a second read
     of the same site, fully automated: a cold read of `scrapingcourse.com` stores `cf_clearance`, and a read of the
     same page under a different address must answer HTTP 200 with `status="success"` faster than the cold read,
@@ -151,7 +152,13 @@ be run on its own.
     content, tenant isolation, a redirect to the blocked name refused, a walled file answering 428, and the kept file
     life cycle. Needs `web-download` in `ASCEND_MODULES`. Step 6 opens one NoVNC window, so not beside 20 or 21, and
     its reset empties the fake site request log and deletes the fake site's tier memory and session.
-    Twenty three specs in all, twenty one of them automated (specs 11 and 22 need a human).
+24. [24-fake-login-capture-test.md](24-fake-login-capture-test.md). The fake site login pages: a feed read answers
+    428 `login`, the click driver signs in with `../fake-site/fixtures/login.json`, the window ends `resolved`, the
+    record holds `e2e_session` by name with provenance `6-novnc`, the feed then reads 200 with `WREN-HARBOUR`, and
+    after the fake site's `/__revoke` and a wait for the read cache to expire the feed answers 428 `login` again,
+    whose window `DELETE /api/v2/session/interventions/<flow_id>` closes as `cancelled`. No human. Runs alone, about
+    six minutes.
+    Twenty four specs in all, twenty three of them automated (spec 22 needs a human).
 
 ## Cross-cutting conventions
 

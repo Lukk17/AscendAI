@@ -11,7 +11,7 @@ rotate WAFs and go down, so refine it as real targets are discovered.
 | 1 | `curl_cffi` - static article | `https://en.wikipedia.org/wiki/Web_scraping` | content (lowercased) contains `"web scraping"` | yes |
 | 2 | Browser tier - Cloudflare WAF | `https://www.scrapingcourse.com/cloudflare-challenge` | `status="success"` with `"cloudflare challenge"` in the content, or HTTP 428 with a `vnc_url` when the site rates and gates this address | yes |
 | 3 | Playwright - JS-rendered | `https://quotes.toscrape.com/js/` | content contains `"The world as we have created it"`, and the serving `mode` is a browser tier | yes |
-| 4 | NoVNC - hard CAPTCHA | covered by spec 11, `11-captcha-solve-and-capture-test.md` (owner decision 65.26 of 2026-10-04) | human solves CAPTCHA, content returned | no - manual, run in spec 11 |
+| 4 | NoVNC - hard CAPTCHA | covered by spec 11, `11-captcha-solve-and-capture-test.md` (owner decision 65.26 of 2026-10-04) | the NoVNC click driver solves the fake site walls (since 2026-11-23), content returned | no - run in spec 11 |
 | 5-8 | real-world categories | covered by spec 7 Part 1, `7-authenticated-realworld-scraping-test.md` (owner decision 65.26 of 2026-10-04) | per-site, as spec 7 defines | no - run in spec 7 |
 
 Row 2's target, scrapingcourse.com, rates the caller's address. After several challenge solves from one address in a

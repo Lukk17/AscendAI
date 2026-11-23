@@ -10,7 +10,7 @@ http:
     - name: Content-Type
       value: application/json
     - name: X-Ascend-Tenant
-      value: "{{dlTenantGate}}"
+      value: default
   body:
     type: json
     data: |-

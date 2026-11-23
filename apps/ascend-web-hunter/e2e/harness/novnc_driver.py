@@ -2,14 +2,16 @@
 
 Opens the noVNC page of an intervention window in its own Chromium, finds the colour markers the fake
 site's wall pages draw (fake-site/fixtures/novnc-layout.json) by reading the noVNC canvas pixels, and
-acts at fixed offsets from them. Expects one open window on the NoVNC display. Exits 0 once the markers
-are gone and the fake site's request log shows the content GET after the submit, 1 on a failed or timed
-out action with a one-line reason, 2 on bad arguments. No password is printed or put in an address.
+acts at fixed offsets from them. Searches the whole NoVNC display, or only the window rectangle --window
+names in display pixels, which is the window of the newest flow when several are open. Exits 0 once the
+markers are gone from where they were and the fake site's request log shows the content GET after the
+submit, 1 on a failed or timed out action with a one-line reason, 2 on bad arguments. No password is
+printed or put in an address.
 
-Usage:
-  novnc_driver.py VNC_URL [--timeout SECONDS] [--fake-site-url URL] click-captcha --kind KIND
-  novnc_driver.py VNC_URL [--timeout SECONDS] [--fake-site-url URL] click-gate
-  novnc_driver.py VNC_URL [--timeout SECONDS] [--fake-site-url URL] login --fixture PATH
+Usage, OPTIONS being [--timeout SECONDS] [--fake-site-url URL] [--window X,Y,WIDTH,HEIGHT]:
+  novnc_driver.py VNC_URL OPTIONS click-captcha --kind KIND
+  novnc_driver.py VNC_URL OPTIONS click-gate
+  novnc_driver.py VNC_URL OPTIONS login --fixture PATH
 """
 
 from __future__ import annotations
@@ -59,6 +61,8 @@ SOLVED_GREEN_LEAD_OVER_RED = 60
 SOLVED_GREEN_LEAD_OVER_BLUE = 30
 SAMPLE_STRIDE_PX = 4
 MIN_MARKER_SAMPLES = 9
+SAME_PLACE_HALF_SIZE_PX = 24
+WINDOW_FIELDS = 4
 GAP_MIN_RUN_SHARE = 0.5
 DRAG_STEPS = 25
 KEY_DELAY_MS = 40
@@ -155,6 +159,26 @@ class Layout:
 
 
 @dataclass(frozen=True)
+class Region:
+    x: int
+    y: int
+    width: int
+    height: int
+
+    def clipped_to(self, other: Region) -> Region:
+        left, top = max(self.x, other.x), max(self.y, other.y)
+        right = min(self.x + self.width, other.x + other.width)
+        bottom = min(self.y + self.height, other.y + other.height)
+        return Region(left, top, max(right - left, 0), max(bottom - top, 0))
+
+
+@dataclass(frozen=True)
+class Marker:
+    color: Rgb
+    center: Point
+
+
+@dataclass(frozen=True)
 class Frame:
     width: int
     height: int
@@ -248,11 +272,18 @@ def _pixel_matches(frame: Frame, x: int, y: int, color: Rgb, tolerance: int) -> 
     )
 
 
-def _sampled_hits(frame: Frame, color: Rgb, stride: int, tolerance: int) -> set[tuple[int, int]]:
+def _search_area(frame: Frame, region: Region | None) -> Region:
+    screen = Region(0, 0, frame.width, frame.height)
+    return screen if region is None else region.clipped_to(screen)
+
+
+def _sampled_hits(
+    frame: Frame, color: Rgb, stride: int, tolerance: int, area: Region
+) -> set[tuple[int, int]]:
     return {
         (column, row)
-        for row in range(frame.height // stride)
-        for column in range(frame.width // stride)
+        for row in range(-(-area.y // stride), -(-(area.y + area.height) // stride))
+        for column in range(-(-area.x // stride), -(-(area.x + area.width) // stride))
         if _pixel_matches(frame, column * stride, row * stride, color, tolerance)
     }
 
@@ -285,15 +316,17 @@ def find_marker(
     stride: int = SAMPLE_STRIDE_PX,
     tolerance: int = COLOR_TOLERANCE,
     min_samples: int = MIN_MARKER_SAMPLES,
+    region: Region | None = None,
 ) -> Point | None:
-    """Centre, in frame pixels, of the largest patch of color, or None when no patch is marker sized."""
-    group = _largest_group(_sampled_hits(frame, color, stride, tolerance))
+    """Centre, in frame pixels, of the largest patch of color in region, or None when none is marker sized."""
+    area = _search_area(frame, region)
+    group = _largest_group(_sampled_hits(frame, color, stride, tolerance, area))
     if len(group) < min_samples:
         return None
-    left = max(min(column for column, _ in group) * stride - stride, 0)
-    right = min(max(column for column, _ in group) * stride + stride, frame.width - 1)
-    top = max(min(row for _, row in group) * stride - stride, 0)
-    bottom = min(max(row for _, row in group) * stride + stride, frame.height - 1)
+    left = max(min(column for column, _ in group) * stride - stride, area.x)
+    right = min(max(column for column, _ in group) * stride + stride, area.x + area.width - 1)
+    top = max(min(row for _, row in group) * stride - stride, area.y)
+    bottom = min(max(row for _, row in group) * stride + stride, area.y + area.height - 1)
     matched = [
         (x, y)
         for y in range(top, bottom + 1)
@@ -303,6 +336,13 @@ def find_marker(
     xs = [x for x, _ in matched]
     ys = [y for _, y in matched]
     return Point((min(xs) + max(xs) + 1) / 2, (min(ys) + max(ys) + 1) / 2)
+
+
+def marker_area(center: Point, region: Region | None) -> Region:
+    """The box around a found marker centre where the same marker still counts as shown, cut to region."""
+    half = SAME_PLACE_HALF_SIZE_PX
+    area = Region(round(center.x) - half, round(center.y) - half, 2 * half, 2 * half)
+    return area if region is None else area.clipped_to(region)
 
 
 def find_slider_gap(frame: Frame, track_origin: Point, slider: SliderLayout) -> int | None:
@@ -450,9 +490,10 @@ async def fetch_request_log(
 
 
 class Viewer:
-    def __init__(self, page: Page, deadline: Deadline) -> None:
+    def __init__(self, page: Page, deadline: Deadline, region: Region | None = None) -> None:
         self._page = page
         self._deadline = deadline
+        self._region = region
 
     async def connect(self, url: str, password: str | None) -> None:
         try:
@@ -500,7 +541,7 @@ class Viewer:
             captured = await self.frame()
             if captured is not None:
                 frame, box = captured
-                found = [find_marker(frame, color) for color in colors]
+                found = [find_marker(frame, color, region=self._region) for color in colors]
                 if all(point is not None for point in found):
                     return [point for point in found if point is not None], frame, box
             await asyncio.sleep(POLL_INTERVAL_SECONDS)
@@ -514,13 +555,17 @@ class Viewer:
             await asyncio.sleep(POLL_INTERVAL_SECONDS)
         raise DriverError(failure)
 
-    async def wait_until_cleared(self, colors: Sequence[Rgb]) -> None:
+    async def wait_until_cleared(self, markers: Sequence[Marker]) -> None:
         cleared_polls = 0
         while not self._deadline.expired():
             captured = await self.frame()
             if captured is not None:
                 frame, _ = captured
-                visible = any(find_marker(frame, color) is not None for color in colors)
+                visible = any(
+                    find_marker(frame, marker.color, region=marker_area(marker.center, self._region))
+                    is not None
+                    for marker in markers
+                )
                 cleared_polls = 0 if visible else cleared_polls + 1
                 if cleared_polls >= CLEARED_POLLS:
                     return
@@ -543,9 +588,8 @@ class Viewer:
         await self._page.keyboard.type(text, delay=KEY_DELAY_MS)
 
 
-async def solve_vendor_captcha(viewer: Viewer, layout: Layout, kind: str) -> list[Rgb]:
-    colors = [layout.primary, layout.secondary]
-    (widget_marker, _), _, _ = await viewer.wait_for_markers(colors)
+async def solve_vendor_captcha(viewer: Viewer, layout: Layout, kind: str) -> list[Marker]:
+    (widget_marker, _), _, _ = await viewer.wait_for_markers([layout.primary, layout.secondary])
     widget = element_origin(widget_marker, layout.side_marker_offset, layout.marker_size_px)
     frame, box = await viewer.wait_for_frame(
         lambda shown: widget_drawn(shown, widget, layout.widget_size),
@@ -562,12 +606,13 @@ async def solve_vendor_captcha(viewer: Viewer, layout: Layout, kind: str) -> lis
     button = element_origin(button_marker, layout.side_marker_offset, layout.marker_size_px)
     await viewer.click(center_of(button, layout.button_size), frame, box)
 
-    return colors
+    return [Marker(layout.primary, widget_marker), Marker(layout.secondary, button_marker)]
 
 
-async def solve_slider_captcha(viewer: Viewer, layout: Layout) -> list[Rgb]:
-    colors = [layout.primary, layout.secondary]
-    (piece_marker, track_marker), frame, box = await viewer.wait_for_markers(colors)
+async def solve_slider_captcha(viewer: Viewer, layout: Layout) -> list[Marker]:
+    (piece_marker, track_marker), frame, box = await viewer.wait_for_markers(
+        [layout.primary, layout.secondary]
+    )
     piece = element_origin(piece_marker, layout.piece_marker_offset, layout.marker_size_px)
     track = element_origin(track_marker, layout.side_marker_offset, layout.marker_size_px)
     gap_px = find_slider_gap(frame, track, layout.slider)
@@ -578,20 +623,19 @@ async def solve_slider_captcha(viewer: Viewer, layout: Layout) -> list[Rgb]:
 
     await viewer.drag(piece_center, slider_drop_point(piece_center, piece, track, gap_px), frame, box)
 
-    return colors
+    return [Marker(layout.secondary, track_marker)]
 
 
-async def press_gate_button(viewer: Viewer, layout: Layout) -> list[Rgb]:
-    colors = [layout.secondary]
-    (button_marker,), frame, box = await viewer.wait_for_markers(colors)
+async def press_gate_button(viewer: Viewer, layout: Layout) -> list[Marker]:
+    (button_marker,), frame, box = await viewer.wait_for_markers([layout.secondary])
     button = element_origin(button_marker, layout.side_marker_offset, layout.marker_size_px)
 
     await viewer.click(center_of(button, layout.button_size), frame, box)
 
-    return colors
+    return [Marker(layout.secondary, button_marker)]
 
 
-async def sign_in(viewer: Viewer, layout: Layout, credentials: Credentials) -> list[Rgb]:
+async def sign_in(viewer: Viewer, layout: Layout, credentials: Credentials) -> list[Marker]:
     colors = [layout.primary, layout.tertiary, layout.secondary]
     (username_marker, password_marker, button_marker), frame, box = await viewer.wait_for_markers(colors)
     for marker, text in ((username_marker, credentials.username), (password_marker, credentials.password)):
@@ -603,12 +647,15 @@ async def sign_in(viewer: Viewer, layout: Layout, credentials: Credentials) -> l
 
     await viewer.click(center_of(button, layout.button_size), frame, box)
 
-    return colors
+    return [
+        Marker(color, point)
+        for color, point in zip(colors, (username_marker, password_marker, button_marker), strict=True)
+    ]
 
 
 async def perform_action(
     viewer: Viewer, layout: Layout, args: argparse.Namespace, credentials: Credentials | None
-) -> list[Rgb]:
+) -> list[Marker]:
     if args.action == CLICK_GATE_ACTION:
         return await press_gate_button(viewer, layout)
     if args.action == LOGIN_ACTION:
@@ -636,13 +683,13 @@ async def _drive(
     credentials: Credentials | None,
     deadline: Deadline,
 ) -> None:
-    viewer = Viewer(await browser.new_page(), deadline)
+    viewer = Viewer(await browser.new_page(), deadline, args.window)
     await viewer.connect(viewer_url(args.vnc_url), os.environ.get(VNC_CREDENTIAL_ENV))
     await viewer.fit_to_canvas()
     expected = expected_requests(args)
     log_start = len(await fetch_request_log(args.fake_site_url, deadline))
-    colors = await perform_action(viewer, layout, args, credentials)
-    await viewer.wait_until_cleared(colors)
+    markers = await perform_action(viewer, layout, args, credentials)
+    await viewer.wait_until_cleared(markers)
     entries = await fetch_request_log(args.fake_site_url, deadline)
     if not content_reached(entries[log_start:], expected):
         raise DriverError(
@@ -673,6 +720,21 @@ def positive_seconds(text: str) -> float:
     return seconds
 
 
+def window_region(text: str) -> Region:
+    fields = text.split(",")
+    try:
+        x, y, width, height = (int(value) for value in fields)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not {WINDOW_FIELDS} whole numbers x,y,width,height"
+        ) from None
+    if x < 0 or y < 0 or width <= 0 or height <= 0:
+        raise argparse.ArgumentTypeError(
+            "the window needs x and y of 0 or more and a width and height above 0"
+        )
+    return Region(x, y, width, height)
+
+
 def build_parser(layout: Layout) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Drive an e2e fake site wall inside a NoVNC window.")
     parser.add_argument(
@@ -685,6 +747,12 @@ def build_parser(layout: Layout) -> argparse.ArgumentParser:
         "--fake-site-url",
         default=DEFAULT_FAKE_SITE_URL,
         help=f"where the fake site's {REQUEST_LOG_PATH} answers",
+    )
+    parser.add_argument(
+        "--window",
+        type=window_region,
+        default=None,
+        help="search only this x,y,width,height rectangle of the NoVNC display, the window of a 428 answer",
     )
     actions = parser.add_subparsers(dest="action", required=True)
     captcha = actions.add_parser(CLICK_CAPTCHA_ACTION, help="solve one of the fake site's captcha walls")

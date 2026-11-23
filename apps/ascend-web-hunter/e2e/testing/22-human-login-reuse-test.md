@@ -98,8 +98,16 @@ Check whether the NoVNC desktop has a password, because the human types a real p
 container writes the password file at boot only when `VNC_PASSWORD` is set, and it stays optional, so local runs are
 passwordless. The command prints `set` or `unset`, never the value, and is identical in both shells.
 
+When the main stack runs (project `ascend-ai`):
+
 ```bash
 docker compose exec ascend-web-hunter sh -c 'test -s /run/vnc/passwd && echo set || echo unset'
+```
+
+When the scraping file runs alone (project `ascend-scrapper`), use this one instead:
+
+```bash
+docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter sh -c 'test -s /run/vnc/passwd && echo set || echo unset'
 ```
 
 Record the printed word in the run record. On `unset` the run goes on, and the record carries this one sentence of
