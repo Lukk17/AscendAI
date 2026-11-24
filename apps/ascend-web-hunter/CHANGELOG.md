@@ -74,12 +74,13 @@ two add their own lines.
   path. Its second listener on 7900, never published, carries only NoVNC and is the Ngrok target. Its configuration is
   `infra/web-hunter-edge/Caddyfile`, with a byte identical copy in `deploy-standalone/edge/Caddyfile`. It runs with a
   read only root, every capability dropped except `NET_BIND_SERVICE`, at most 64 processes, on its own network
-  `web-hunter-edge` that only the copies and Ngrok join, so it reaches only the copies, with 0.25 CPU and 128M, the
-  starting shape, until its memory is measured with two copies. Its name lookups never leave Docker (`dns_search: .`
-  and `ndots:1`), so a `/novnc/<name>/` name that is no container answers 502 instead of reaching a device the host's
-  DNS knows. A request that already passed the proxy answers 404 on the `/novnc/` route, so the route cannot loop
-  through the proxy itself. It waits for request headers at most `WEB_HUNTER_EDGE_READ_HEADER_TIMEOUT_SECONDS`, and
-  writes one access line per request on its NoVNC listener with the `X-Forwarded-For` of Ngrok.
+  `web-hunter-edge` that only the copies and Ngrok join, so it reaches only the copies, with 0.25 CPU. Its memory
+  limit is 160M, set from the 77.0 MiB peak it reached after the one copy and two copy checks. Its name lookups never
+  leave Docker (`dns_search: .` and `ndots:1`), so a `/novnc/<name>/` name that is no container answers 502 instead of
+  reaching a device the host's DNS knows. A request that already passed the proxy answers 404 on the `/novnc/` route,
+  so the route cannot loop through the proxy itself. It waits for request headers at most
+  `WEB_HUNTER_EDGE_READ_HEADER_TIMEOUT_SECONDS`, and writes one access line per request on its NoVNC listener with the
+  `X-Forwarded-For` of Ngrok.
 - `WEB_HUNTER_REPLICAS` (default `1`), the number of ascend-web-hunter copies in both compose files.
 - `FORWARDED_ALLOW_IPS`, `*` in both compose files behind the edge proxy, so the rate limit keys on the caller in front
   of the proxy. A native run keeps uvicorn's own default `127.0.0.1,::1`.
@@ -222,6 +223,8 @@ two add their own lines.
   answered 2xx with a media type other than HTML and the page is no wall. A window opened on a stored login that
   lands on such a file ends as already authenticated. Read tiers still never take the empty markup of a shown file
   as page content.
+- A second noVNC viewer of the same copy now joins the screen instead of staying Disconnected: x11vnc runs with
+  `-shared`, so opening the link on a second device does not lock it out. All viewers share one mouse and keyboard.
 
 ## [0.0.15] - <release date>
 

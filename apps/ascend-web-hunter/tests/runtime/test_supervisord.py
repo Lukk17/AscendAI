@@ -19,6 +19,15 @@ def test_x11vnc_listens_on_the_loopback_address_only() -> None:
     assert "-listen" not in command
 
 
+def test_x11vnc_lets_a_second_viewer_join_the_same_screen() -> None:
+    # when
+    command = _program_command("x11vnc")
+
+    # then
+    assert "-shared" in command
+    assert "-localhost" in command
+
+
 def test_websockify_reaches_x11vnc_over_the_loopback_address() -> None:
     # when
     command = _program_command("novnc")
