@@ -29,7 +29,7 @@ Six containers run by default, and one more per extra copy when `WEB_HUNTER_REPL
 |---|---|
 | Docker Engine | 20.10 or newer, with the Compose plugin 2.6.0 or newer, the first that reads a secret from an environment variable |
 | Redis | Bundled and starts automatically with the stack. Point at your own instead; see below. |
-| Free RAM | Roughly 4 GB free, on top of whatever the host already uses. See [Resource footprint](#resource-footprint) |
+| Free RAM | Roughly 3.9 GiB free, on top of whatever the host already uses. See [Resource footprint](#resource-footprint) |
 | CPU | 2 cores is enough. CPU contention costs scraping speed, not stability. |
 | Free ports | 7021 for the edge proxy `ascend-web-hunter-edge`, which publishes the service, and `FLOCI_HOST_PORT` (default 4566) for the bundled object store, both on the host. Nothing else is published. Neither has a login, so keep both ports reachable only from trusted devices. |
 | Ngrok account | Free tier, for the CAPTCHA-intervention tunnel |
@@ -318,12 +318,12 @@ Metrics are a separate matter. The service exposes Prometheus metrics on its own
 
 Every container has a hard memory and CPU ceiling. Without one, a single hostile page can drive Chromium's memory up until the kernel starts killing processes, and the kernel does not necessarily kill the container that caused it. It might kill Redis, or the SSH daemon. With a ceiling the damage is confined to the offending container, which then restarts on its own.
 
-The shipped numbers are sized for an 8 GB host that is already running other things, which is the case this bundle was written for.
+The shipped numbers are sized for an 8 GiB host that is already running other things, which is the case this bundle was written for.
 
 | Container | CPU limit | Memory limit | CPU reserved | Memory reserved |
 |---|---|---|---|---|
 | ascend-web-hunter (each copy) | 1.5 | 2560M | 0.25 | 512M |
-| ascend-web-hunter-edge | 0.25 | 128M | 0.05 | 32M |
+| ascend-web-hunter-edge | 0.25 | 160M | 0.05 | 32M |
 | searxng | 0.5 | 384M | 0.1 | 128M |
 | ngrok-ascend-web-hunter | 0.25 | 96M | 0.05 | 32M |
 | redis | 0.25 | 256M | 0.05 | 64M |
@@ -331,11 +331,13 @@ The shipped numbers are sized for an 8 GB host that is already running other thi
 
 The floci ceiling comes from a measurement of 2026-11-16 on Floci 2.4.0 with this file's hardening. The idle container used 35 MB. Two parallel uploads of 100 MiB, the `DOWNLOAD_MAX_BYTES` default, peaked at 482 MiB (cgroup `memory.peak`). A 256M limit was killed for out of memory twice, and the 512M limit with 1 CPU survived six parallel uploads of 100 MiB. Parallel uploads are the number of copies times `DOWNLOAD_MAX_CONCURRENT` (default 2), so more than 3 copies at the default exceed what was measured.
 
-Memory ceilings total 3.9 GB with one copy, with the bundled Redis running as it does by default. Scale Redis to zero to use an external instance instead and the ceiling drops to 3.7 GB. Reservations, which is what the stack actually holds at rest, total about 1.0 GB and 0.75 CPU with the bundled Redis running, or about 1.0 GB and 0.7 CPU with it scaled to zero.
+The edge proxy ceiling comes from a measurement of 2026-11-21 in the development stack: after the one copy and two copy checks its cgroup `memory.peak` read 77.0 MiB against the 128M it then had, and the ceiling is 160M.
 
-Each extra copy of `WEB_HUNTER_REPLICAS` adds the ascend-web-hunter ceiling again, 2560M and 1.5 CPU, and 512M and 0.25 CPU of reservations. Two copies bring the memory ceilings to 6.5 GB (3936M plus 2560M) and the reservations to about 1.5 GB and 1.0 CPU, which no longer fits the 8 GB example host below. Run several copies only on a host with that much memory free, or lower the ceiling of each copy together with its `shm_size`. Redis's own 256M ceiling is sized against its measured 46 MiB peak elsewhere on the platform (`docs/architecture/memory-budget.md`), with headroom for session growth.
+Memory ceilings total 3968M, 3.9 GiB, with one copy, with the bundled Redis running as it does by default. Scale Redis to zero to use an external instance instead and the ceiling drops to 3712M, 3.6 GiB. Reservations, which is what the stack actually holds at rest, total 1024M, 1.0 GiB, and 0.75 CPU with the bundled Redis running, or 960M, 0.9 GiB, and 0.7 CPU with it scaled to zero.
 
-Do the arithmetic before deploying. Take the host's total RAM, subtract what it already uses, and the remainder must exceed 3.9 GB, the stack's default footprint with one copy, with something left over for page cache. Scaling the bundled Redis to zero to use an external instance instead brings that down to 3.7 GB. On an 8 GB host already using 2.3 GB, that leaves 5.7 GB free, the stack can claim at most 3.9 GB of it, and about 1.8 GB stays spare. On a 4 GB host these numbers do not fit and the stack will start killing containers under load.
+Each extra copy of `WEB_HUNTER_REPLICAS` adds the ascend-web-hunter ceiling again, 2560M and 1.5 CPU, and 512M and 0.25 CPU of reservations. Two copies bring the memory ceilings to 6528M, 6.4 GiB (3968M plus 2560M), and the reservations to 1536M, 1.5 GiB, and 1.0 CPU, which no longer fits the 8 GiB example host below. Run several copies only on a host with that much memory free, or lower the ceiling of each copy together with its `shm_size`. Redis's own 256M ceiling is sized against its measured 46 MiB peak elsewhere on the platform (`docs/architecture/memory-budget.md`), with headroom for session growth.
+
+Do the arithmetic before deploying. Take the host's total RAM, subtract what it already uses, and the remainder must exceed 3.9 GiB, the stack's default footprint with one copy, with something left over for page cache. Scaling the bundled Redis to zero to use an external instance instead brings that down to 3.6 GiB. On an 8 GiB host already using 2.3 GiB, that leaves 5.7 GiB free, the stack can claim at most 3.9 GiB of it, and about 1.8 GiB stays spare. On a 4 GiB host these numbers do not fit and the stack will start killing containers under load.
 
 Two things interact and are easy to miss.
 
@@ -451,7 +453,7 @@ The equivalent file in the repository root is `compose.ascend-web-hunter.yaml`. 
 | OTEL variables | Service name and version set. The endpoint is empty by default, so the file alone exports nothing, and the main stack sets it to the platform collector through `compose.ascend-web-hunter.platform.yaml` | Absent |
 | NGROK_AUTHTOKEN | Optional | Required |
 | host.docker.internal | Declared, though Docker Desktop would provide it anyway | Declared, and required, because Docker Engine on Linux does not provide it |
-| Resource limits | Sized for a development workstation: ascend-web-hunter 4G, searxng 512M, ngrok-ascend-web-hunter 128M limit and 64M reserved | Sized for an 8 GB host with other workloads on it: ascend-web-hunter 2560M, searxng 384M, ngrok-ascend-web-hunter 96M limit and 32M reserved |
+| Resource limits | Sized for a development workstation: ascend-web-hunter 4G, searxng 512M, ngrok-ascend-web-hunter 128M limit and 64M reserved | Sized for an 8 GiB host with other workloads on it: ascend-web-hunter 2560M, searxng 384M, ngrok-ascend-web-hunter 96M limit and 32M reserved |
 | shm_size | 2gb | 1gb, to fit inside the smaller memory ceiling |
 | REDIS_URL default | `redis://host.docker.internal:6379/0`, the development machine's own external-prerequisite Redis | `redis://redis:6379/0`, the bundled Redis below, since this bundle is meant to be self-contained |
 | redis service activation | Gated behind the `redis` Compose profile: off by default, since this host already runs its own Redis as an external prerequisite and a second instance would split session data | Runs unconditionally: this bundle has no external Redis to fall back to, so it must always be present for the bundle to stay self-contained |

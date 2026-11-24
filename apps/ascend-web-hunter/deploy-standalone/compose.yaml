@@ -404,7 +404,7 @@ services:
       resources:
         limits:
           cpus: "0.25"
-          memory: 128M
+          memory: 160M
           pids: 64
         reservations:
           cpus: "0.05"
