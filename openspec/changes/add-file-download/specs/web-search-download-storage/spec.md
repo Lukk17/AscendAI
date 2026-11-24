@@ -84,7 +84,7 @@ ascend-web-hunter SHALL expose `web_download_list` on MCP and `GET /api/v2/web/d
 
 ### Requirement: Delete a download
 
-ascend-web-hunter SHALL expose `web_download_delete` on MCP and `DELETE /api/v2/web/downloads/{download_id}` on REST, acting only on the caller's tenant. Delete SHALL remove the content, the metadata record and the list entry, and SHALL succeed (HTTP 204) whether or not the download existed. An id that is not 64 lower case hexadecimal characters SHALL be unknown on every route and tool that takes a `download_id` (get, delete, keep, kept get and kept delete) and SHALL be answered with code `download_not_found` (HTTP 404) without touching storage.
+ascend-web-hunter SHALL expose `web_download_delete` on MCP and `DELETE /api/v2/web/downloads/{download_id}` on REST, acting only on the caller's tenant. Delete SHALL remove the content, the metadata record and the list entry, and SHALL succeed (HTTP 204) whether or not the download existed.
 
 #### Scenario: Delete makes the link stop working
 
@@ -96,6 +96,10 @@ ascend-web-hunter SHALL expose `web_download_delete` on MCP and `DELETE /api/v2/
 
 - WHEN a caller deletes a download id the tenant does not hold, twice
 - THEN both answers are HTTP 204
+
+### Requirement: Malformed download ids are not found
+
+An id that is not 64 lower case hexadecimal characters SHALL be unknown on every route and tool that takes a `download_id` (get, delete, keep, kept get and kept delete) and SHALL be answered with code `download_not_found` (HTTP 404) without touching storage.
 
 #### Scenario: Delete of an id that is no download id
 

@@ -75,7 +75,7 @@ Every request a browser makes during a download SHALL pass the guarded route of 
 
 ### Requirement: Cookies stay on the site
 
-A replayed cookie SHALL be sent only to a hop on the registrable site of the first URL, and never to an `http` hop when the first URL was `https`. The registrable site SHALL count the private part of the public suffix list, so `alice.github.io` and `bob.github.io` are two sites. On every hop, the first one included, a stored cookie SHALL be sent only when it matches the hop's address by RFC 6265: a host-only cookie only to its own host, a domain cookie to its domain and the hosts under it, a cookie with a path only to request paths under that path, and a cookie marked Secure only over `https`.
+A replayed cookie SHALL be sent only to a hop on the registrable site of the first URL, and never to an `http` hop when the first URL was `https`. The registrable site SHALL count the private part of the public suffix list, so `alice.github.io` and `bob.github.io` are two sites.
 
 #### Scenario: Redirect to another site
 
@@ -86,6 +86,10 @@ A replayed cookie SHALL be sent only to a hop on the registrable site of the fir
 
 - WHEN a session is stored for `victim.github.io` and a download asks for a file on `attacker.github.io`
 - THEN the request to `attacker.github.io` carries no cookie of that session
+
+### Requirement: Cookies match the hop's address
+
+On every hop, the first one included, a stored cookie SHALL be sent only when it matches the hop's address by RFC 6265: a host-only cookie only to its own host, a domain cookie to its domain and the hosts under it, a cookie with a path only to request paths under that path, and a cookie marked Secure only over `https`.
 
 #### Scenario: Host-only cookie stays on its host
 
@@ -147,12 +151,16 @@ The file family SHALL be decided from the bytes of the file, never from the serv
 
 ### Requirement: Zip archives are bounded
 
-A zip SHALL be refused with code `file_type_not_allowed` before the scan when its end record counts more than `DOWNLOAD_ZIP_MAX_ENTRIES` entries, when its central directory is larger than `DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES` (default 8 MiB), or when an entry declares an unpacked size above `DOWNLOAD_ZIP_MAX_ENTRY_BYTES` (default 400 MiB). While `DOWNLOAD_SCAN_MODE` is `clamav`, every entry that is not encrypted SHALL be unpacked in a stream, never whole in memory, and the zip SHALL also be refused when an entry unpacks to more than `DOWNLOAD_ZIP_MAX_ENTRY_BYTES`, to another size than it declares, or when all entries together unpack to more than 419430400 bytes (owner decision 104 of 2026-11-17).
+A zip SHALL be refused with code `file_type_not_allowed` before the scan when its end record counts more than `DOWNLOAD_ZIP_MAX_ENTRIES` entries, when its central directory is larger than `DOWNLOAD_ZIP_MAX_DIRECTORY_BYTES` (default 8 MiB), or when an entry declares an unpacked size above `DOWNLOAD_ZIP_MAX_ENTRY_BYTES` (default 400 MiB).
 
 #### Scenario: Huge entry list refused unread
 
 - WHEN the end record of a zip says its central directory is 9 MiB
 - THEN the answer is `file_type_not_allowed` and the entry list is never read
+
+### Requirement: Zip entries are checked while scanning
+
+While `DOWNLOAD_SCAN_MODE` is `clamav`, every entry that is not encrypted SHALL be unpacked in a stream, never whole in memory, and the zip SHALL also be refused when an entry unpacks to more than `DOWNLOAD_ZIP_MAX_ENTRY_BYTES`, to another size than it declares, or when all entries together unpack to more than 419430400 bytes (owner decision 104 of 2026-11-17).
 
 #### Scenario: Entry that hides its size
 
@@ -195,18 +203,6 @@ When a URL serves HTML where a file was asked for, the service SHALL decide with
 
 A download SHALL replay the stored cookies and user agent of the target domain and profile, an imported session included, on its first request. A login kept only in localStorage SHALL NOT be replayed by that request, so such a download SHALL go on to the browser step, which restores localStorage.
 
-Until `add-tenant-isolation` gives each tenant its own stored sessions, the stored sessions SHALL serve only the tenant `default`. A download of any other tenant SHALL behave as if no session were stored: no stored cookie, user agent or localStorage on any step, no `session_expired` answer for a login of `default`, no session saved by a browser tier, and no human help, because a session saved by human help would land under the key every tenant shares. When such a download meets a wall that no automated step passes, it SHALL be answered with code `download_failed` and a detail that says human help serves only the tenant `default`.
-
-#### Scenario: Another tenant gets no stored session
-
-- WHEN a login is stored for the target and tenant `e2e-dl-b` downloads the file
-- THEN the direct request carries no stored cookie and the browser step restores no stored state
-
-#### Scenario: Another tenant gets no human help
-
-- WHEN tenant `e2e-dl-b` downloads a file behind a captcha that every automated step meets
-- THEN the answer is `download_failed` and no NoVNC window is opened
-
 #### Scenario: Imported session used
 
 - WHEN a session with cookies for the target domain and profile was imported and the file needs that login
@@ -216,6 +212,24 @@ Until `add-tenant-isolation` gives each tenant its own stored sessions, the stor
 
 - WHEN the stored login of the target holds no cookie and the file needs that login
 - THEN the direct fetch is blocked and the file is taken by a browser step with the stored localStorage restored
+
+### Requirement: Stored sessions serve only the tenant default
+
+Until `add-tenant-isolation` gives each tenant its own stored sessions, the stored sessions SHALL serve only the tenant `default`. A download of any other tenant SHALL behave as if no session were stored: no stored cookie, user agent or localStorage on any step, no `session_expired` answer for a login of `default`, no session saved by a browser tier, and no human help, because a session saved by human help would land under the key every tenant shares.
+
+#### Scenario: Another tenant gets no stored session
+
+- WHEN a login is stored for the target and tenant `e2e-dl-b` downloads the file
+- THEN the direct request carries no stored cookie and the browser step restores no stored state
+
+### Requirement: Other tenants get no human help on a wall
+
+When such a download meets a wall that no automated step passes, it SHALL be answered with code `download_failed` and a detail that says human help serves only the tenant `default`.
+
+#### Scenario: Another tenant gets no human help
+
+- WHEN tenant `e2e-dl-b` downloads a file behind a captcha that every automated step meets
+- THEN the answer is `download_failed` and no NoVNC window is opened
 
 ### Requirement: Browser tiers pass a wall
 
@@ -342,17 +356,25 @@ No virus scanner SHALL run by default anywhere (owner decision 51.2 of 2026-10-0
 
 ### Requirement: Scan when switched on
 
-With `DOWNLOAD_SCAN_MODE` `clamav` every new file SHALL be scanned before it is stored. A detection SHALL be answered with code `malware_detected` (HTTP 422). A file clamd could not check whole, reported as a signature starting with `Heuristics.Limits.Exceeded` (a scan limit passed) or `Heuristics.Encrypted` (an encrypted archive or document), SHALL be refused the same way with code `malware_detected`. A scanner that cannot be reached or fails SHALL be answered with code `scanner_unavailable` (HTTP 503). Neither SHALL store anything. A deduplicated file SHALL keep the scan result recorded when it was first stored, except that a file recorded as `skipped` SHALL be scanned now, and deleted and refused with `malware_detected` when clamd names it.
+With `DOWNLOAD_SCAN_MODE` `clamav` every new file SHALL be scanned before it is stored. A detection SHALL be answered with code `malware_detected` (HTTP 422). A deduplicated file SHALL keep the scan result recorded when it was first stored, except that a file recorded as `skipped` SHALL be scanned now, and deleted and refused with `malware_detected` when clamd names it.
 
 #### Scenario: Infected file refused
 
 - WHEN scanning is on and clamd reports the EICAR test signature in the file
 - THEN the answer is `malware_detected` and nothing is stored
 
+### Requirement: Files clamd could not check whole are refused
+
+A file clamd could not check whole, reported as a signature starting with `Heuristics.Limits.Exceeded` (a scan limit passed) or `Heuristics.Encrypted` (an encrypted archive or document), SHALL be refused the same way with code `malware_detected`.
+
 #### Scenario: Encrypted archive refused
 
 - WHEN scanning is on and clamd answers `Heuristics.Encrypted.Zip` for a password protected zip
 - THEN the answer is `malware_detected` and nothing is stored
+
+### Requirement: Scanner failures fail closed
+
+A scanner that cannot be reached or fails SHALL be answered with code `scanner_unavailable` (HTTP 503). Neither a scanner that cannot be reached nor a scanner that fails SHALL store anything.
 
 #### Scenario: Scanner down while scanning is on
 
@@ -361,17 +383,21 @@ With `DOWNLOAD_SCAN_MODE` `clamav` every new file SHALL be scanned before it is 
 
 ### Requirement: ClamAV container placement
 
-The ClamAV container SHALL be the compose service `clamav` under the profile `clamav` in `compose.ascend-web-hunter.yaml` only, started only when `COMPOSE_PROFILES` in `.env` holds `clamav`. It SHALL run with a read-only root file system, every capability dropped except `CHOWN`, `DAC_OVERRIDE`, `SETGID` and `SETUID`, no new privileges, a CPU limit, a process limit, and its own network shared only with `ascend-web-hunter` (owner decision 107.1 of 2026-11-17). The standalone bundle SHALL carry no ClamAV container, SHALL still carry the scan settings with `DOWNLOAD_SCAN_MODE` set to `off`, and its README SHALL list the missing container as an intended difference.
-
-#### Scenario: Only the web hunter reaches clamd
-
-- WHEN another container of the stack opens port 3310 on the host name `clamav`
-- THEN the name does not resolve for it, because it is not on the network `clamav-scan`
+The ClamAV container SHALL be the compose service `clamav` under the profile `clamav` in `compose.ascend-web-hunter.yaml` only, started only when `COMPOSE_PROFILES` in `.env` holds `clamav`. The standalone bundle SHALL carry no ClamAV container, SHALL still carry the scan settings with `DOWNLOAD_SCAN_MODE` set to `off`, and its README SHALL list the missing container as an intended difference.
 
 #### Scenario: ClamAV starts only with its profile
 
 - WHEN `COMPOSE_PROFILES` in `.env` holds `web-download` but not `clamav`
 - THEN `docker compose up -d` starts no `clamav` container
+
+### Requirement: ClamAV container hardening
+
+The ClamAV container SHALL run with a read-only root file system, every capability dropped except `CHOWN`, `DAC_OVERRIDE`, `SETGID` and `SETUID`, no new privileges, a CPU limit, a process limit, and its own network shared only with `ascend-web-hunter` (owner decision 107.1 of 2026-11-17).
+
+#### Scenario: Only the web hunter reaches clamd
+
+- WHEN another container of the stack opens port 3310 on the host name `clamav`
+- THEN the name does not resolve for it, because it is not on the network `clamav-scan`
 
 ### Requirement: Caller file names are checked
 
@@ -382,29 +408,37 @@ A caller `file_name` that is empty, longer than `DOWNLOAD_FILE_NAME_MAX_LENGTH` 
 - WHEN a caller passes `file_name` `../../etc/passwd`
 - THEN the answer is `invalid_file_name` and nothing is fetched
 
-### Requirement: Stored file names match the content
+### Requirement: Server file names are cleaned
 
-A name taken from the server SHALL be cleaned by the caller name rules instead of refused. Each family SHALL have an allow list of extensions: `pdf` for `pdf`, the usual image extensions for `image`, the usual archive extensions for `archive`, `docx`, `xlsx` and `pptx` for `office`, and for `text` `txt`, `csv`, `tsv`, `md`, `json`, `log`, the KiCad, Eagle, Gerber, drill, STEP and SPICE extensions. An extension outside the allow list of the sniffed family, a missing one included, SHALL be replaced by the usual extension of the sniffed type, for a caller name, a server name, a keep and a rename alike.
-
-#### Scenario: Wrong extension corrected
-
-- WHEN a caller names the file `board.pdf` and the content is a zip archive
-- THEN the stored `file_name` ends in `.zip`
+A name taken from the server SHALL be cleaned by the caller name rules instead of refused.
 
 #### Scenario: Shortcut name on a text file
 
 - WHEN the server names a text file `a.url`
 - THEN the stored `file_name` is `a.txt`
 
-#### Scenario: XML stored as plain text
+### Requirement: Allowed extensions per family
 
-- WHEN the server names a text file `feed.xml`
-- THEN the stored `file_name` is `feed.txt`, so a browser never opens it as XML
+Each family SHALL have an allow list of extensions: `pdf` for `pdf`, the usual image extensions for `image`, the usual archive extensions for `archive`, `docx`, `xlsx` and `pptx` for `office`, and for `text` `txt`, `csv`, `tsv`, `md`, `json`, `log`, the KiCad, Eagle, Gerber, drill, STEP and SPICE extensions.
 
 #### Scenario: KiCad board kept
 
 - WHEN the server names a text file `board.kicad_pcb`
 - THEN the stored `file_name` is `board.kicad_pcb`
+
+### Requirement: Stored file names match the content
+
+An extension outside the allow list of the sniffed family, a missing one included, SHALL be replaced by the usual extension of the sniffed type, for a caller name, a server name, a keep and a rename alike.
+
+#### Scenario: Wrong extension corrected
+
+- WHEN a caller names the file `board.pdf` and the content is a zip archive
+- THEN the stored `file_name` ends in `.zip`
+
+#### Scenario: XML stored as plain text
+
+- WHEN the server names a text file `feed.xml`
+- THEN the stored `file_name` is `feed.txt`, so a browser never opens it as XML
 
 ### Requirement: Problem bodies for errors
 
