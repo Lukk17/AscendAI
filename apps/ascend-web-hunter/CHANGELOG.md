@@ -290,7 +290,21 @@ after the last of them. The later three add their own lines.
   `autoIncrement` value that holds no valid key at its key path or cannot take its generated key. A key of 400 digits
   answers `validation` instead of `500`.
 - After one IndexedDB restore failure a tier removes that IndexedDB from the stored login and keeps its cookies and
-  localStorage, so the next read makes one context instead of failing and retrying every time.
+  localStorage, so the next read makes one context instead of failing and retrying every time. It removes it only
+  when a Chromium tier failed on the stored data, with a DataError, DataCloneError, ConstraintError, SyntaxError,
+  TypeError or InvalidAccessError message Chromium was measured to give. A quota or other browser failure, and every
+  Camoufox failure, reads without IndexedDB once and keeps it stored. The removal writes only while the stored record is the
+  one it read, so it never overwrites a newer save from another request or copy. ADR-022 D10 records it.
+- `POST /api/v2/web/session/import` refuses with `validation` a cookie domain or an origin host longer than 253
+  characters or with a label longer than 63, before any label is decoded. Before, a cookie domain or origin host of
+  `xn--` and 200000 characters held the event loop of that copy for about 10 seconds in Python's punycode decoder, on
+  every import and again on every save. Every save leaves such a cookie out. ADR-022 D12 records it.
+- The import stores a cookie domain as the browsers store it, the ASCII host with no port and no trailing dot after
+  the leading dot of a domain cookie, and stored cookies are compared by that host. Before, a capture never replaced
+  a login imported for `example.com.` or `Example.com:443`.
+- A `key`, `keyEncoded`, `value` or `valueEncoded` of an IndexedDB record nests at most 200 levels of arrays and
+  objects. The import refuses a deeper one with `validation`, and every save leaves it out. Before, a capture holding
+  a value 900 levels deep failed its save with `RecursionError`. ADR-022 D13 records it.
 - A NoVNC login poll counts the localStorage of a frame toward the live read budget and reads at most 16 origins, each
   once, so a page with a huge localStorage or many site frames cannot make a poll grow.
 

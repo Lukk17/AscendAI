@@ -1,10 +1,16 @@
 """A cookie in Playwright's storage_state shape is restorable exactly when the import would accept it."""
 
+import time
 from typing import Any
 
 import pytest
 
-from src.session.cookie_shape import is_cookie_domain, is_restorable_cookie, stored_cookie_host
+from src.session.cookie_shape import (
+    canonical_cookie_domain,
+    is_cookie_domain,
+    is_restorable_cookie,
+    stored_cookie_host,
+)
 from tests.api.rest.test_session_import import (
     _ACCEPTED_COOKIES,
     _REFUSED_COOKIE_COMBINATIONS,
@@ -97,8 +103,11 @@ _ACCEPTED_DOMAINS: list[Any] = [
     pytest.param('a;b=c{d~e`f"g.example.com', id="more-punctuation-both-browsers-keep"),
     pytest.param("-a.a-.ab--cd.a_b.example.com", id="hyphens-and-underscores"),
     pytest.param("APP.EXAMPLE.COM", id="capitals"),
-    pytest.param("a" * 64 + ".com", id="label-of-64-characters"),
-    pytest.param("a" * 255, id="name-of-255-characters"),
+    pytest.param("a" * 63 + ".com", id="label-of-63-characters"),
+    pytest.param(("a" * 63 + ".") * 3 + "a" * 61, id="name-of-253-characters"),
+    pytest.param(("a" * 63 + ".") * 3 + "a" * 61 + ".", id="name-of-253-characters-and-a-trailing-dot"),
+    pytest.param(("a" * 63 + ".") * 3 + "a" * 61 + ":443", id="name-of-253-characters-and-a-port"),
+    pytest.param("." + ("a" * 63 + ".") * 3 + "a" * 61, id="leading-dot-before-a-name-of-253-characters"),
     pytest.param("\u00e9.example.com", id="label-not-ascii"),
     pytest.param("a\u00e9b.example.com", id="letter-not-ascii-inside-a-label"),
     pytest.param("\u017c\u00f3\u0142w.example.com", id="polish-label"),
@@ -114,7 +123,7 @@ _ACCEPTED_DOMAINS: list[Any] = [
     pytest.param("\u0627\u0661.example.com", id="arabic-letter-and-arabic-digit"),
     pytest.param("\u0915\u094d\u200c.example.com", id="zero-width-non-joiner-after-a-virama"),
     pytest.param("\u0915\u094d\u200d.example.com", id="zero-width-joiner-after-a-virama"),
-    pytest.param("\u00e9" * 300 + ".com", id="label-of-300-characters-not-ascii"),
+    pytest.param("\u00e9" * 63 + ".com", id="label-of-63-characters-not-ascii"),
     pytest.param("xn--9ca.example.com", id="punycode-label"),
     pytest.param("XN--AB-bja.example.com", id="punycode-label-in-capitals"),
     pytest.param("xn--ls8h.la", id="punycode-emoji-label"),
@@ -235,10 +244,21 @@ _DOMAINS_FAILING_IN_BOTH: list[Any] = [
     pytest.param("\u3002.example.com", id="ideographic-full-stop-alone"),
 ]
 
+_DOMAINS_REFUSED_BY_LENGTH: list[Any] = [
+    pytest.param("a" * 64 + ".com", id="label-of-64-characters"),
+    pytest.param("a" * 255, id="name-of-255-characters"),
+    pytest.param(("a" * 63 + ".") * 3 + "a" * 62, id="name-of-254-characters"),
+    pytest.param(("a" * 63 + ".") * 3 + "a" * 62 + ".", id="name-of-254-characters-and-a-trailing-dot"),
+    pytest.param("\u00e9" * 64 + ".com", id="label-of-64-characters-not-ascii"),
+    pytest.param("\u00e9" * 300 + ".com", id="label-of-300-characters-not-ascii"),
+    pytest.param("." + "a" * 64 + ".com", id="leading-dot-before-a-label-of-64-characters"),
+]
+
 _REFUSED_DOMAINS = [
     *_DOMAINS_FAILING_ONLY_IN_CHROMIUM,
     *_DOMAINS_FAILING_ONLY_IN_CAMOUFOX,
     *_DOMAINS_FAILING_IN_BOTH,
+    *_DOMAINS_REFUSED_BY_LENGTH,
 ]
 
 
@@ -267,8 +287,50 @@ def test_a_domain_chromium_or_camoufox_fails_on_is_not_a_cookie_domain(domain: s
         pytest.param("[::1]:443", "[::1]", id="ipv6-address-without-the-port"),
         pytest.param("https://WWW.example.net/a", "https://www.example.net/a", id="no-domain-in-lower-case"),
         pytest.param("..example.net", "example.net", id="no-cookie-domain-without-its-leading-dots"),
+        pytest.param("A" * 64 + ".com", "a" * 64 + ".com", id="domain-too-long-in-lower-case"),
     ],
 )
 def test_the_stored_host_of_a_domain_is_the_host_the_browsers_store(domain: str, host: str) -> None:
     # when / then
     assert stored_cookie_host(domain) == host
+
+
+@pytest.mark.parametrize(
+    ("domain", "canonical"),
+    [
+        pytest.param("example.com.", "example.com", id="host-without-the-trailing-dot"),
+        pytest.param(".Example.COM.", ".example.com", id="domain-cookie-keeps-its-leading-dot"),
+        pytest.param("WWW.example.com:443", "www.example.com", id="host-without-the-port"),
+        pytest.param(".\u00e9.com", ".xn--9ca.com", id="domain-cookie-in-ascii-form"),
+        pytest.param("[::1]:443", "[::1]", id="ipv6-address-without-the-port"),
+    ],
+)
+def test_the_canonical_domain_is_the_stored_host_after_the_leading_dot_of_a_domain_cookie(
+    domain: str, canonical: str
+) -> None:
+    # when / then
+    assert canonical_cookie_domain(domain) == canonical
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        pytest.param("xn--a-" + "b" * 200_000, id="punycode-label"),
+        pytest.param("app.xn--a-" + "b" * 200_000 + ".example.com", id="punycode-label-inside-a-name"),
+        pytest.param(
+            ".xn--a-" + "b" * 200_000 + ".com:443", id="punycode-label-after-a-leading-dot-with-a-port"
+        ),
+    ],
+)
+def test_a_domain_with_a_label_of_200000_characters_is_refused_within_one_second(domain: str) -> None:
+    # given
+    started = time.perf_counter()
+
+    # when
+    refused = not is_cookie_domain(domain)
+    host = stored_cookie_host(domain)
+
+    # then
+    assert time.perf_counter() - started < 1.0
+    assert refused
+    assert host == domain.lstrip(".").lower()

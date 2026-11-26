@@ -194,3 +194,21 @@ def test_the_current_time_is_used_when_none_is_given() -> None:
 
     # then
     assert [cookie.name for cookie in sent] == ["future"]
+
+
+@pytest.mark.parametrize(
+    ("domain", "stored", "host_only"),
+    [
+        pytest.param("example.com.", "example.com", True, id="host-with-a-trailing-dot"),
+        pytest.param(".Example.COM.", "example.com", False, id="domain-cookie-with-a-trailing-dot"),
+        pytest.param("é.com", "xn--9ca.com", True, id="host-not-ascii"),
+        pytest.param("www.example.com:443", "www.example.com", True, id="host-with-a-port"),
+    ],
+)
+def test_a_stored_cookie_holds_the_host_the_browsers_store(domain: str, stored: str, host_only: bool) -> None:
+    # when
+    cookie = StoredCookie.from_playwright(_entry("sid", domain))
+
+    # then
+    assert cookie is not None
+    assert (cookie.domain, cookie.host_only) == (stored, host_only)

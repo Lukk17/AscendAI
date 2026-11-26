@@ -100,7 +100,12 @@ class PlaywrightStrategy(BaseStrategy):
             kwargs["proxy"] = browser_tunnel.chained_proxy(proxy)
 
         context = await new_replay_context(
-            browser.new_context, url, self.profile, replay.storage_state, **kwargs
+            browser.new_context,
+            url,
+            self.profile,
+            replay.storage_state,
+            family=BrowserFamily.CHROMIUM,
+            **kwargs,
         )
 
         return TierContext(context, user_agent)

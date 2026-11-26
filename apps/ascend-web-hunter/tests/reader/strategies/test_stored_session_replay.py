@@ -402,7 +402,8 @@ async def test_a_chromium_tier_never_sends_the_agent_of_a_clearance_a_firefox_br
 
 _RESTORE_FAILURE = (
     "Browser.new_context: Error setting storage state:\n"
-    "Error: Unable to restore IndexedDB: Failed to execute 'add' on 'IDBObjectStore'"
+    "Error: Unable to restore IndexedDB: Failed to execute 'add' on 'IDBObjectStore': "
+    "Evaluating the object store's key path did not yield a value."
 )
 _OTHER_FAILURE = "Browser.new_context: Target page, context or browser has been closed"
 
@@ -487,13 +488,16 @@ async def _crawlee_restores(set_storage_state: AsyncMock, profile: str | None = 
         await CrawleeStrategy(_validator(), profile=profile).get_html(_URL)
 
 
-_TIER_REPLAYS: list[Any] = [
+_CHROMIUM_TIER_REPLAYS: list[Any] = [
     pytest.param(_playwright_opens, PlaywrightError, id="4-playwright_stealth"),
     pytest.param(_patchright_opens, PatchrightError, id="4a-patchright"),
-    pytest.param(_camoufox_opens, PlaywrightError, id="4b-camoufox"),
     pytest.param(_crawlee_restores, PlaywrightError, id="5-crawlee_adaptive"),
     pytest.param(_novnc_opens, PlaywrightError, id="6-novnc"),
     pytest.param(_browser_download_opens, PlaywrightError, id="browser-download"),
+]
+_TIER_REPLAYS: list[Any] = [
+    *_CHROMIUM_TIER_REPLAYS,
+    pytest.param(_camoufox_opens, PlaywrightError, id="4b-camoufox"),
 ]
 
 
@@ -528,8 +532,8 @@ async def test_every_tier_replays_only_once_when_its_context_fails_for_another_r
     assert _replayed_states(attempt) == [_stored_state()]
 
 
-@pytest.mark.parametrize(("replays", "error_type"), _TIER_REPLAYS)
-async def test_every_tier_removes_the_indexed_db_that_failed_from_the_stored_login_of_its_profile(
+@pytest.mark.parametrize(("replays", "error_type"), _CHROMIUM_TIER_REPLAYS)
+async def test_every_chromium_tier_removes_the_indexed_db_that_failed_from_the_stored_login_of_its_profile(
     replays: Callable[..., Awaitable[None]], error_type: type[Exception]
 ) -> None:
     # given
@@ -558,4 +562,17 @@ async def test_every_tier_keeps_the_stored_indexed_db_when_its_context_fails_for
         await replays(attempt, profile="work")
 
     # then
+    assert await cookie_manager.get_storage_state(_URL, "work") == _stored_state()
+
+
+async def test_the_camoufox_tier_keeps_the_stored_indexed_db_when_its_restore_fails() -> None:
+    # given
+    await _store_login("work")
+    attempt = AsyncMock(side_effect=[PlaywrightError(_RESTORE_FAILURE), _novnc_context()])
+
+    # when
+    await _camoufox_opens(attempt, profile="work")
+
+    # then
+    assert _replayed_states(attempt) == [_stored_state(), _stored_state_without_indexed_db()]
     assert await cookie_manager.get_storage_state(_URL, "work") == _stored_state()

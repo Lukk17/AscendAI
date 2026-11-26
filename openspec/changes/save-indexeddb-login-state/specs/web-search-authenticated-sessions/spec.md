@@ -240,7 +240,12 @@ An imported storage state SHALL NOT hold `NaN`, `Infinity` or `-Infinity` anywhe
 
 ### Requirement: The import refuses a cookie or localStorage the browsers cannot restore
 
-A cookie domain SHALL be one both browsers restore. Its path SHALL start with `/`, hold no NUL, line break or `;`, and end in no space or tab, and `expires` SHALL be `-1` or 0 to 253402300799. An origin SHALL hold at most 5000000 UTF-16 code units of localStorage. A break SHALL answer `400 validation`.
+A cookie domain SHALL be one both browsers restore, and a cookie domain or origin host SHALL have at most 253 characters, the port and one trailing dot not counted, and no label of more than 63, checked before any label is decoded. Its path SHALL start with `/`, hold no NUL, line break or `;`, and end in no space or tab, and `expires` SHALL be `-1` or 0 to 253402300799. An origin SHALL hold at most 5000000 UTF-16 code units of localStorage. A break SHALL answer `400 validation`.
+
+#### Scenario: A host of 200000 characters
+
+- **WHEN** an imported cookie domain or origin host is `xn--` followed by 200000 characters
+- **THEN** the answer is `400` with code `validation` within one second
 
 #### Scenario: An origin over the localStorage limit
 
@@ -290,7 +295,7 @@ Every save of a captured session SHALL leave out each cookie the import refuses,
 
 ### Requirement: A replay goes on without an IndexedDB Playwright cannot restore
 
-Every tier that replays a stored session SHALL make its browser context through one helper. When Playwright answers that it cannot restore the IndexedDB, the helper SHALL remove that IndexedDB from the stored login of the profile, keep its cookies and localStorage, restore once more without it, and log one warning each for the removal and the retry with no value. Any other failure SHALL be raised without a retry.
+Every tier that replays a stored session SHALL make its browser context through one helper. When Playwright answers that it cannot restore the IndexedDB, the helper SHALL restore once more without it, keeping the cookies and localStorage, and log one warning with no value. Any other failure SHALL be raised without a retry.
 
 #### Scenario: A stored IndexedDB no rule reads
 
@@ -303,6 +308,43 @@ Every tier that replays a stored session SHALL make its browser context through 
 
 - **WHEN** the context fails for a reason other than the IndexedDB restore
 - **THEN** the failure is raised and the context is not made a second time
+
+### Requirement: A failed restore removes the stored IndexedDB only for its data
+
+The stored login SHALL lose the IndexedDB that failed only when a Chromium tier failed on its data, with a DataError, DataCloneError, ConstraintError, SyntaxError, TypeError or InvalidAccessError message Chromium was measured to give. Any other failure, and every Camoufox failure, SHALL replay without IndexedDB for that read only and keep it stored. The removal SHALL write only while the stored record still holds the replayed IndexedDB.
+
+#### Scenario: A quota failure
+
+- **WHEN** a Chromium restore fails with a QuotaExceededError
+- **THEN** the read goes on without IndexedDB and the stored IndexedDB stays
+
+#### Scenario: A Camoufox failure
+
+- **WHEN** a Camoufox restore fails on the stored IndexedDB
+- **THEN** the read goes on without IndexedDB and the stored IndexedDB stays
+
+#### Scenario: A save between the read and the write
+
+- **WHEN** a newer save lands after the removal read the stored record and before it writes
+- **THEN** the newer save stays
+
+### Requirement: An IndexedDB record nests at most 200 levels
+
+A `key`, `keyEncoded`, `value` or `valueEncoded` SHALL nest at most 200 levels of arrays and objects. The import SHALL refuse a deeper one with `400 validation`, also when the body nests too deep to parse, and SHALL never answer `500`. Every save SHALL leave such a record out instead of failing.
+
+#### Scenario: A value nested 900 or 5000 levels deep
+
+- **WHEN** an imported `valueEncoded` nests 900 or 5000 levels deep
+- **THEN** the answer is `400` and the stored record is unchanged
+
+### Requirement: A cookie domain is stored as the browsers store it
+
+The import SHALL store each cookie domain in the form the browsers store it, the ASCII host with no port and no trailing dot, after its leading dot when it has one. Every comparison of two stored cookies SHALL use that host, so a capture replaces a login imported in another form.
+
+#### Scenario: An imported trailing dot
+
+- **WHEN** a login imported for the domain `example.com.` is followed by a capture of the same cookie for `example.com`
+- **THEN** the capture replaces the login
 
 ### Requirement: A browser tier saves only the WAF clearance it earned
 

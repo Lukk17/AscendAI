@@ -5,7 +5,13 @@ from typing import Any
 
 import pytest
 
-from src.session.indexed_db_shape import iso_date_milliseconds, restorable_storage_state, unrestorable_records
+from src.session.indexed_db_shape import (
+    INDEXED_DB_RECORD_MAX_DEPTH,
+    is_web_origin,
+    iso_date_milliseconds,
+    restorable_storage_state,
+    unrestorable_records,
+)
 
 _ORIGIN = "https://app.example.com"
 _DATE = "2026-11-26T08:00:00.000Z"
@@ -448,3 +454,110 @@ def test_a_date_text_to_iso_string_writes_is_read_as_milliseconds_since_1970(
 def test_a_text_to_iso_string_never_writes_is_no_date(text: str) -> None:
     # when / then
     assert iso_date_milliseconds(text) is None
+
+
+def _nested_lists(depth: int) -> Any:
+    value: Any = "k"
+    for _ in range(depth):
+        value = [value]
+
+    return value
+
+
+def _nested_objects(depth: int) -> Any:
+    value: Any = 1
+    for _ in range(depth):
+        value = {"a": value}
+
+    return value
+
+
+def _nested_encoded(levels: int) -> Any:
+    value: Any = 1
+    for identifier in range(levels):
+        value = {"a": [value], "id": identifier}
+
+    return value
+
+
+_TOO_DEEP = INDEXED_DB_RECORD_MAX_DEPTH + 1
+_DEEP_RECORDS: list[Any] = [
+    pytest.param({"key": _nested_lists(_TOO_DEEP), "value": 1}, id="key-one-level-too-deep"),
+    pytest.param({"key": _nested_lists(900), "value": 1}, id="key-900-levels-deep"),
+    pytest.param(
+        {"keyEncoded": _nested_encoded((_TOO_DEEP + 1) // 2), "value": 1}, id="key-encoded-too-deep"
+    ),
+    pytest.param({"keyEncoded": _nested_encoded(900), "value": 1}, id="key-encoded-900-levels-deep"),
+    pytest.param({"key": "k", "value": _nested_objects(_TOO_DEEP)}, id="value-one-level-too-deep"),
+    pytest.param({"key": "k", "value": _nested_objects(5000)}, id="value-5000-levels-deep"),
+    pytest.param(
+        {"key": "k", "valueEncoded": _nested_encoded((_TOO_DEEP + 1) // 2)}, id="value-encoded-too-deep"
+    ),
+    pytest.param({"key": "k", "valueEncoded": _nested_encoded(5000)}, id="value-encoded-5000-levels-deep"),
+]
+
+
+@pytest.mark.parametrize("record", _DEEP_RECORDS)
+def test_a_record_nested_deeper_than_the_limit_is_left_out_of_the_capture(record: dict[str, Any]) -> None:
+    # given
+    store = _store([record, {"key": "login", "value": "t"}])
+
+    # when
+    restorable = restorable_storage_state(_state(store))
+    refused = unrestorable_records(store)
+
+    # then
+    assert _kept_records(restorable.storage_state) == [[{"key": "login", "value": "t"}]]
+    assert [(item.position, item.reason) for item in refused] == [
+        (
+            0,
+            f"a key, keyEncoded, value or valueEncoded must nest at most {INDEXED_DB_RECORD_MAX_DEPTH} "
+            "levels of arrays and objects",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param({"key": _nested_lists(INDEXED_DB_RECORD_MAX_DEPTH), "value": 1}, id="key"),
+        pytest.param({"key": "k", "value": _nested_objects(INDEXED_DB_RECORD_MAX_DEPTH)}, id="value"),
+        pytest.param(
+            {"key": "k", "valueEncoded": _nested_encoded(INDEXED_DB_RECORD_MAX_DEPTH // 2)},
+            id="value-encoded",
+        ),
+    ],
+)
+def test_a_record_nested_as_deep_as_the_limit_is_kept(record: dict[str, Any]) -> None:
+    # when
+    refused = unrestorable_records(_store([record]))
+
+    # then
+    assert refused == []
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        pytest.param("https://" + "a" * 64 + ".com", id="label-of-64-characters"),
+        pytest.param("https://" + ("a" * 63 + ".") * 3 + "a" * 62, id="host-of-254-characters"),
+        pytest.param("https://xn--a-" + "b" * 200_000, id="punycode-label-of-200000-characters"),
+    ],
+)
+def test_an_origin_whose_host_no_site_can_have_is_no_web_origin(origin: str) -> None:
+    # when / then
+    assert is_web_origin(origin) is False
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        pytest.param("https://" + "a" * 63 + ".com", id="label-of-63-characters"),
+        pytest.param(
+            "https://" + ("a" * 63 + ".") * 3 + "a" * 61 + ":8443", id="host-of-253-characters-and-a-port"
+        ),
+    ],
+)
+def test_an_origin_whose_host_fits_the_lengths_is_a_web_origin(origin: str) -> None:
+    # when / then
+    assert is_web_origin(origin) is True

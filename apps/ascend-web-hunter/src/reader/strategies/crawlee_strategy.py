@@ -232,6 +232,7 @@ class CrawleeStrategy(BaseStrategy):
                     replay.storage_state,
                     url,
                     self.profile,
+                    family=BrowserFamily.CHROMIUM,
                 )
             result_container["refused_navigations"] = await install_browser_guard(
                 context.page.context, self.url_validator, family=BrowserFamily.CHROMIUM

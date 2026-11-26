@@ -1,5 +1,6 @@
 import json
 import re
+import time
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -8,7 +9,7 @@ from httpx import AsyncClient
 
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT
+from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, PRODUCED_BY_NOVNC
 from src.session.cookie_shape import LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN
 from src.session.session_manager import SessionManager
 from tests.stored_cookie_values import cookie_values
@@ -611,19 +612,40 @@ async def test_import_under_a_private_suffix_keeps_only_the_cookies_of_its_own_o
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("url", "domain", "site"),
+    ("url", "domain", "site", "stored"),
     [
         pytest.param(
-            "https://app.example.com/", "app.example.com:443", "example.com", id="domain-with-a-port"
+            "https://app.example.com/",
+            "app.example.com:443",
+            "example.com",
+            "app.example.com",
+            id="domain-with-a-port",
         ),
-        pytest.param("https://example.com/", "example.com.", "example.com", id="domain-with-a-trailing-dot"),
         pytest.param(
-            "https://\u00e9.com/", "\u00e9.com", "xn--9ca.com", id="unicode-domain-of-a-punycode-site"
+            "https://example.com/",
+            "example.com.",
+            "example.com",
+            "example.com",
+            id="domain-with-a-trailing-dot",
+        ),
+        pytest.param(
+            "https://\u00e9.com/",
+            "\u00e9.com",
+            "xn--9ca.com",
+            "xn--9ca.com",
+            id="unicode-domain-of-a-punycode-site",
+        ),
+        pytest.param(
+            "https://example.com/",
+            ".EXAMPLE.com.",
+            "example.com",
+            ".example.com",
+            id="domain-cookie-in-capitals",
         ),
     ],
 )
 async def test_import_keeps_a_cookie_whose_stored_host_is_on_the_site(
-    client: AsyncClient, url: str, domain: str, site: str
+    client: AsyncClient, url: str, domain: str, site: str, stored: str
 ) -> None:
     # given
     cookie = {"name": "sessionid", "value": "login", "domain": domain, "path": "/"}
@@ -638,7 +660,7 @@ async def test_import_keeps_a_cookie_whose_stored_host_is_on_the_site(
 
     # then
     assert (resp.status_code, resp.json()["domain"], resp.json()["dropped_cookies"]) == (200, site, 0)
-    assert [item["domain"] for item in mock_save.call_args.args[1]["cookies"]] == [domain]
+    assert [item["domain"] for item in mock_save.call_args.args[1]["cookies"]] == [stored]
 
 
 def test_endpoints_use_the_one_shared_fetch_policy() -> None:
@@ -1489,6 +1511,9 @@ _NON_FINITE_NUMBERS: list[Any] = [
         _raw_payload(_with_records(1, [{"key": "k", "value": float("inf")}])), "value", id="value-infinity"
     ),
     pytest.param(
+        _raw_payload(_with_records(1, [{"key": "k", "value": float("nan")}])), "value", id="value-nan"
+    ),
+    pytest.param(
         _raw_payload(_with_records(1, [{"key": "k", "value": {"nested": [1, float("nan")]}}])),
         "value",
         id="nested-value-nan",
@@ -1562,6 +1587,8 @@ _REFUSED_COOKIES: list[Any] = [
         {"domain": "a\u05c8b.example.net"}, "domain", id="domain-with-a-code-point-python-3-12-does-not-know"
     ),
     pytest.param({"domain": "..example.net"}, "domain", id="domain-with-two-leading-dots"),
+    pytest.param({"domain": "a" * 4988 + ".example.net"}, "domain", id="domain-of-5000-characters"),
+    pytest.param({"domain": "a" * 64 + ".example.net"}, "domain", id="domain-with-a-label-of-64-characters"),
     pytest.param({"domain": ""}, "domain", id="empty-domain"),
     pytest.param({"path": "account"}, "path", id="path-without-a-leading-slash"),
     pytest.param({"path": ""}, "path", id="empty-path"),
@@ -1649,7 +1676,7 @@ _ACCEPTED_COOKIES: list[Any] = [
     pytest.param({"domain": "WWW.EXAMPLE.NET"}, id="domain-in-capitals"),
     pytest.param({"domain": "\u017c\u00f3\u0142w.example.net"}, id="domain-not-ascii"),
     pytest.param({"domain": "xn--9ca.example.net"}, id="domain-in-punycode"),
-    pytest.param({"domain": "a" * 4988 + ".example.net"}, id="domain-of-5000-characters"),
+    pytest.param({"domain": "a" * 63 + ".example.net"}, id="domain-with-a-label-of-63-characters"),
     pytest.param({"path": "/a b"}, id="path-with-a-space"),
     pytest.param({"path": "/a\tb"}, id="path-with-a-tab-inside"),
     pytest.param({"path": "/a\x01\x7fb"}, id="path-with-other-control-characters-inside"),
@@ -1658,6 +1685,15 @@ _ACCEPTED_COOKIES: list[Any] = [
     pytest.param({"expires": 253_402_300_799}, id="expires-at-the-end-of-the-year-9999"),
     pytest.param({"name": "n", "value": "x" * 4095}, id="name-and-value-of-4096-bytes"),
 ]
+
+
+_STORED_DOMAINS = {
+    "www.example.net:443": "www.example.net",
+    "www.example.net.": "www.example.net",
+    ".example.net.": ".example.net",
+    "WWW.EXAMPLE.NET": "www.example.net",
+    "\u017c\u00f3\u0142w.example.net": "xn--w-uga1v8h.example.net",
+}
 
 
 @pytest.mark.asyncio
@@ -1674,11 +1710,12 @@ async def test_import_accepts_a_cookie_both_browsers_restore(
     record = await _stored_record()
     assert record is not None
     stored = record["auth"]["storage_state"]["cookies"]
+    domain = cookie.get("domain", ".example.net")
     assert [(item["name"], item["value"], item["domain"]) for item in stored] == [
         (
             cookie.get("name", "sessionid"),
             cookie.get("value", "canary-auth-1"),
-            cookie.get("domain", ".example.net"),
+            _STORED_DOMAINS.get(domain, domain),
         )
     ]
 
@@ -1725,3 +1762,119 @@ async def test_import_accepts_an_origin_at_the_local_storage_limit(client: Async
     # then
     assert resp.status_code == 200
     assert mock_save.call_args.args[1]["origins"] == [origin]
+
+
+_ATTACK_HOST = "xn--a-" + "b" * 200_000
+_ONE_SECOND = 1.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "field"),
+    [
+        pytest.param(_cookie_payload(domain=_ATTACK_HOST), "domain", id="cookie-domain"),
+        pytest.param(
+            _payload(storage_state={"cookies": [], "origins": [_origin_of(f"https://{_ATTACK_HOST}")]}),
+            "origin",
+            id="origin-host",
+        ),
+    ],
+)
+async def test_import_refuses_a_host_of_200000_characters_within_one_second(
+    client: AsyncClient, payload: dict[str, Any], field: str
+) -> None:
+    # given
+    started = time.perf_counter()
+
+    # when
+    fields = await _refused_import_keeps_the_stored_record(client, payload, field)
+
+    # then
+    assert time.perf_counter() - started < _ONE_SECOND
+    assert all(field in name for name in fields)
+
+
+@pytest.mark.asyncio
+async def test_a_capture_of_the_canonical_host_replaces_an_imported_login_written_another_way(
+    client: AsyncClient,
+) -> None:
+    # given
+    from src.reader.cloudflare.cookie_manager import cookie_manager
+
+    imported = {"name": "sessionid", "value": "stale-import", "domain": "example.com.", "path": "/"}
+    payload = _payload(url="https://example.com/", storage_state={"cookies": [imported], "origins": []})
+    with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):
+        assert (await client.post("/api/v2/web/session/import", json=payload)).status_code == 200
+    captured = {"name": "sessionid", "value": "fresh-capture", "domain": "example.com", "path": "/"}
+
+    # when
+    await cookie_manager.save_storage_state(
+        "https://example.com/",
+        {"cookies": [captured], "origins": []},
+        _IMPORT_AGENT,
+        "e2e",
+        PRODUCED_BY_NOVNC,
+    )
+
+    # then
+    replay = await cookie_manager.get_replay("https://example.com/", "e2e", family=BrowserFamily.CHROMIUM)
+    assert cookie_values(replay.cookies) == {"sessionid": "fresh-capture"}
+
+
+def _nested_value_encoded(levels: int) -> str:
+    return '{"a": [' * levels + "1" + "]" + ', "id": 1}]' * (levels - 1) + ', "id": 1}'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("levels", [900, 5000])
+async def test_import_refuses_a_value_encoded_nested_too_deep(client: AsyncClient, levels: int) -> None:
+    # given
+    from src.reader.cloudflare.cookie_manager import cookie_manager
+
+    origin = _with_records(1, [{"key": "k", "valueEncoded": "PLACEHOLDER"}])
+    body = _raw_payload(origin).replace('"PLACEHOLDER"', _nested_value_encoded(levels))
+    await cookie_manager.save_storage_state(_URL, _STORED_LOGIN, _IMPORT_AGENT, "e2e", PRODUCED_BY_IMPORT)
+    before = await _stored_record()
+
+    # when
+    resp = await client.post(
+        "/api/v2/web/session/import", content=body, headers={"content-type": "application/json"}
+    )
+
+    # then
+    assert resp.status_code == 400
+    assert await _stored_record() == before
+
+
+def _nested_value(depth: int) -> Any:
+    value: Any = 1
+    for _ in range(depth):
+        value = {"a": value}
+
+    return value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("record", "field"),
+    [
+        pytest.param({"key": "k", "value": _nested_value(201)}, "value", id="value"),
+        pytest.param(
+            {"key": "k", "valueEncoded": json.loads(_nested_value_encoded(101))},
+            "valueEncoded",
+            id="value-encoded",
+        ),
+        pytest.param({"key": json.loads("[" * 201 + '"k"' + "]" * 201), "value": 1}, "key", id="key"),
+    ],
+)
+async def test_import_refuses_a_record_nested_deeper_than_the_limit_at_its_field(
+    client: AsyncClient, record: dict[str, Any], field: str
+) -> None:
+    # given
+    payload = _payload(storage_state={"cookies": [], "origins": [_with_records(1, [record])]})
+
+    # when
+    fields = await _refused_import_keeps_the_stored_record(client, payload, field)
+
+    # then
+    assert [name.rsplit(".", 1)[-1] for name in fields] == [field]

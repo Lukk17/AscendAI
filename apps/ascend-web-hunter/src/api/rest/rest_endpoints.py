@@ -40,6 +40,7 @@ from src.session.cookie_shape import (
     COOKIE_MAX_EXPIRES_SECONDS,
     COOKIE_MAX_NAME_AND_VALUE_BYTES,
     LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN,
+    canonical_cookie_domain,
     fits_cookie_prefix,
     fits_cookie_size,
     is_cookie_domain,
@@ -51,8 +52,10 @@ from src.session.cookie_shape import (
     stored_cookie_host,
 )
 from src.session.indexed_db_shape import (
+    INDEXED_DB_RECORD_MAX_DEPTH,
     MAX_INDEXED_DB_VERSION,
     encoded_key_identity,
+    fits_record_depth,
     is_key_path,
     is_key_path_array,
     is_serialized_value,
@@ -141,7 +144,7 @@ def _require_cookie_domain(domain: str) -> str:
             "with a port only when it has no leading dot"
         )
 
-    return domain
+    return canonical_cookie_domain(domain)
 
 
 def _require_cookie_path(path: str) -> str:
@@ -227,6 +230,13 @@ def _require_key_path_array(paths: list[str] | None) -> list[str] | None:
     return paths
 
 
+def _require_record_depth(value: JsonValue) -> JsonValue:
+    if not fits_record_depth(value):
+        raise ValueError(f"must nest at most {INDEXED_DB_RECORD_MAX_DEPTH} levels of arrays and objects")
+
+    return value
+
+
 def _require_plain_key(key: JsonValue) -> JsonValue:
     if key is not None and plain_key_identity(key) is None:
         raise ValueError("must be a number, a string or an array of those")
@@ -270,19 +280,27 @@ type _OmittableKeyPathArray = Annotated[
     list[str] | None, BeforeValidator(_refuse_null), AfterValidator(_require_key_path_array)
 ]
 type _OmittableEncodedKey = Annotated[
-    JsonValue, BeforeValidator(_refuse_null), AfterValidator(_require_encoded_key)
+    JsonValue,
+    BeforeValidator(_refuse_null),
+    AfterValidator(_require_record_depth),
+    AfterValidator(_require_encoded_key),
 ]
 type _OmittableEncodedValue = Annotated[
-    JsonValue, BeforeValidator(_refuse_null), AfterValidator(_require_serialized_value)
+    JsonValue,
+    BeforeValidator(_refuse_null),
+    AfterValidator(_require_record_depth),
+    AfterValidator(_require_serialized_value),
 ]
 
 
 class PlaywrightIndexedDbRecord(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True, allow_inf_nan=False)
 
-    key: Annotated[JsonValue, AfterValidator(_require_plain_key)] = None
+    key: Annotated[JsonValue, AfterValidator(_require_record_depth), AfterValidator(_require_plain_key)] = (
+        None
+    )
     key_encoded: _OmittableEncodedKey = Field(default=None, alias="keyEncoded")
-    value: JsonValue = None
+    value: Annotated[JsonValue, AfterValidator(_require_record_depth)] = None
     value_encoded: _OmittableEncodedValue = Field(default=None, alias="valueEncoded")
 
 

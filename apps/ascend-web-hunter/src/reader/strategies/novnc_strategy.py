@@ -980,7 +980,12 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
     if proxy is not None:
         context_kwargs["proxy"] = browser_tunnel.chained_proxy(proxy)
     context = await new_replay_context(
-        browser.new_context, flow.url, flow.profile, replay.storage_state, **context_kwargs
+        browser.new_context,
+        flow.url,
+        flow.profile,
+        replay.storage_state,
+        family=BrowserFamily.CHROMIUM,
+        **context_kwargs,
     )
     progress.refused_navigations = await install_browser_guard(
         context, shared_url_validator, family=BrowserFamily.CHROMIUM

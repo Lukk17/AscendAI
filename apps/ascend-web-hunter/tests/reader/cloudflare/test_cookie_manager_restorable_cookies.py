@@ -1,6 +1,7 @@
 """A saved capture holds only the cookies Chromium and Camoufox can both restore."""
 
 import logging
+import time
 from typing import Any
 
 import pytest
@@ -110,3 +111,51 @@ async def test_a_capture_without_a_restorable_cookie_keeps_the_stored_login() ->
     # then
     stored = manager._memory_store[f"example.com:{_PROFILE}"]["auth"]["storage_state"]["cookies"]
     assert stored == login["cookies"]
+
+
+@pytest.mark.parametrize(
+    ("stored_domain", "captured_domain"),
+    [
+        pytest.param("example.com.", "example.com", id="stored-with-a-trailing-dot"),
+        pytest.param(".Example.COM", ".example.com", id="stored-in-capitals"),
+        pytest.param("app.example.com:443", "app.example.com", id="stored-with-a-port"),
+        pytest.param("\u00e9.example.com", "xn--9ca.example.com", id="stored-not-ascii"),
+    ],
+)
+async def test_a_capture_of_the_host_the_browsers_store_replaces_a_login_stored_another_way(
+    stored_domain: str, captured_domain: str
+) -> None:
+    # given
+    manager = _fresh()
+    login = {"cookies": [_cookie("session", "stale", domain=stored_domain)], "origins": []}
+    await manager.save_storage_state(_URL, login, None, _PROFILE, PRODUCED_BY_NOVNC, replaces_login=True)
+    capture = {"cookies": [_cookie("session", "fresh", domain=captured_domain)], "origins": []}
+
+    # when
+    await manager.save_storage_state(_URL, capture, None, _PROFILE, PRODUCED_BY_NOVNC)
+
+    # then
+    stored = manager._memory_store[f"example.com:{_PROFILE}"]["auth"]["storage_state"]["cookies"]
+    assert stored == capture["cookies"]
+
+
+async def test_a_capture_with_a_host_of_200000_characters_is_saved_without_it_within_one_second() -> None:
+    # given
+    manager = _fresh()
+    attack = "xn--a-" + "b" * 200_000
+    capture = {
+        "cookies": [_cookie("session", "s"), _cookie("attack", "a", domain=attack)],
+        "origins": [
+            {"origin": f"https://{attack}", "localStorage": [{"name": "token", "value": "t"}]},
+            {"origin": "https://app.example.com", "localStorage": [{"name": "token", "value": "t"}]},
+        ],
+    }
+    started = time.perf_counter()
+
+    # when
+    await manager.save_storage_state(_URL, capture, None, _PROFILE, PRODUCED_BY_NOVNC, replaces_login=True)
+
+    # then
+    assert time.perf_counter() - started < 1.0
+    stored = manager._memory_store[f"example.com:{_PROFILE}"]["auth"]["storage_state"]
+    assert [cookie["name"] for cookie in stored["cookies"]] == ["session"]

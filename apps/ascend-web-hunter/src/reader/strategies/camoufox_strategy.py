@@ -104,6 +104,7 @@ class CamoufoxStrategy(BaseStrategy):
             url,
             self.profile,
             replay.storage_state,
+            family=BrowserFamily.FIREFOX,
             proxy=chained,
             **context_kwargs,
         )

@@ -15,9 +15,12 @@ from enum import Enum
 from typing import Any, Final, TypeGuard
 from urllib.parse import urlsplit
 
+from src.session.site import fits_host_lengths
+
 KeyIdentity = tuple[object, ...]
 
 MAX_INDEXED_DB_VERSION: Final[int] = 9_007_199_254_740_991
+INDEXED_DB_RECORD_MAX_DEPTH: Final[int] = 200
 WEB_ORIGIN_SCHEMES: Final[frozenset[str]] = frozenset({"http", "https"})
 
 _SPECIAL_VALUES: Final[frozenset[str]] = frozenset(
@@ -72,7 +75,7 @@ def is_web_origin(origin: str) -> bool:
         port = parts.port
     except ValueError:
         return False
-    if parts.scheme not in WEB_ORIGIN_SCHEMES or not parts.hostname:
+    if parts.scheme not in WEB_ORIGIN_SCHEMES or not parts.hostname or not fits_host_lengths(parts.hostname):
         return False
     if parts.username is not None or parts.password is not None:
         return False
@@ -82,6 +85,24 @@ def is_web_origin(origin: str) -> bool:
         return False
 
     return port is None or port > 0
+
+
+def fits_record_depth(value: object) -> bool:
+    """True when *value* nests at most INDEXED_DB_RECORD_MAX_DEPTH levels of lists and dicts."""
+    pending: list[tuple[object, int]] = [(value, 0)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, dict):
+            children: Iterable[object] = item.values()
+        elif isinstance(item, list):
+            children = item
+        else:
+            continue
+        if depth == INDEXED_DB_RECORD_MAX_DEPTH:
+            return False
+        pending.extend((child, depth + 1) for child in children)
+
+    return True
 
 
 def _is_identifier(step: str) -> bool:
@@ -439,6 +460,11 @@ class _UniqueIndex:
 
 
 _KEY_REFUSED: Final[str] = "a key must be a number, a string or an array of those"
+_RECORD_TOO_DEEP: Final[str] = (
+    f"a key, keyEncoded, value or valueEncoded must nest at most {INDEXED_DB_RECORD_MAX_DEPTH} "
+    "levels of arrays and objects"
+)
+_RECORD_FIELDS: Final[tuple[str, ...]] = ("key", "keyEncoded", "value", "valueEncoded")
 _ENCODED_KEY_REFUSED: Final[str] = (
     "a keyEncoded must be a serialized Playwright value that is a valid IndexedDB key"
 )
@@ -489,6 +515,8 @@ def _in_line_key(
 def _record_key(
     record: Mapping[str, Any], key_path: str | list[str] | None, auto_increment: bool
 ) -> tuple[KeyIdentity | None, str | None]:
+    if not all(fits_record_depth(record.get(field)) for field in _RECORD_FIELDS):
+        return None, _RECORD_TOO_DEEP
     key, key_encoded = record.get("key"), record.get("keyEncoded")
     value_encoded = record.get("valueEncoded")
     if key is not None and plain_key_identity(key) is None:

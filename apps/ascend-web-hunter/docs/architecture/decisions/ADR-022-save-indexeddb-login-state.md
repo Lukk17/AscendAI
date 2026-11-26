@@ -12,7 +12,9 @@ IndexedDB that failed in D10, the localStorage budget and the origin cap of D1, 
 the cookie and localStorage rules of the import (D12). Amended a fourth time the same day after the review of commit
 `6914161`: the cookie rules of D12 follow what the browsers fail on, and every save applies them. Amended a fifth time
 the same day after the review of commit `bfeb363`: the cookie domain rule of D12 follows what the browsers fail on,
-and one stored host decides which site a cookie belongs to.
+and one stored host decides which site a cookie belongs to. Amended a sixth time the same day after the review of
+commit `2c25b97`: the host length rule and the stored domain form of D12, the removal in D10 only for a Chromium data
+error and as a compare and set, and the record depth limit of D13.
 
 ## Context
 
@@ -273,12 +275,26 @@ browser download step. Crawlee makes its context inside the library, so its pre-
 with `BrowserContext.set_storage_state` through `restore_replay`, the same helper. When the restore raises a
 Playwright or Patchright error holding `Unable to restore IndexedDB`, the text both drivers write in front of every
 IndexedDB restore failure, the helper restores once more with `without_indexed_db`, the same cookies and
-localStorage and no IndexedDB, and logs one warning with the site and the error type name. Before that restore it
-calls `cookie_manager.forget_unrestorable_indexed_db` with the URL and profile of the tier, which removes from the
-stored login each origin's IndexedDB equal to the one that failed, keeps the cookies, the localStorage and every
-other field of the entry, and logs one warning with the site, the profile and the number of origins. An IndexedDB
-saved since that replay differs and is kept. The next read makes one context. Any other error, and a second failure,
-is raised. Measured on 2026-11-26 in `tests/integration/test_replay_without_unrestorable_indexed_db.py`:
+localStorage and no IndexedDB, and logs one warning with the site and the error type name. Playwright's restore
+script rethrows the error as `Unable to restore IndexedDB: ` and its message, so the name of the DOMException is
+lost and the helper reads the message, up to its first line break. Each caller names its browser family. Only when
+the family is Chromium and the message is one Chromium 148 was measured to give, on 2026-11-26, for a DataError, a
+DataCloneError, a ConstraintError, a SyntaxError, a TypeError or an InvalidAccessError, does the helper call
+`cookie_manager.forget_unrestorable_indexed_db` before that restore, with the URL and profile of the tier. That call
+removes from the stored login each origin's IndexedDB equal to the one that failed, keeps the cookies, the
+localStorage and every other field of the entry, and logs one warning with the site, the profile and the number of
+origins. Chromium reports a SyntaxError, an InvalidAccessError and a repeated store or index name in the upgrade
+handler only as `Version change transaction was aborted in upgradeneeded event handler.`, the message of an
+AbortError, so that one message counts as a data error. A value `add` cannot clone, such as the URL object of
+`tests/integration/test_replay_without_unrestorable_indexed_db.py`, fails with the DataCloneError `URL object could
+not be cloned.`, measured, and counts as a data error too. Every other message, a QuotaExceededError, an UnknownError,
+an AbortError, an InvalidStateError and an InvalidCharacterError among them, and every failure in `4b-camoufox`,
+replays without IndexedDB for that read only, keeps the stored IndexedDB and logs one warning that says so. The
+removal is a compare and set. In Redis a Lua script writes the new record only while the key still holds the text it
+read, the pattern of the NoVNC flow registry, and in memory the entry must still be the object it read. It reads
+again up to `FORGET_INDEXED_DB_ATTEMPTS`, 3, times and then keeps the record with one warning, so a save that lands
+between the read and the write is never overwritten, and an IndexedDB saved since that replay differs and is kept.
+The next read makes one context. Any other error, and a second failure, is raised. Measured on 2026-11-26 in `tests/integration/test_replay_without_unrestorable_indexed_db.py`:
 a stored unique index break held in `valueEncoded` values fails `4-playwright_stealth`, `4a-patchright` and
 `5-crawlee_adaptive` with `Unable to add key to index 'by_email'` without the helper, and with it each read returns
 the page with the stored cookie and the stored localStorage value. Since the third amendment the save leaves that
@@ -326,7 +342,16 @@ empty label. The rule checks text outside ASCII with the declared package `idna`
 and `tldextract`, and refuses a code point Python's own Unicode 15.0 tables do not know, because the normal form,
 category and direction checks read those tables. `stored_cookie_host` gives the host the browsers store, with no dot
 at either end, no port and in ASCII form, and both the site filter of the import and `belongs_to_site` compare it, so
-`app.example.com:443`, `example.com.` and `é.com` belong to their sites. Both browsers allow 5242880 UTF-16 code units of localStorage
+`app.example.com:443`, `example.com.` and `é.com` belong to their sites. Before any mapping or decode the rule
+refuses a host longer than 253 characters, the port and one trailing dot not counted, or with a label longer than
+63, through `fits_host_lengths` in `src/session/site.py`, and `is_web_origin` applies the same rule to an origin
+host. Both browsers keep such a cookie, but no site can be reached on that name, and Python's punycode decoder is
+quadratic: `xn--a-` followed by 200000 characters took about 10 seconds to decode, measured, and the import validates
+on the event loop. The import stores each cookie domain as `canonical_cookie_domain`, the stored host after the
+leading dot of a domain cookie, and `_cookie_identity` and `StoredCookie.from_playwright` compare `stored_cookie_host`,
+so a capture of `example.com` replaces a login imported for `example.com.`. A domain holding a deviation character,
+`ß`, `ς`, a zero width joiner or a zero width non joiner, is stored by both browsers under the same host, the one
+`stored_cookie_host` gives, measured, so it needs no rule of its own. Both browsers allow 5242880 UTF-16 code units of localStorage
 names and values per origin, counted over all its items, and fail the context with a quota error above it, separately
 for each origin of one site. `LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN` is 5000000.
 `tests/integration/test_storage_state_limits_in_browsers.py` restores every accepted cookie and an origin at that
@@ -337,6 +362,16 @@ that breaks one, keeps the rest, and logs one warning with the site, the profile
 with no value. Camoufox keeps a tab inside a cookie value set by a `Set-Cookie` header or by `document.cookie`, and
 `tests/integration/test_camoufox_capture_chromium_cannot_restore.py` shows that such a capture fails Chromium whole
 and restores once saved.
+
+### D13, an IndexedDB record nests at most 200 levels
+
+`INDEXED_DB_RECORD_MAX_DEPTH` is 200 levels of arrays and objects in a `key`, `keyEncoded`, `value` or `valueEncoded`,
+checked without recursion by `fits_record_depth` in `src/session/indexed_db_shape.py`. The import refuses a deeper
+field with `400 validation` at that field, and `_record_key`, the record rule every save shares, refuses it first, so
+the recursive readers and `json.dumps` never see a deeper value. Measured on 2026-11-26: before the limit a capture
+holding a value 900 levels deep made the save raise `RecursionError`. Pydantic's `JsonValue` refuses 255 levels, and a
+body nested about 5000 levels deep fails to parse and answers `400 bad_request`, so no import answers `500`. A raw
+import holding `NaN` in a plain `value` answers `400 validation` by D11.
 
 ## Consequences
 
@@ -365,13 +400,18 @@ and restores once saved.
   agent the page reports.
 - A saved login loses only the records Playwright cannot restore, and a falsy value in a store with no key path is
   restored as `undefined`, because Playwright's capture never wrote it.
-- A replay that falls back to D10 reads without any of its stored IndexedDB and removes it from the stored login, so a
-  login kept only there is lost and the site asks for a new login, and the failure is paid once.
+- A replay that falls back to D10 on a Chromium data error reads without any of its stored IndexedDB and removes it
+  from the stored login, so a login kept only there is lost and the site asks for a new login, and the failure is paid
+  once. Any other failure is paid on every read until it stops, and a Chromium message that changes in a later
+  release counts as such a failure until the list is measured again.
+- A stored login that changes on every one of the 3 removal attempts keeps the IndexedDB that failed, and the next
+  failed replay tries again.
+- A cookie of a host longer than 253 characters or with a label longer than 63 is refused at the import and left out
+  at every save, though both browsers keep it.
+- An IndexedDB record nested more than 200 levels deep is refused at the import and left out at every save.
 - A cookie domain holding a code point added to Unicode after version 15.0 is refused, even where the browsers already
   know it. A browser capture stores a name outside ASCII as `xn--`, so a capture of such a site loses that cookie at
   the save.
-- A label outside ASCII of more than 1024 characters is refused, the input limit of `idna`, which was not measured
-  against the browsers.
 - A capture that loses a cookie to the rules of D12 reads without it in every tier, `4b-camoufox` included, which
   restores a cookie with a tab inside its value.
 - An origin past the cap of 16 origins in one NoVNC poll, or whose localStorage passes the live budget, is judged as

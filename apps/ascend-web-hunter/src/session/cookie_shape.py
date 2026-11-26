@@ -3,7 +3,8 @@
 Each rule refuses what makes Chromium or Camoufox fail the whole context, measured in both browsers on
 2026-11-26. A cookie the browsers restore stays allowed, a space, a comma, a quote or text that is not
 ASCII included. A domain passes the Unicode domain mapping both browsers apply, and a code point Python's
-own Unicode tables do not know is refused.
+own Unicode tables do not know is refused. So is a host of more than 253 characters or with a label of
+more than 63, before any label is decoded.
 """
 
 import codecs
@@ -14,7 +15,7 @@ from typing import Final
 
 import idna
 
-from src.session.site import is_public_suffix
+from src.session.site import fits_host_lengths, is_public_suffix
 
 COOKIE_MAX_NAME_AND_VALUE_BYTES: Final[int] = 4096
 SESSION_COOKIE_EXPIRES: Final[float] = -1
@@ -107,13 +108,20 @@ def stored_cookie_host(domain: str) -> str:
     return _stored_host(domain) or domain.lstrip(_DOMAIN_LEADING_DOT).lower()
 
 
+def canonical_cookie_domain(domain: str) -> str:
+    """*domain* as the browsers store it: its `stored_cookie_host`, after a leading dot when it has one."""
+    host = stored_cookie_host(domain)
+
+    return _DOMAIN_LEADING_DOT + host if domain.startswith(_DOMAIN_LEADING_DOT) else host
+
+
 def _stored_host(domain: str) -> str | None:
     after_a_leading_dot = domain.startswith(_DOMAIN_LEADING_DOT)
     host_and_port = _split_port(domain.removeprefix(_DOMAIN_LEADING_DOT))
     if host_and_port is None:
         return None
     host, has_port = host_and_port
-    if after_a_leading_dot and has_port:
+    if (after_a_leading_dot and has_port) or not fits_host_lengths(host):
         return None
     if host.startswith(_ADDRESS_OPEN):
         return None if after_a_leading_dot else _address_host(host)

@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import urlsplit
 
+from src.session.cookie_shape import stored_cookie_host
+
 _HTTPS_SCHEME: Final[str] = "https"
 _ROOT_PATH: Final[str] = "/"
 _DOMAIN_COOKIE_MARK: Final[str] = "."
@@ -58,8 +60,8 @@ class StoredCookie:
         """The cookie a Playwright storage_state entry describes, or None when it names no domain."""
         name = cookie.get("name")
         value = cookie.get("value")
-        raw_domain = str(cookie.get("domain") or "").strip().lower()
-        domain = raw_domain.lstrip(_DOMAIN_COOKIE_MARK)
+        raw_domain = str(cookie.get("domain") or "").strip()
+        domain = stored_cookie_host(raw_domain)
         if not isinstance(name, str) or not isinstance(value, str) or not domain:
             return None
         path = cookie.get("path")

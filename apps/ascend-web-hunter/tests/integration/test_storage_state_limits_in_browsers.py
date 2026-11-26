@@ -1,5 +1,7 @@
 """Every cookie the import accepts restores in a real Chromium and a real Camoufox, and every cookie it
-refuses fails at least one of them. The same holds for every cookie domain the domain rule accepts or refuses.
+refuses fails at least one of them, except a host of more than 253 characters or with a label of more than
+63, which both restore and the import refuses because no site can be reached on it. The same holds for
+every cookie domain the domain rule accepts or refuses.
 
 The localStorage quota of both browsers is 5242880 UTF-16 code units of names and values per origin,
 measured on 2026-11-26, and LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN stays below it. Camoufox drops a cookie
@@ -55,9 +57,8 @@ _FAILS_IN_BOTH = frozenset(
         "expires-after-the-year-9999",
     }
 )
-_DROPPED_BY_CAMOUFOX = frozenset(
-    {"empty-name", "name-beyond-latin-1", "path-with-a-tab-inside", "domain-of-5000-characters"}
-)
+_DROPPED_BY_CAMOUFOX = frozenset({"empty-name", "name-beyond-latin-1", "path-with-a-tab-inside"})
+_REFUSED_BY_LENGTH = frozenset({"domain-of-5000-characters", "domain-with-a-label-of-64-characters"})
 _REFUSED = [(case.id, case.values[0]) for case in _REFUSED_COOKIES] + [
     (case.id, case.values[0]) for case in _REFUSED_COOKIE_COMBINATIONS
 ]
@@ -143,7 +144,7 @@ async def test_every_cookie_the_import_refuses_fails_the_browsers_measured(
     expected = (
         _FAILS_ONLY_IN_CAMOUFOX | _FAILS_IN_BOTH
         if browser_name == "camoufox"
-        else every_refusal - _FAILS_ONLY_IN_CAMOUFOX
+        else every_refusal - _FAILS_ONLY_IN_CAMOUFOX - _REFUSED_BY_LENGTH
     )
 
     # when
