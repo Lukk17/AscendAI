@@ -268,6 +268,24 @@ after the last of them. The later three add their own lines.
   records it.
 - `POST /api/v2/web/session/import` also refuses with `validation` two records whose plain values share a key of a
   unique index, and a record with no value in a store with a key path.
+- A `NaN`, `Infinity` or `-Infinity` anywhere in `POST /api/v2/web/session/import` answers `validation` and stores
+  nothing. Before, it reached Redis and ended the shared Playwright driver with every page it served on the next
+  replay. No session record holding such a number is stored any more, and one stored before reads as no record.
+  ADR-022 D11 records it.
+- `POST /api/v2/web/session/import` refuses with `validation` a cookie Chromium or Camoufox cannot restore, which
+  failed every browser tier: a name that is no RFC 6265 token, a value that is not cookie-octets, a name and value
+  above 4096 bytes, a domain with a port or a space, a path without a leading `/`, and an `expires` outside `-1` or
+  0 to 253402300799. It also refuses an origin with more than 5000000 UTF-16 code units of localStorage, under the
+  5242880 both browsers allow. A cookie value with a space, a comma or a character outside ASCII is refused too.
+  ADR-022 D12 records it.
+- `POST /api/v2/web/session/import` reads the in-line and unique index keys of an encoded value as Playwright parses
+  it, accepts a date only in the form `Date.toISOString` writes, compares dates by their moment, and refuses an
+  `autoIncrement` value that holds no valid key at its key path or cannot take its generated key. A key of 400 digits
+  answers `validation` instead of `500`.
+- After one IndexedDB restore failure a tier removes that IndexedDB from the stored login and keeps its cookies and
+  localStorage, so the next read makes one context instead of failing and retrying every time.
+- A NoVNC login poll counts the localStorage of a frame toward the live read budget and reads at most 16 origins, each
+  once, so a page with a huge localStorage or many site frames cannot make a poll grow.
 
 ## [0.0.15] - <release date>
 

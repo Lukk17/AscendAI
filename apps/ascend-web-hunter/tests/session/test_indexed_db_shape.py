@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from src.session.indexed_db_shape import restorable_storage_state, unrestorable_records
+from src.session.indexed_db_shape import iso_date_milliseconds, restorable_storage_state, unrestorable_records
 
 _ORIGIN = "https://app.example.com"
 _DATE = "2026-11-26T08:00:00.000Z"
@@ -129,6 +129,125 @@ _LEFT_OUT: list[Any] = [
         [{"value": {"id": "k"}}],
         id="a-key-beside-a-key-path",
     ),
+    pytest.param(
+        _store(
+            [
+                {"value": {"id": 1, "email": "a"}},
+                {"valueEncoded": {"o": [{"k": "id", "v": 2}, {"k": "email", "v": "a"}], "id": 1}},
+            ],
+            key_path="id",
+            indexes=[_unique("by_email", key_path="email")],
+        ),
+        [{"value": {"id": 1, "email": "a"}}],
+        id="a-second-record-of-one-unique-index-key-in-an-encoded-value",
+    ),
+    pytest.param(
+        _store(
+            [
+                {
+                    "valueEncoded": {
+                        "o": [{"k": "id", "v": 1}, {"k": "tags", "v": {"a": ["x"], "id": 2}}],
+                        "id": 1,
+                    }
+                },
+                {
+                    "valueEncoded": {
+                        "o": [{"k": "id", "v": 2}, {"k": "tags", "v": {"a": ["x"], "id": 2}}],
+                        "id": 1,
+                    }
+                },
+            ],
+            key_path="id",
+            indexes=[{"name": "by_tag", "keyPath": "tags", "multiEntry": True, "unique": True}],
+        ),
+        [{"valueEncoded": {"o": [{"k": "id", "v": 1}, {"k": "tags", "v": {"a": ["x"], "id": 2}}], "id": 1}}],
+        id="a-second-record-of-one-unique-multi-entry-item-in-an-encoded-value",
+    ),
+    pytest.param(
+        _store([{"valueEncoded": {"o": [], "id": 1}}, {"value": {"id": "k"}}], key_path="id"),
+        [{"value": {"id": "k"}}],
+        id="an-encoded-value-without-its-in-line-key",
+    ),
+    pytest.param(
+        _store([{"value": {"id": None}}, {"value": {"id": 7}}], key_path="id", auto_increment=True),
+        [{"value": {"id": 7}}],
+        id="an-auto-increment-in-line-key-that-is-no-valid-key",
+    ),
+    pytest.param(
+        _store(
+            [{"valueEncoded": {"o": [{"k": "id", "v": {"v": "undefined"}}], "id": 1}}, {"value": {"id": 7}}],
+            key_path="id",
+            auto_increment=True,
+        ),
+        [{"value": {"id": 7}}],
+        id="an-auto-increment-in-line-key-that-is-undefined",
+    ),
+    pytest.param(
+        _store([{"value": "abc"}, {"value": {"id": 7}}], key_path="id", auto_increment=True),
+        [{"value": {"id": 7}}],
+        id="an-auto-increment-value-its-generated-key-cannot-be-written-into",
+    ),
+    pytest.param(
+        _store([{"value": {"a": 1}}, {"value": {"id": 7}}], key_path="a.id", auto_increment=True),
+        [{"value": {"id": 7}}],
+        id="an-auto-increment-value-whose-key-path-runs-through-a-number",
+    ),
+    pytest.param(
+        _store(
+            [
+                {"keyEncoded": {"d": None}, "value": 1},
+                {"keyEncoded": {"d": "1970-01-01T00:00:00.000Z"}, "value": 2},
+            ]
+        ),
+        [{"keyEncoded": {"d": None}, "value": 1}],
+        id="two-date-keys-of-one-moment",
+    ),
+    pytest.param(
+        _store([{"keyEncoded": {"d": "2026-11-26T08:00:00Z"}, "value": 1}, {"key": "k", "value": 2}]),
+        [{"key": "k", "value": 2}],
+        id="a-date-key-not-in-the-form-to-iso-string-writes",
+    ),
+    pytest.param(
+        _store([{"key": 10**400, "value": 1}, {"key": "k", "value": 2}]),
+        [{"key": "k", "value": 2}],
+        id="a-number-key-too-large-for-a-double",
+    ),
+    pytest.param(
+        _store(
+            [
+                {
+                    "valueEncoded": {
+                        "o": [{"k": "__proto__", "v": {"o": [{"k": "id", "v": 1}], "id": 2}}],
+                        "id": 1,
+                    }
+                },
+                {"value": {"id": 2}},
+            ],
+            key_path="id",
+        ),
+        [{"value": {"id": 2}}],
+        id="an-encoded-in-line-key-only-under-proto",
+    ),
+    pytest.param(
+        _store([{"value": [1, 2]}, {"value": ["a", "b"]}, {"value": "c"}], key_path="length"),
+        [{"value": [1, 2]}, {"value": "c"}],
+        id="two-arrays-of-one-length-under-the-length-key-path",
+    ),
+    pytest.param(
+        _store([{"value": 5}, {"value": "ab"}], key_path="length"),
+        [{"value": "ab"}],
+        id="a-number-has-no-length-in-line-key",
+    ),
+    pytest.param(
+        _store([{"value": {"a": 1, "b": True}}, {"value": {"a": 1, "b": 2}}], key_path_array=["a", "b"]),
+        [{"value": {"a": 1, "b": 2}}],
+        id="a-compound-in-line-key-with-a-part-that-is-no-key",
+    ),
+    pytest.param(
+        _store([{"value": "abc"}, {"value": {"id": 7}}], key_path="a.id", auto_increment=True),
+        [{"value": {"id": 7}}],
+        id="an-auto-increment-string-value-under-a-key-path-of-two-steps",
+    ),
 ]
 
 
@@ -177,19 +296,30 @@ _KEPT: list[Any] = [
         id="a-unique-multi-entry-index-counts-the-items-of-one-record-once",
     ),
     pytest.param(
-        _store(
-            [
-                {"value": {"id": 1, "email": "a"}},
-                {"valueEncoded": {"o": [{"k": "id", "v": 2}, {"k": "email", "v": "a"}], "id": 1}},
-            ],
-            key_path="id",
-            indexes=[_unique("by_email", key_path="email")],
-        ),
-        id="a-unique-index-break-through-an-encoded-value-is-left-to-the-replay",
+        _store([{"value": {"a": 1}}, {"value": {"id": 2}}], key_path="id", auto_increment=True),
+        id="an-auto-increment-key-path-store-writes-its-key-into-an-object-value",
     ),
     pytest.param(
-        _store([{"value": "abc"}], key_path="id", auto_increment=True),
-        id="an-auto-increment-key-path-store-value-without-its-key-is-left-to-the-replay",
+        _store([{"valueEncoded": {"o": [{"k": "id", "v": {"d": _DATE}}], "id": 1}}], key_path="id"),
+        id="an-encoded-value-holding-its-in-line-key",
+    ),
+    pytest.param(
+        _store([{"value": "abc"}, {"value": "de"}], key_path="length"),
+        id="the-length-of-a-string-value-is-its-in-line-key",
+    ),
+    pytest.param(
+        _store(
+            [
+                {
+                    "valueEncoded": {
+                        "o": [{"k": "id", "v": {"e": {"n": "Error", "m": "m", "s": "Error: m"}}}],
+                        "id": 1,
+                    }
+                }
+            ],
+            key_path="id.message",
+        ),
+        id="a-key-path-into-an-object-the-rules-do-not-read-is-left-to-the-replay",
     ),
 ]
 
@@ -275,3 +405,46 @@ def test_the_reasons_name_the_position_of_each_record_in_restore_order() -> None
         (1, "a store with no key path and no autoIncrement needs a key or keyEncoded in every record"),
         (2, "must not hold two records of one key"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "milliseconds"),
+    [
+        pytest.param("1970-01-01T00:00:00.000Z", 0, id="the-start-of-1970"),
+        pytest.param("2024-02-29T12:34:56.789Z", 1_709_210_096_789, id="a-leap-day"),
+        pytest.param(
+            "2000-02-29T00:00:00.000Z", 951_782_400_000, id="a-leap-day-of-a-century-divisible-by-400"
+        ),
+        pytest.param("0000-01-01T00:00:00.000Z", -62_167_219_200_000, id="the-first-plain-year"),
+        pytest.param("+275760-09-13T00:00:00.000Z", 8_640_000_000_000_000, id="the-last-moment-a-date-holds"),
+        pytest.param(
+            "-271821-04-20T00:00:00.000Z", -8_640_000_000_000_000, id="the-first-moment-a-date-holds"
+        ),
+    ],
+)
+def test_a_date_text_to_iso_string_writes_is_read_as_milliseconds_since_1970(
+    text: str, milliseconds: int
+) -> None:
+    # when / then
+    assert iso_date_milliseconds(text) == milliseconds
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("2026-11-26T08:00:00Z", id="no-milliseconds"),
+        pytest.param("+002026-11-26T08:00:00.000Z", id="six-digits-for-a-plain-year"),
+        pytest.param("-000000-01-01T00:00:00.000Z", id="minus-year-zero"),
+        pytest.param("2026-13-01T00:00:00.000Z", id="month-13"),
+        pytest.param("2026-02-29T00:00:00.000Z", id="february-29-of-a-common-year"),
+        pytest.param("1900-02-29T00:00:00.000Z", id="february-29-of-a-century-not-divisible-by-400"),
+        pytest.param("2026-04-31T00:00:00.000Z", id="april-31"),
+        pytest.param("2026-11-26T24:00:00.000Z", id="hour-24"),
+        pytest.param("2026-11-26T08:60:00.000Z", id="minute-60"),
+        pytest.param("2026-11-26T08:00:60.000Z", id="second-60"),
+        pytest.param("+275760-09-13T00:00:00.001Z", id="after-the-last-moment-a-date-holds"),
+    ],
+)
+def test_a_text_to_iso_string_never_writes_is_no_date(text: str) -> None:
+    # when / then
+    assert iso_date_milliseconds(text) is None

@@ -1,8 +1,9 @@
 """A read replays the stored cookies and localStorage when Playwright cannot restore the stored IndexedDB.
 
-The stored IndexedDB repeats one key of a unique index through a valueEncoded value, which no save or
-import rule reads, so Playwright's restore fails it. Each Chromium tier reads a local page that echoes
-the Cookie header and writes the stored localStorage value into the page.
+The stored IndexedDB keys its store by the `href` of a URL object, a property the object only inherits,
+which no save or import rule reads, so Playwright's restore fails it. Each Chromium tier reads a local
+page that echoes the Cookie header and writes the stored localStorage value into the page. After that
+failure the stored login has no IndexedDB, so the next read makes one context.
 Not part of the unit gate: excluded through `--ignore=tests/integration` in
 `pyproject.toml`, run alone as `python -m pytest tests/integration -q --no-cov`.
 """
@@ -20,6 +21,7 @@ from src.reader.strategies.base_strategy import BaseStrategy
 from src.reader.strategies.crawlee_strategy import CrawleeStrategy
 from src.reader.strategies.patchright_strategy import PatchrightStrategy
 from src.reader.strategies.playwright_strategy import PlaywrightStrategy
+from src.session.replay_context import new_replay_context
 from src.validator.url_validator import url_validator
 
 pytestmark = pytest.mark.filterwarnings("ignore:Implicitly cleaning up:ResourceWarning")
@@ -70,17 +72,8 @@ def local_site(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cookie_manager, "_memory_store", {})
 
 
-def _encoded_account(account_id: int, email: str) -> dict[str, Any]:
-    return {
-        "valueEncoded": {
-            "o": [
-                {"k": "id", "v": account_id},
-                {"k": "email", "v": email},
-                {"k": "seen", "v": {"d": "2026-11-26T08:00:00.000Z"}},
-            ],
-            "id": 1,
-        }
-    }
+def _encoded_account(address: str) -> dict[str, Any]:
+    return {"valueEncoded": {"o": [{"k": "id", "v": {"u": address}}], "id": 1}}
 
 
 def _stored_session(origin: str) -> dict[str, Any]:
@@ -109,19 +102,9 @@ def _stored_session(origin: str) -> dict[str, Any]:
                             {
                                 "name": "accounts",
                                 "autoIncrement": False,
-                                "keyPath": "id",
-                                "records": [
-                                    _encoded_account(1, "reader@example.com"),
-                                    _encoded_account(2, "reader@example.com"),
-                                ],
-                                "indexes": [
-                                    {
-                                        "name": "by_email",
-                                        "keyPath": "email",
-                                        "multiEntry": False,
-                                        "unique": True,
-                                    }
-                                ],
+                                "keyPath": "id.href",
+                                "records": [_encoded_account(f"{origin}/account")],
+                                "indexes": [],
                             }
                         ],
                     }
@@ -141,20 +124,12 @@ def _stored_session(origin: str) -> dict[str, Any]:
         pytest.param(lambda: CrawleeStrategy(url_validator), id="5-crawlee_adaptive"),
     ],
 )
-async def test_a_read_goes_on_with_the_stored_cookies_and_local_storage_when_a_unique_index_breaks(
+async def test_a_read_goes_on_with_the_stored_cookies_and_local_storage_when_indexed_db_fails(
     web_server: str, tier: Callable[[], BaseStrategy]
 ) -> None:
     # given
     url = f"{web_server}{_PAGE_PATH}"
-    await cookie_manager.save_storage_state(
-        url,
-        _stored_session(web_server),
-        _STORED_AGENT,
-        None,
-        PRODUCED_BY_NOVNC,
-        replaces_login=True,
-        browser_family=BrowserFamily.CHROMIUM,
-    )
+    await _store_session(url, web_server)
 
     # when
     page = str(await tier().get_html(url))
@@ -162,3 +137,47 @@ async def test_a_read_goes_on_with_the_stored_cookies_and_local_storage_when_a_u
     # then
     assert "cookie session=signed-in" in page
     assert "stored-token" in page
+
+
+async def _store_session(url: str, origin: str) -> None:
+    await cookie_manager.save_storage_state(
+        url,
+        _stored_session(origin),
+        _STORED_AGENT,
+        None,
+        PRODUCED_BY_NOVNC,
+        replaces_login=True,
+        browser_family=BrowserFamily.CHROMIUM,
+    )
+
+
+async def test_the_first_failed_restore_removes_the_stored_indexed_db_so_the_next_read_makes_one_context(
+    web_server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    url = f"{web_server}{_PAGE_PATH}"
+    await _store_session(url, web_server)
+    made: list[bool] = []
+
+    async def counting(new_context: Callable[..., Any], *args: Any, **options: Any) -> Any:
+        async def counted(**context_options: Any) -> Any:
+            made.append(True)
+            return await new_context(**context_options)
+
+        return await new_replay_context(counted, *args, **options)
+
+    monkeypatch.setattr("src.reader.strategies.playwright_strategy.new_replay_context", counting)
+    tier = PlaywrightStrategy(lambda: _STORED_AGENT, url_validator)
+
+    # when
+    first = str(await tier.get_html(url))
+    contexts_of_the_first_read = len(made)
+    stored = await cookie_manager.get_storage_state(url)
+    second = str(await tier.get_html(url))
+
+    # then
+    assert (contexts_of_the_first_read, len(made) - contexts_of_the_first_read) == (2, 1)
+    assert stored is not None
+    assert [origin.get("indexedDB") for origin in stored["origins"]] == [None]
+    assert stored["origins"][0]["localStorage"] == [{"name": "auth_token", "value": "stored-token"}]
+    assert all("cookie session=signed-in" in page and "stored-token" in page for page in (first, second))

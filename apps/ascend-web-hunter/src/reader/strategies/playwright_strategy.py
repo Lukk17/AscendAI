@@ -99,7 +99,9 @@ class PlaywrightStrategy(BaseStrategy):
         if proxy is not None:
             kwargs["proxy"] = browser_tunnel.chained_proxy(proxy)
 
-        context = await new_replay_context(browser.new_context, url, replay.storage_state, **kwargs)
+        context = await new_replay_context(
+            browser.new_context, url, self.profile, replay.storage_state, **kwargs
+        )
 
         return TierContext(context, user_agent)
 

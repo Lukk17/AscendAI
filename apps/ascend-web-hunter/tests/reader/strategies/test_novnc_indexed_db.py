@@ -16,8 +16,10 @@ from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies import novnc_strategy
 from src.reader.strategies.novnc_strategy import (
+    _LIVE_STORAGE_MAX_ORIGINS_PER_POLL,
     _RESOLVED_OUTCOME,
     _FlowProgress,
+    _live_site_storage,
     _merged_live_databases,
     _poll_once,
     _retrieve_outcome,
@@ -374,7 +376,7 @@ async def test_a_frame_read_without_indexed_db_keeps_the_indexed_db_last_read() 
     save.assert_not_awaited()
 
 
-async def test_indexed_db_is_read_once_per_origin_with_the_bounds_and_the_firebase_exclusions() -> None:
+async def test_each_origin_is_read_once_per_poll_from_its_first_readable_frame_with_the_bounds() -> None:
     # given
     first = _frame(f"{_ORIGIN}/a", None)
     second = _frame(f"{_ORIGIN}/b", _live_read())
@@ -387,8 +389,9 @@ async def test_indexed_db_is_read_once_per_origin_with_the_bounds_and_the_fireba
     await _poll_once(page, _responses(), context, _flow(_SIGNIN_URL, "login"), _FlowProgress(_SITE))
 
     # then
-    options = [frame.evaluate.await_args.args[1] for frame in (first, second, third, other_origin)]
-    assert [option["readIndexedDb"] for option in options] == [True, True, False, True]
+    third.evaluate.assert_not_awaited()
+    options = [frame.evaluate.await_args.args[1] for frame in (first, second, other_origin)]
+    assert options[0] == options[1] == options[2]
     assert options[0]["excludedNames"] == sorted(NON_LOGIN_INDEXED_DB_NAMES)
     assert options[0]["excludedPrefixes"] == ["firestore/"]
     assert (options[0]["maxRecords"], options[0]["maxChars"]) == (500, 262_144)
@@ -592,3 +595,49 @@ def test_a_read_that_ends_after_the_poll_moved_on_has_its_failure_retrieved(
 
     # then
     assert read.exception.call_count == retrieved
+
+
+async def test_a_poll_reads_at_most_the_origin_cap_and_the_next_origins_wait() -> None:
+    # given one frame on each of more site origins than one poll reads
+    origins = [f"https://s{index}.shop-site.com" for index in range(_LIVE_STORAGE_MAX_ORIGINS_PER_POLL + 2)]
+    frames = [_frame(f"{origin}/widget", {**_live_read(), "origin": origin}) for origin in origins]
+    page = _page(_HOME_URL, _ARTICLE, frames=frames)
+    context = _context(page, AsyncMock(return_value=_signed_out_state()))
+
+    # when
+    read = await _live_site_storage(context, _flow(_HOME_URL, "login"), _SITE, {})
+
+    # then
+    assert [stored["origin"] for stored in read] == origins[:_LIVE_STORAGE_MAX_ORIGINS_PER_POLL]
+    assert all(frame.evaluate.await_count == 0 for frame in frames[_LIVE_STORAGE_MAX_ORIGINS_PER_POLL:])
+
+
+async def test_an_unreadable_frame_takes_a_place_under_the_origin_cap() -> None:
+    # given the cap filled with origins whose frames cannot be read
+    origins = [f"https://s{index}.shop-site.com" for index in range(_LIVE_STORAGE_MAX_ORIGINS_PER_POLL + 1)]
+    frames = [_frame(f"{origin}/widget", None) for origin in origins]
+    page = _page(_HOME_URL, _ARTICLE, frames=frames)
+    context = _context(page, AsyncMock(return_value=_signed_out_state()))
+
+    # when
+    read = await _live_site_storage(context, _flow(_HOME_URL, "login"), _SITE, {})
+
+    # then
+    assert read == []
+    assert frames[-1].evaluate.await_count == 0
+
+
+async def test_a_live_read_whose_local_storage_spends_the_budget_keeps_the_local_storage_last_read() -> None:
+    # given
+    whole = _signed_out_state()
+    whole["origins"][0]["localStorage"] = [{"name": "token", "value": "whole-read"}]
+    frame = _frame(_HOME_URL, {"origin": _ORIGIN, "localStorage": None})
+    page = _page(_HOME_URL, _LOGIN_FORM, frames=[frame])
+    context = _context(page, AsyncMock(return_value=whole))
+    progress = _FlowProgress(site=_SITE)
+
+    # when
+    await _poll_once(page, _responses(), context, _flow(_HOME_URL, "login"), progress)
+
+    # then
+    assert progress.site_storage[_ORIGIN] == [{"name": "token", "value": "whole-read"}]

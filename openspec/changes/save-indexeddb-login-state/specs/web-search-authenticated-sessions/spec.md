@@ -160,7 +160,7 @@ A `keyEncoded` or `valueEncoded` SHALL be a value in the format of the serialize
 
 ### Requirement: A live IndexedDB read has one budget per origin
 
-One live read of an origin in a NoVNC login window SHALL spend at most 1048576 characters over all its databases, names counted, read at most 64 databases of at most 64 stores, and skip any database or store name above 256 characters. The read SHALL stop once its budget is spent, and a database it did not reach SHALL be judged as last read. An origin SHALL NOT be read again while its last read still runs in the page.
+One live read of an origin in a NoVNC login window SHALL spend at most 1048576 characters over its localStorage first and then its databases, names counted, read at most 64 databases of 64 stores, and skip a name above 256 characters. What it did not reach SHALL be judged as last read. One poll SHALL read each origin once and at most 16 origins, and not read an origin whose last read still runs in the page.
 
 #### Scenario: A thousand databases and a ten megabyte name
 
@@ -172,6 +172,17 @@ One live read of an origin in a NoVNC login window SHALL spend at most 1048576 c
 
 - **WHEN** a frame holds eight databases of 200000 characters each
 - **THEN** the read stops before the eighth and stays within its budget
+
+#### Scenario: A localStorage above the budget
+
+- **WHEN** a frame of the site holds 1048577 characters of localStorage
+- **THEN** the read returns neither its localStorage nor its IndexedDB
+- **AND** the localStorage of the origin is judged as last read
+
+#### Scenario: More site origins than one poll reads
+
+- **WHEN** the window shows frames of 18 origins of the site
+- **THEN** one poll reads the first 16 of them
 
 ### Requirement: A saved session holds only IndexedDB records Playwright can restore
 
@@ -185,7 +196,7 @@ Every save of a session, a NoVNC capture, a tier capture and an import alike, SH
 
 ### Requirement: The import refuses a record that breaks a unique index or has no value
 
-In a store with a key path, every record SHALL carry a `value` or a `valueEncoded`. Two records of one store SHALL NOT share a key of a unique index read from their plain `value`, each item of an array counting once for a `multiEntry` index. A key that only a `valueEncoded` holds is not read. A break SHALL answer `400 validation` and store nothing.
+In a store with a key path, every record SHALL carry a `value` or a `valueEncoded`. Two records of one store SHALL NOT share a key of a unique index, read from the plain `value` or from the `valueEncoded` as Playwright parses it, each item of an array counting once for a `multiEntry` index. A break SHALL answer `400 validation` and store nothing.
 
 #### Scenario: Two records of one unique index key
 
@@ -193,15 +204,70 @@ In a store with a key path, every record SHALL carry a `value` or a `valueEncode
 - **THEN** the answer is `400` with code `validation`
 - **AND** the stored record is unchanged
 
+#### Scenario: A unique index key repeated inside encoded values
+
+- **WHEN** two records carry `valueEncoded` objects that both hold the `uid` `u`
+- **THEN** the answer is `400` with code `validation`
+
+### Requirement: The import reads the keys of an encoded value as Playwright parses it
+
+A key SHALL be read from a `valueEncoded` object or array as Playwright parses it. A date SHALL be in the exact form `Date.toISOString` writes, or `null`, and dates SHALL compare as milliseconds since 1970. A number too large for a double SHALL be no key. In an `autoIncrement` store a value SHALL NOT hold a value at its key path that is no key, and SHALL take its generated key. A break SHALL answer `400 validation`.
+
+#### Scenario: An encoded value without its in-line key
+
+- **WHEN** a store has the `keyPath` `fbase_key` and no `autoIncrement`, and a record holds only `{"valueEncoded": {"o": [], "id": 1}}`
+- **THEN** the answer is `400` with code `validation`
+
+#### Scenario: Two date keys of one moment
+
+- **WHEN** two records carry the `keyEncoded` dates `null` and `1970-01-01T00:00:00.000Z`
+- **THEN** the answer is `400` with code `validation`
+
+#### Scenario: A key of 400 digits
+
+- **WHEN** a record carries a `key` of 400 digits
+- **THEN** the answer is `400` with code `validation`, never `500`
+
+### Requirement: The import refuses a number that is not finite
+
+An imported storage state SHALL NOT hold `NaN`, `Infinity` or `-Infinity` anywhere, in a cookie, a key, a value or an encoded field, nested or not. Such a body SHALL answer `400 validation` and store nothing. No session record holding such a number SHALL be stored, and one read back from Redis SHALL count as no record, because Playwright's driver ends with every page it serves when it receives one.
+
+#### Scenario: A cookie expiry of NaN
+
+- **WHEN** the raw import body holds `"expires": NaN`
+- **THEN** the answer is `400` with code `validation`
+- **AND** the stored record is unchanged
+
+### Requirement: The import refuses a cookie or localStorage the browsers cannot restore
+
+A cookie name SHALL be an RFC 6265 token and its value cookie-octets, optionally in double quotes, together at most 4096 bytes of UTF-8. Its domain SHALL be a host name with an optional leading dot, its path SHALL start with `/` with no control character or `;`, and `expires` SHALL be `-1` or 0 to 253402300799. An origin SHALL hold at most 5000000 UTF-16 code units of localStorage. A break SHALL answer `400 validation`.
+
+#### Scenario: A cookie value with a line break
+
+- **WHEN** an imported cookie value holds a carriage return and a line feed
+- **THEN** the answer is `400` with code `validation`
+- **AND** the stored record is unchanged
+
+#### Scenario: An origin over the localStorage limit
+
+- **WHEN** an imported origin holds 5000001 UTF-16 code units of localStorage names and values
+- **THEN** the answer is `400` with code `validation`
+
+#### Scenario: The limit stays under the browser quota
+
+- **WHEN** a real Chromium and a real Camoufox restore an origin of 5000000 code units of localStorage
+- **THEN** both contexts open, under the 5242880 code units both browsers allow per origin
+
 ### Requirement: A replay goes on without an IndexedDB Playwright cannot restore
 
-Every tier that replays a stored session SHALL make its browser context through one helper. When Playwright answers that it cannot restore the IndexedDB, the helper SHALL restore once more with the same cookies and localStorage and no IndexedDB, and log one warning with the site and the error type name. Any other failure SHALL be raised without a retry.
+Every tier that replays a stored session SHALL make its browser context through one helper. When Playwright answers that it cannot restore the IndexedDB, the helper SHALL remove that IndexedDB from the stored login of the profile, keep its cookies and localStorage, restore once more without it, and log one warning each for the removal and the retry with no value. Any other failure SHALL be raised without a retry.
 
-#### Scenario: A stored unique index break no rule reads
+#### Scenario: A stored IndexedDB no rule reads
 
-- **WHEN** the stored IndexedDB repeats a key of a unique index through a `valueEncoded` and a Chromium tier reads a page of the site
+- **WHEN** the stored IndexedDB keys its store by the `href` of a URL object, which the object only inherits, and a Chromium tier reads a page of the site
 - **THEN** the read succeeds and the page request carries the stored cookies
 - **AND** the page sees the stored localStorage
+- **AND** the next read makes one context
 
 #### Scenario: Another context failure
 
@@ -247,7 +313,7 @@ A database the Firebase JavaScript SDK keeps that holds no login SHALL NOT count
 
 ### Requirement: Stored session is replayed into every fetch tier
 
-Every fetch tier that can carry a session SHALL load the stored session for the target domain/profile and inject it before fetching: curl_cffi via request cookies, Playwright, Patchright, Camoufox, the NoVNC window and the browser download step via `new_context(storage_state=...)`, and Crawlee via `set_storage_state` on the context of its page before the navigation. Both restore the cookies, the localStorage and the IndexedDB. A tier MUST NOT start an anonymous context when a session exists for the target.
+Every fetch tier that can carry a session SHALL load the stored session for the target domain/profile and inject it before fetching: curl_cffi via request cookies, Playwright, Patchright, Camoufox, the NoVNC window and the browser download step via `new_context(storage_state=...)`, and Crawlee via `set_storage_state` before its navigation, with cookies, localStorage and IndexedDB. A tier MUST NOT start an anonymous context when a session exists for the target.
 
 #### Scenario: Authenticated headless read after login
 

@@ -115,7 +115,7 @@ async def _download_context(browser: Browser, url: str, profile: str | None) -> 
         "proxy": browser_tunnel.download_proxy(proxy_provider.for_playwright()),
     }
 
-    return await new_replay_context(browser.new_context, url, replay.storage_state, **options)
+    return await new_replay_context(browser.new_context, url, profile, replay.storage_state, **options)
 
 
 async def _start(page: Page, url: str, refused: list[str], deadline: float) -> Download:

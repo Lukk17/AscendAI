@@ -11,7 +11,7 @@ import binascii
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from enum import Enum
 from typing import Any, Final, TypeGuard
 from urllib.parse import urlsplit
 
@@ -40,6 +40,29 @@ _SINGLE_TAGS: Final[frozenset[str]] = frozenset({"v", "d", "u", "bi", "e", "r", 
 _TYPED_ARRAY_FIELDS: Final[frozenset[str]] = frozenset({"b", "k"})
 _BUFFER_FIELDS: Final[frozenset[str]] = frozenset({"b"})
 _ORIGIN_EMPTY_ENDINGS: Final[tuple[str, ...]] = ("?", "#", ":")
+_PROTOTYPE_NAME: Final[str] = "__proto__"
+_LENGTH_STEP: Final[str] = "length"
+_UTF_16: Final[str] = "utf-16-le"
+_KEEP_LONE_SURROGATES: Final[str] = "surrogatepass"
+_ISO_DATE: Final[re.Pattern[str]] = re.compile(
+    r"([+-][0-9]{6}|[0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})Z"
+)
+_PLAIN_YEAR_DIGITS: Final[int] = 4
+_LAST_PLAIN_YEAR: Final[int] = 9999
+_NEGATIVE_ZERO_YEAR: Final[str] = "-000000"
+_MONTHS: Final[int] = 12
+_FEBRUARY: Final[int] = 2
+_LEAP_FEBRUARY_DAYS: Final[int] = 29
+_MONTH_DAYS: Final[tuple[int, ...]] = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+_HOURS: Final[int] = 24
+_MINUTES: Final[int] = 60
+_SECONDS: Final[int] = 60
+_SECONDS_PER_HOUR: Final[int] = 3600
+_SECONDS_PER_MINUTE: Final[int] = 60
+_MILLISECONDS: Final[int] = 1000
+_DAYS_PER_ERA: Final[int] = 146_097
+_DAYS_FROM_YEAR_ZERO_TO_1970: Final[int] = 719_468
+_MAX_DATE_MILLISECONDS: Final[int] = 8_640_000_000_000_000
 
 
 def is_web_origin(origin: str) -> bool:
@@ -126,7 +149,7 @@ def _is_single_tag(tag: str, content: object) -> bool:
         case "v":
             return content in _SPECIAL_VALUES
         case "d":
-            return isinstance(content, str)
+            return _is_date_text(content)
         case "bi":
             return isinstance(content, str) and _BIG_INTEGER.fullmatch(content) is not None
         case "u":
@@ -172,11 +195,17 @@ def is_serialized_value(value: object) -> bool:
 
 
 def plain_key_identity(key: object) -> KeyIdentity | None:
-    """The identity of a plain `key`, None when it is no number, string or array of those."""
+    """The identity of a plain `key`, None when it is no number, string or array of those.
+
+    A number too large for a double is no key.
+    """
     if isinstance(key, bool):
         return None
     if isinstance(key, int | float):
-        return ("number", float(key))
+        try:
+            return ("number", float(key))
+        except OverflowError:
+            return None
     if isinstance(key, str):
         return ("string", key)
     if isinstance(key, list):
@@ -189,69 +218,204 @@ def plain_key_identity(key: object) -> KeyIdentity | None:
     return None
 
 
-def _is_date(text: str) -> bool:
-    try:
-        datetime.fromisoformat(text)
-    except ValueError:
-        return False
+def iso_date_milliseconds(text: str) -> int | None:
+    """The milliseconds since 1970 of *text* when it is exactly what `Date.toISOString` writes, else None."""
+    match = _ISO_DATE.fullmatch(text)
+    if match is None:
+        return None
+    year_text, month, day, hour, minute, second, millisecond = match.groups()
+    year = int(year_text)
+    four_digits = len(year_text) == _PLAIN_YEAR_DIGITS
+    if four_digits != (0 <= year <= _LAST_PLAIN_YEAR) or year_text == _NEGATIVE_ZERO_YEAR:
+        return None
+    if not 1 <= int(month) <= _MONTHS or not 1 <= int(day) <= _days_in_month(year, int(month)):
+        return None
+    if int(hour) >= _HOURS or int(minute) >= _MINUTES or int(second) >= _SECONDS:
+        return None
+    hours = _days_since_1970(year, int(month), int(day)) * _HOURS + int(hour)
+    seconds = hours * _SECONDS_PER_HOUR + int(minute) * _SECONDS_PER_MINUTE + int(second)
+    milliseconds = seconds * _MILLISECONDS + int(millisecond)
 
-    return True
+    return milliseconds if abs(milliseconds) <= _MAX_DATE_MILLISECONDS else None
+
+
+def _days_in_month(year: int, month: int) -> int:
+    if month == _FEBRUARY:
+        return _LEAP_FEBRUARY_DAYS if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) else 28
+
+    return _MONTH_DAYS[month - 1]
+
+
+def _days_since_1970(year: int, month: int, day: int) -> int:
+    shifted = year - (month <= _FEBRUARY)
+    era = shifted // 400
+    year_of_era = shifted - era * 400
+    day_of_year = (153 * (month + (-3 if month > _FEBRUARY else 9)) + 2) // 5 + day - 1
+    day_of_era = year_of_era * 365 + year_of_era // 4 - year_of_era // 100 + day_of_year
+
+    return era * _DAYS_PER_ERA + day_of_era - _DAYS_FROM_YEAR_ZERO_TO_1970
+
+
+def _is_date_text(content: object) -> bool:
+    return content is None or (isinstance(content, str) and iso_date_milliseconds(content) is not None)
+
+
+@dataclass(frozen=True, slots=True)
+class _Leaf:
+    """A value that is neither a plain object nor an array: its key identity, None when it is no key."""
+
+    identity: KeyIdentity | None
+    primitive: bool
+
+
+_Node = dict[str, "_Node"] | list["_Node"] | _Leaf
+
+
+class _Outcome(Enum):
+    MISSING = "missing"
+    UNKNOWN = "unknown"
+
+
+def _plain_leaf(value: object) -> _Leaf:
+    return _Leaf(plain_key_identity(value), primitive=True)
+
+
+def _plain_node(value: object) -> _Node:
+    if isinstance(value, dict):
+        return {str(name): _plain_node(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_plain_node(item) for item in value]
+
+    return _plain_leaf(value)
+
+
+def _encoded_node(encoded: object, refs: dict[int, _Node]) -> _Node:
+    """*encoded* as Playwright's `parseEvaluationResultValue` reads it, for its keys only."""
+    match encoded:
+        case {"v": str(special)}:
+            number = _SPECIAL_KEY_NUMBERS.get(special)
+            return _Leaf(None if number is None else ("number", number), primitive=True)
+        case {"d": content}:
+            milliseconds = 0 if content is None else iso_date_milliseconds(str(content))
+            return _Leaf(None if milliseconds is None else ("date", milliseconds), primitive=False)
+        case {"ta": {"b": str(data)}} | {"ab": {"b": str(data)}}:
+            return _Leaf(("binary", base64.b64decode(data)), primitive=False)
+        case {"bi": _}:
+            return _Leaf(None, primitive=True)
+        case {"a": list(items), "id": int(identifier)}:
+            array: list[_Node] = []
+            refs[identifier] = array
+            array.extend(_encoded_node(item, refs) for item in items)
+            return array
+        case {"o": list(entries), "id": int(identifier)}:
+            fields: dict[str, _Node] = {}
+            refs[identifier] = fields
+            for entry in entries:
+                if entry["k"] != _PROTOTYPE_NAME:
+                    fields[entry["k"]] = _encoded_node(entry["v"], refs)
+            return fields
+        case {"ref": int(identifier)}:
+            return refs.get(identifier, _Leaf(None, primitive=True))
+        case dict():
+            return _Leaf(None, primitive=False)
+
+    return _plain_leaf(encoded)
+
+
+def _node_key(node: _Node, visiting: frozenset[int] = frozenset()) -> KeyIdentity | None:
+    if isinstance(node, _Leaf):
+        return node.identity
+    if isinstance(node, dict) or id(node) in visiting:
+        return None
+    items = [_node_key(item, visiting | {id(node)}) for item in node]
+    if any(item is None for item in items):
+        return None
+
+    return ("array", *items)
 
 
 def encoded_key_identity(encoded: object) -> KeyIdentity | None:
     """The identity of a `keyEncoded`, None when it is no serialized value or decodes to no valid key."""
     if not is_serialized_value(encoded):
         return None
-    if not isinstance(encoded, dict):
-        return plain_key_identity(encoded)
-    match encoded:
-        case {"v": special} if special in _SPECIAL_KEY_NUMBERS:
-            return ("number", _SPECIAL_KEY_NUMBERS[str(special)])
-        case {"d": str(text)} if _is_date(text):
-            return ("date", text)
-        case {"ta": {"b": str(data)}} | {"ab": {"b": str(data)}}:
-            return ("binary", data)
-        case {"a": list(items)}:
-            identities = [encoded_key_identity(item) for item in items]
-            if any(identity is None for identity in identities):
-                return None
 
-            return ("array", *identities)
+    return _node_key(_encoded_node(encoded, {}))
+
+
+def _length(node: _Node) -> _Leaf | None:
+    if isinstance(node, list):
+        return _Leaf(("number", float(len(node))), primitive=True)
+    match node:
+        case _Leaf(identity=("string", str(text))):
+            return _Leaf(
+                ("number", float(len(text.encode(_UTF_16, _KEEP_LONE_SURROGATES)) // 2)), primitive=True
+            )
 
     return None
 
 
-def _value_at(value: object, key_path: str) -> object:
-    found = value
+def _evaluated(node: _Node, key_path: str) -> _Node | _Outcome:
+    """What evaluating *key_path* on *node* yields, as the IndexedDB specification evaluates it."""
+    found = node
     for step in key_path.split(_KEY_PATH_STEP_SEPARATOR) if key_path else []:
-        if not isinstance(found, dict) or step not in found:
-            return None
-        found = found[step]
+        length = _length(found) if step == _LENGTH_STEP else None
+        if length is not None:
+            found = length
+        elif isinstance(found, dict):
+            if step not in found:
+                return _Outcome.MISSING
+            found = found[step]
+        elif isinstance(found, list) or found.primitive:
+            return _Outcome.MISSING
+        else:
+            return _Outcome.UNKNOWN
 
     return found
 
 
-def in_line_key_identity(value: object, key_path: str | Sequence[str]) -> KeyIdentity | None:
-    """The identity of the key a plain *value* holds at *key_path*, None when it holds no plain key there."""
+def _key_at(node: _Node, key_path: str | Sequence[str]) -> KeyIdentity | _Outcome | None:
+    """The key *node* holds at *key_path*, None when it holds a value there that is no key."""
     if not isinstance(key_path, str):
-        parts = [in_line_key_identity(value, path) for path in key_path]
+        parts = [_key_at(node, path) for path in key_path]
+        for outcome in (_Outcome.MISSING, _Outcome.UNKNOWN):
+            if outcome in parts:
+                return outcome
         if any(part is None for part in parts):
             return None
 
         return ("array", *parts)
+    found = _evaluated(node, key_path)
 
-    return plain_key_identity(_value_at(value, key_path))
+    return found if isinstance(found, _Outcome) else _node_key(found)
 
 
-def _index_keys(value: object, key_path: str | Sequence[str], multi_entry: bool) -> frozenset[KeyIdentity]:
-    found = _value_at(value, key_path) if isinstance(key_path, str) else None
+def _takes_a_generated_key(node: _Node, key_path: str) -> bool:
+    """False only when a generated key surely cannot be written into *node* at *key_path*."""
+    *parents, _ = key_path.split(_KEY_PATH_STEP_SEPARATOR)
+    found = node
+    for step in parents:
+        if isinstance(found, _Leaf) and found.primitive:
+            return False
+        if not isinstance(found, dict) or step not in found:
+            return True
+        found = found[step]
+
+    return not (isinstance(found, _Leaf) and found.primitive)
+
+
+def _index_keys(
+    node: _Node | None, key_path: str | Sequence[str], multi_entry: bool
+) -> frozenset[KeyIdentity]:
+    if node is None:
+        return frozenset()
+    found = _evaluated(node, key_path) if isinstance(key_path, str) else None
     if multi_entry and isinstance(found, list):
-        items = (plain_key_identity(item) for item in found)
+        items = (_node_key(item) for item in found)
 
         return frozenset(item for item in items if item is not None)
-    key = in_line_key_identity(value, key_path)
+    key = _key_at(node, key_path)
 
-    return frozenset() if key is None else frozenset({key})
+    return frozenset({key}) if isinstance(key, tuple) else frozenset()
 
 
 def _key_path_of(shape: Mapping[str, Any]) -> str | list[str] | None:
@@ -287,15 +451,46 @@ _KEY_MISSING: Final[str] = (
 _IN_LINE_KEY_MISSING: Final[str] = (
     "a store with a key path and no autoIncrement needs a valid key in every value"
 )
+_IN_LINE_KEY_INVALID: Final[str] = "a value must hold no value at its key path that is no valid key"
+_GENERATED_KEY_REFUSED: Final[str] = (
+    "an autoIncrement store with a key path needs a value its generated key can be written into"
+)
 _KEY_REPEATED: Final[str] = "must not hold two records of one key"
 _UNIQUE_KEY_REPEATED: Final[str] = "must not hold two records of one key of a unique index"
+
+
+def _value_node(record: Mapping[str, Any]) -> _Node | None:
+    """The value Playwright adds for *record*: its value, else its parsed valueEncoded, None for neither."""
+    value, value_encoded = record.get("value"), record.get("valueEncoded")
+    if value is not None:
+        return _plain_node(value)
+
+    return None if value_encoded is None else _encoded_node(value_encoded, {})
+
+
+def _in_line_key(
+    node: _Node, key_path: str | list[str], auto_increment: bool
+) -> tuple[KeyIdentity | None, str | None]:
+    key = _key_at(node, key_path)
+    if isinstance(key, tuple):
+        return key, None
+    if key is _Outcome.UNKNOWN:
+        return None, None
+    if not auto_increment:
+        return None, _IN_LINE_KEY_MISSING
+    if key is None:
+        return None, _IN_LINE_KEY_INVALID
+    if isinstance(key_path, str) and not _takes_a_generated_key(node, key_path):
+        return None, _GENERATED_KEY_REFUSED
+
+    return None, None
 
 
 def _record_key(
     record: Mapping[str, Any], key_path: str | list[str] | None, auto_increment: bool
 ) -> tuple[KeyIdentity | None, str | None]:
     key, key_encoded = record.get("key"), record.get("keyEncoded")
-    value, value_encoded = record.get("value"), record.get("valueEncoded")
+    value_encoded = record.get("valueEncoded")
     if key is not None and plain_key_identity(key) is None:
         return None, _KEY_REFUSED
     if key_encoded is not None and encoded_key_identity(key_encoded) is None:
@@ -310,13 +505,11 @@ def _record_key(
         return (plain_key_identity(key) if key is not None else encoded_key_identity(key_encoded)), None
     if carries_key:
         return None, _KEY_BESIDE_A_KEY_PATH
-    if value is None and value_encoded is None:
+    node = _value_node(record)
+    if node is None:
         return None, _VALUE_MISSING
-    in_line = in_line_key_identity(value, key_path)
-    if in_line is None and value is not None and not auto_increment:
-        return None, _IN_LINE_KEY_MISSING
 
-    return in_line, None
+    return _in_line_key(node, key_path, auto_increment)
 
 
 def _unique_indexes(store: Mapping[str, Any]) -> list[_UniqueIndex]:
@@ -333,8 +526,8 @@ def _unique_indexes(store: Mapping[str, Any]) -> list[_UniqueIndex]:
 def unrestorable_records(store: Mapping[str, Any]) -> list[UnrestorableRecord]:
     """Each record of *store* Playwright 1.60 cannot add, in the order its restore adds them.
 
-    A record whose key, or plain value's key in a unique index, a record kept before it already holds is
-    refused, so the records left restore together. A unique index key held by a valueEncoded is not read.
+    A record whose key, or whose key in a unique index, a record kept before it already holds is refused,
+    so the records left restore together. The keys are read from the value or the parsed valueEncoded.
     """
     key_path = _key_path_of(store)
     auto_increment = store.get("autoIncrement") is True
@@ -345,13 +538,10 @@ def unrestorable_records(store: Mapping[str, Any]) -> list[UnrestorableRecord]:
     records: list[Mapping[str, Any]] = store.get("records") or []
     for position, record in enumerate(records):
         key, reason = _record_key(record, key_path, auto_increment)
-        value = record.get("value")
-        index_keys = [
-            _index_keys(value, index.key_path, index.multi_entry) if value is not None else frozenset()
-            for index in unique_indexes
-        ]
         if reason is None and key is not None and key in kept_keys:
             reason = _KEY_REPEATED
+        node = _value_node(record) if reason is None else None
+        index_keys = [_index_keys(node, index.key_path, index.multi_entry) for index in unique_indexes]
         if reason is None and any(
             keys & kept for keys, kept in zip(index_keys, kept_index_keys, strict=True)
         ):

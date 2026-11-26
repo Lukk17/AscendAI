@@ -289,3 +289,44 @@ async def test_a_live_read_stops_once_its_character_budget_is_spent(window: tupl
         sum(len(json.dumps(database)) for database in databases.values())
         <= _LIVE_INDEXED_DB_READ_BUDGET_CHARS + 1024
     )
+
+
+def _auth_read(read: list[dict[str, Any]]) -> dict[str, Any]:
+    return next(stored for stored in read if stored["origin"] == _AUTH_ORIGIN)
+
+
+async def _write_local_storage(frame: Any, chars: int) -> None:
+    await frame.evaluate("([chars]) => localStorage.setItem('k', 'x'.repeat(chars - 1))", [chars])
+
+
+async def test_a_local_storage_above_the_read_budget_is_not_read_live_and_no_indexed_db_either(
+    window: tuple[Any, Any, Any],
+) -> None:
+    # given
+    _, context, auth_frame = window
+    await _write(auth_frame, "accounts", None, [("k", "v")])
+    await _write_local_storage(auth_frame, _LIVE_INDEXED_DB_READ_BUDGET_CHARS + 1)
+
+    # when
+    stored = _auth_read(await _live_site_storage(context, _flow(), _SITE, {}))
+
+    # then
+    assert stored == {"origin": _AUTH_ORIGIN, "localStorage": None}
+
+
+async def test_the_local_storage_of_a_live_read_spends_its_character_budget_first(
+    window: tuple[Any, Any, Any],
+) -> None:
+    # given a localStorage under the budget that leaves too little of it for one database
+    _, context, auth_frame = window
+    await _write_local_storage(auth_frame, _LIVE_INDEXED_DB_READ_BUDGET_CHARS - _LARGE_VALUE_CHARS)
+    await _write(auth_frame, "large", None, [("k", "x" * _LARGE_VALUE_CHARS)])
+
+    # when
+    stored = _auth_read(await _live_site_storage(context, _flow(), _SITE, {}))
+
+    # then
+    assert (
+        len(stored["localStorage"][0]["value"]) == _LIVE_INDEXED_DB_READ_BUDGET_CHARS - _LARGE_VALUE_CHARS - 1
+    )
+    assert (stored["indexedDB"], stored["indexedDBComplete"]) == ([], False)

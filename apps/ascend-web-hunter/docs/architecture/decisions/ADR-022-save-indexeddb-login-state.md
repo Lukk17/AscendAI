@@ -6,7 +6,10 @@ Accepted, 2026-11-26. Change `save-indexeddb-login-state` (owner decision 142 of
 logged in wherever a real site keeps its login). Amended the same day after a security review of commit `d7a89e7`: the
 user agent rule of D7, the replay of D8, the IndexedDB import rules of D2 and the read budget of D1. Amended again
 the same day: every save keeps only what Playwright restores (D9), the unique index and missing value rules of D2,
-and a replay that goes on without an IndexedDB Playwright cannot restore (D10).
+and a replay that goes on without an IndexedDB Playwright cannot restore (D10). Amended a third time the same day
+after a security review of commit `20cea5e`: keys read from encoded values and exact dates in D2, the removal of an
+IndexedDB that failed in D10, the localStorage budget and the origin cap of D1, no number that is not finite (D11), and
+the cookie and localStorage rules of the import (D12).
 
 ## Context
 
@@ -97,6 +100,10 @@ every database it did not reach is then judged as last read, so a cap never make
 frame read that does not answer within `NOVNC_COOKIE_SYNC_POLL_SECONDS` is left running in the page, the poll keeps the
 storage it last read, and the origin is not read again until that read ends, so slow reads never pile up in the page.
 A late failure of such a read is taken by a done callback, so it is never reported as unretrieved.
+The localStorage of the frame spends the same budget first, its names and values counted. A localStorage that alone
+passes the budget is answered as `null`, no IndexedDB is read, and the poll keeps the localStorage last read for that
+origin. One poll reads each origin once, from its first readable frame, and at most `_LIVE_STORAGE_MAX_ORIGINS_PER_POLL`
+(16) origins, an unreadable frame taking its place, so an origin past the cap is judged as last read.
 
 The state the window saves is always a whole read. When the browser cannot serialize the IndexedDB, the window logs a
 warning and reads cookies and localStorage only, so an unreadable database never loses a login that worked before. A
@@ -154,8 +161,19 @@ A record Playwright's capture writes for a falsy key in a store with no key path
 because its own restore fails on that record too. Every other record shape the capture writes stays accepted. The
 record rules are one function, `unrestorable_records` in `src/session/indexed_db_shape.py`, which the store model
 calls with the first refusal as its detail and every save calls (D9). It reads the records in the order the restore
-adds them, so the record refused is the later of two. Not checked: a unique index key that only a `valueEncoded`
-holds, the in-line key of a `valueEncoded` value or of an `autoIncrement` store, and the pattern of a regular
+adds them, so the record refused is the later of two. The keys are read from the plain `value`, or from the
+`valueEncoded` as `parseEvaluationResultValue` builds it, objects, arrays and references included, with a key path
+step `length` reading the length of a string or an array. A date is accepted only in the exact form
+`Date.toISOString` writes, or `null`, which the serializer writes for an invalid date and the parser reads as 1970,
+and dates compare as milliseconds since 1970. A number too large for a double is no key, where it answered `500`
+before. In an `autoIncrement` store a value whose key path yields a value that is no key, and a value its generated
+key cannot be written into, are refused. Measured on 2026-11-26 in the installed Playwright Chromium, the restore fails
+each of these with `Unable to restore IndexedDB`: `Evaluating the object store's key path did not yield a value`,
+`yielded a value that is not a valid key`, `A generated key could not be inserted into the value`, `at least one key
+does not satisfy the uniqueness requirements` and `Key already exists in the object store`.
+`tests/integration/test_indexed_db_rules_in_chromium.py` checks every rule against that restore. Two rules are
+stricter than Playwright: a date not in the exact form, which Playwright parses, and the handle tag `{h}`. Not checked:
+a key path step into an object the rules do not model, such as a URL or an Error, and the pattern of a regular
 expression. D10 covers them.
 
 ### D3, an IndexedDB record of the site is login state
@@ -252,11 +270,45 @@ browser download step. Crawlee makes its context inside the library, so its pre-
 with `BrowserContext.set_storage_state` through `restore_replay`, the same helper. When the restore raises a
 Playwright or Patchright error holding `Unable to restore IndexedDB`, the text both drivers write in front of every
 IndexedDB restore failure, the helper restores once more with `without_indexed_db`, the same cookies and
-localStorage and no IndexedDB, and logs one warning with the site and the error type name. Any other error, and a
-second failure, is raised. Measured on 2026-11-26 in `tests/integration/test_replay_without_unrestorable_indexed_db.py`:
+localStorage and no IndexedDB, and logs one warning with the site and the error type name. Before that restore it
+calls `cookie_manager.forget_unrestorable_indexed_db` with the URL and profile of the tier, which removes from the
+stored login each origin's IndexedDB equal to the one that failed, keeps the cookies, the localStorage and every
+other field of the entry, and logs one warning with the site, the profile and the number of origins. An IndexedDB
+saved since that replay differs and is kept. The next read makes one context. Any other error, and a second failure,
+is raised. Measured on 2026-11-26 in `tests/integration/test_replay_without_unrestorable_indexed_db.py`:
 a stored unique index break held in `valueEncoded` values fails `4-playwright_stealth`, `4a-patchright` and
 `5-crawlee_adaptive` with `Unable to add key to index 'by_email'` without the helper, and with it each read returns
-the page with the stored cookie and the stored localStorage value.
+the page with the stored cookie and the stored localStorage value. Since the third amendment the save leaves that
+break out (D2), so the test stores a store keyed by the `href` of a URL object, a property the object only inherits,
+which no rule reads, and the first read of `4-playwright_stealth` makes two contexts and the next read one.
+
+### D11, no number that is not finite
+
+Starlette's `json.loads` accepts `NaN`, `Infinity` and `-Infinity`. Playwright for Python writes such a float as the
+bare token (`playwright/_impl/_transport.py`), and the Node driver's `JSON.parse` throws on it with no handler, so the
+driver process ends and every page it serves is closed. Measured on 2026-11-26 in
+`tests/integration/test_non_finite_number_kills_the_driver.py`: a cookie with `expires` NaN ends the driver with
+`SyntaxError: Unexpected token 'N'`, and another page of the same driver then answers `Connection closed while reading
+from the driver`. Every import model sets `allow_inf_nan=False`, which reaches every nested `JsonValue`, so the body
+answers `400 validation`. `_save_record` serializes with `json.dumps(..., allow_nan=False)` before Redis and before the
+memory store, so no path stores such a record and the save raises `ValueError`. `_load_record` reads Redis with a
+`parse_constant` that refuses the three tokens, so a record an earlier version stored counts as no record.
+
+### D12, the import refuses a cookie or localStorage the browsers cannot restore
+
+Measured on 2026-11-26 with Playwright 1.60 in Chromium and Camoufox 0.5.8. Chromium fails the whole context with
+`Protocol error (Storage.setCookies): Invalid cookie fields` for a value holding a line break, a tab, a delete
+character or `;`, a name holding `=` or `;`, a name and value above 4096 bytes of UTF-8, and a path without a leading
+`/` or with `;` or a line break. Camoufox fails it with `NS_ERROR` for a domain with a space. Playwright fails both for
+an `expires` other than `-1` or 0 to 253402300799. A cookie of more than 4096 bytes, an empty name and a value with a
+line break are dropped by Camoufox without an error, and Camoufox drops a cookie that expires more than 400 days
+ahead. `src/session/cookie_shape.py` holds the rules, by the decision of the owner a little stricter than the
+browsers: a name is an RFC 6265 token, a value is cookie-octets, optionally in double quotes, a domain is a host name
+with at most one leading dot and no port or space, a path starts with `/` and holds no control character and no `;`.
+Both browsers allow 5242880 UTF-16 code units of localStorage names and values per origin, counted over all its items,
+and fail the context with a quota error above it, separately for each origin of one site.
+`LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN` is 5000000, and `tests/integration/test_storage_state_limits_in_browsers.py`
+restores an origin at that limit and every accepted cookie in both browsers. The rules apply at import only.
 
 ## Consequences
 
@@ -285,8 +337,14 @@ the page with the stored cookie and the stored localStorage value.
   agent the page reports.
 - A saved login loses only the records Playwright cannot restore, and a falsy value in a store with no key path is
   restored as `undefined`, because Playwright's capture never wrote it.
-- A replay that falls back to D10 reads without any of its stored IndexedDB, so a login kept only there is not sent on
-  that read, and every read of the site logs the warning until a new save replaces the record.
+- A replay that falls back to D10 reads without any of its stored IndexedDB and removes it from the stored login, so a
+  login kept only there is lost and the site asks for a new login, and the failure is paid once.
+- The import refuses a cookie whose value holds a space, a comma, a backslash, an inner double quote or a character
+  outside ASCII, which both browsers restore.
+- The cookie rules of D12 run at import only. A cookie Camoufox captured that Chromium refuses, such as a value with a
+  tab, is saved and fails the Chromium tiers of that login.
+- An origin past the cap of 16 origins in one NoVNC poll, or whose localStorage passes the live budget, is judged as
+  last read until the next address change.
 - The Crawlee tier restores the stored session after its context is made and before its navigation, inside the
   navigation time limit of Crawlee.
 

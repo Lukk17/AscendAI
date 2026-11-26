@@ -63,9 +63,9 @@ def _stored_state() -> dict[str, Any]:
     }
 
 
-async def _store_login() -> None:
+async def _store_login(profile: str | None = None) -> None:
     await cookie_manager.save_storage_state(
-        _URL, _stored_state(), _STORED_AGENT, None, PRODUCED_BY_NOVNC, replaces_login=True
+        _URL, _stored_state(), _STORED_AGENT, profile, PRODUCED_BY_NOVNC, replaces_login=True
     )
 
 
@@ -192,7 +192,7 @@ async def test_the_crawlee_tier_keeps_its_drawn_fingerprint_without_a_stored_ses
     assert "extra_http_headers" not in options["browser_new_context_options"]
 
 
-def _novnc_flow() -> NoVNCFlow:
+def _novnc_flow(profile: str = "default") -> NoVNCFlow:
     window = rect_for_slot(
         0,
         settings.NOVNC_DISPLAY_SIZE,
@@ -202,9 +202,9 @@ def _novnc_flow() -> NoVNCFlow:
 
     return NoVNCFlow(
         flow_id="a7b8c9d0e1f2",
-        key=flow_key_for(_URL, "default"),
+        key=flow_key_for(_URL, profile),
         url=_URL,
-        profile="default",
+        profile=profile,
         intervention_type="login",
         window=window,
         vnc_url="http://vnc/vnc.html?autoconnect=true",
@@ -232,7 +232,7 @@ async def _novnc_context_options() -> dict[str, Any]:
     return options
 
 
-async def _run_novnc_window(new_context: AsyncMock) -> MagicMock:
+async def _run_novnc_window(new_context: AsyncMock, profile: str = "default") -> MagicMock:
     from src.reader.strategies import novnc_strategy
 
     browser = MagicMock()
@@ -249,7 +249,7 @@ async def _run_novnc_window(new_context: AsyncMock) -> MagicMock:
         patch("src.reader.strategies.novnc_strategy.proxy_provider.for_playwright", return_value=None),
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_TIMEOUT_SECONDS", 0),
     ):
-        await novnc_strategy._monitor_for_cookies(_novnc_flow())
+        await novnc_strategy._monitor_for_cookies(_novnc_flow(profile))
 
     return browser
 
@@ -428,35 +428,35 @@ def _browser_with(new_context: AsyncMock) -> MagicMock:
     return browser
 
 
-async def _playwright_opens(new_context: AsyncMock) -> None:
+async def _playwright_opens(new_context: AsyncMock, profile: str | None = None) -> None:
     with patch("src.reader.strategies.playwright_strategy.proxy_provider.for_playwright", return_value=None):
-        await PlaywrightStrategy(lambda: "Drawn/1", _validator())._create_stealth_context(
+        await PlaywrightStrategy(lambda: "Drawn/1", _validator(), profile=profile)._create_stealth_context(
             _browser_with(new_context), _URL
         )
 
 
-async def _patchright_opens(new_context: AsyncMock) -> None:
+async def _patchright_opens(new_context: AsyncMock, profile: str | None = None) -> None:
     with patch("src.reader.strategies.patchright_strategy.proxy_provider.for_playwright", return_value=None):
-        await PatchrightStrategy(lambda: "Drawn/1", _validator())._create_context(
+        await PatchrightStrategy(lambda: "Drawn/1", _validator(), profile=profile)._create_context(
             _browser_with(new_context), _URL
         )
 
 
-async def _camoufox_opens(new_context: AsyncMock) -> None:
+async def _camoufox_opens(new_context: AsyncMock, profile: str | None = None) -> None:
     with patch("src.reader.strategies.camoufox_strategy.AsyncNewContext", new=new_context):
-        await CamoufoxStrategy(_validator())._create_context(MagicMock(), _URL, None)
+        await CamoufoxStrategy(_validator(), profile=profile)._create_context(MagicMock(), _URL, None)
 
 
-async def _browser_download_opens(new_context: AsyncMock) -> None:
+async def _browser_download_opens(new_context: AsyncMock, profile: str | None = None) -> None:
     with patch("src.download.browser_download.browser_tunnel.download_proxy", return_value=None):
-        await browser_download._download_context(_browser_with(new_context), _URL, None)
+        await browser_download._download_context(_browser_with(new_context), _URL, profile)
 
 
-async def _novnc_opens(new_context: AsyncMock) -> None:
-    await _run_novnc_window(new_context)
+async def _novnc_opens(new_context: AsyncMock, profile: str | None = None) -> None:
+    await _run_novnc_window(new_context, profile or "default")
 
 
-async def _crawlee_restores(set_storage_state: AsyncMock) -> None:
+async def _crawlee_restores(set_storage_state: AsyncMock, profile: str | None = None) -> None:
     captured: dict[str, Any] = {}
     crawlee_context = MagicMock()
     crawlee_context.page.context.set_storage_state = set_storage_state
@@ -484,7 +484,7 @@ async def _crawlee_restores(set_storage_state: AsyncMock) -> None:
         patch("src.reader.strategies.crawlee_strategy.install_browser_guard", new=AsyncMock(return_value=[])),
         patch("src.reader.strategies.crawlee_strategy.guard_page_goto"),
     ):
-        await CrawleeStrategy(_validator()).get_html(_URL)
+        await CrawleeStrategy(_validator(), profile=profile).get_html(_URL)
 
 
 _TIER_REPLAYS: list[Any] = [
@@ -526,3 +526,36 @@ async def test_every_tier_replays_only_once_when_its_context_fails_for_another_r
 
     # then
     assert _replayed_states(attempt) == [_stored_state()]
+
+
+@pytest.mark.parametrize(("replays", "error_type"), _TIER_REPLAYS)
+async def test_every_tier_removes_the_indexed_db_that_failed_from_the_stored_login_of_its_profile(
+    replays: Callable[..., Awaitable[None]], error_type: type[Exception]
+) -> None:
+    # given
+    await _store_login("work")
+    await _store_login()
+    attempt = AsyncMock(side_effect=[error_type(_RESTORE_FAILURE), _novnc_context()])
+
+    # when
+    await replays(attempt, profile="work")
+
+    # then
+    assert await cookie_manager.get_storage_state(_URL, "work") == _stored_state_without_indexed_db()
+    assert await cookie_manager.get_storage_state(_URL) == _stored_state()
+
+
+@pytest.mark.parametrize(("replays", "error_type"), _TIER_REPLAYS)
+async def test_every_tier_keeps_the_stored_indexed_db_when_its_context_fails_for_another_reason(
+    replays: Callable[..., Awaitable[None]], error_type: type[Exception]
+) -> None:
+    # given
+    await _store_login("work")
+    attempt = AsyncMock(side_effect=error_type(_OTHER_FAILURE))
+
+    # when
+    with suppress(error_type):
+        await replays(attempt, profile="work")
+
+    # then
+    assert await cookie_manager.get_storage_state(_URL, "work") == _stored_state()

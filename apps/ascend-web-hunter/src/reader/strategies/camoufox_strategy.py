@@ -102,6 +102,7 @@ class CamoufoxStrategy(BaseStrategy):
         return await new_replay_context(
             lambda **options: AsyncNewContext(browser, **options),
             url,
+            self.profile,
             replay.storage_state,
             proxy=chained,
             **context_kwargs,

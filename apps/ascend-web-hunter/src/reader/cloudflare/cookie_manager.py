@@ -4,7 +4,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import chain
-from typing import Any, TypeGuard
+from typing import Any, NoReturn, TypeGuard
 from urllib.parse import urlparse
 
 import redis.asyncio as redis
@@ -251,6 +251,31 @@ def _merge_storage_states(
         cookies.extend(waf_state.get("cookies", []))
 
     return {"cookies": cookies, "origins": origins}
+
+
+def _refuse_non_finite_number(constant: str) -> NoReturn:
+    raise ValueError(f"a stored session record holds the number {constant}")
+
+
+def _without_failed_indexed_db(
+    stored_state: dict[str, Any], replayed_state: dict[str, Any]
+) -> tuple[dict[str, Any], int]:
+    """*stored_state* without each IndexedDB *replayed_state* replayed, and how many origins lost one."""
+    replayed = {
+        origin.get("origin"): origin["indexedDB"]
+        for origin in replayed_state.get("origins", [])
+        if origin.get("indexedDB")
+    }
+    origins: list[dict[str, Any]] = []
+    removed = 0
+    for origin in stored_state.get("origins", []):
+        if origin.get("indexedDB") and replayed.get(origin.get("origin")) == origin["indexedDB"]:
+            origins.append({name: value for name, value in origin.items() if name != "indexedDB"})
+            removed += 1
+        else:
+            origins.append(origin)
+
+    return {**stored_state, "origins": origins}, removed
 
 
 def _cookie_identity(cookie: dict[str, Any]) -> tuple[str, str, str]:
@@ -729,6 +754,39 @@ class CookieManager:
         """Legacy: accept flat cookie dict and persist via save_flat_cookies."""
         await self.save_flat_cookies(url, cookies, user_agent, profile, produced_by)
 
+    async def forget_unrestorable_indexed_db(
+        self,
+        url: str,
+        profile: str | None,
+        replayed_state: dict[str, Any],
+    ) -> None:
+        """Remove from the stored login each origin's IndexedDB that *replayed_state* replayed and Playwright
+        could not restore, and keep its cookies and localStorage.
+
+        An IndexedDB saved since that replay differs from it and is kept.
+        """
+        domain = self.registrable_domain(url)
+        effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
+        record = await self._load_record(domain, effective_profile)
+        auth_entry = record.get("auth") if record else None
+        if record is None or not auth_entry:
+            return
+        stored_state, removed = _without_failed_indexed_db(
+            auth_entry.get("storage_state") or {}, replayed_state
+        )
+        if not removed:
+            return
+        await self._save_record(
+            domain, effective_profile, {**record, "auth": {**auth_entry, "storage_state": stored_state}}
+        )
+        logger.warning(
+            "[CookieManager] Removed the IndexedDB Playwright could not restore from the stored session "
+            "of %s (profile=%s), in %d origins",
+            domain,
+            effective_profile,
+            removed,
+        )
+
     async def clear_session(
         self,
         url: str,
@@ -773,7 +831,7 @@ class CookieManager:
                 raw = await self.redis_client.get(self._redis_key(domain, profile))
                 if raw:
                     REDIS_OPS_TOTAL.labels(op="get", result="hit").inc()
-                    loaded: dict[str, Any] = json.loads(raw)
+                    loaded: dict[str, Any] = json.loads(raw, parse_constant=_refuse_non_finite_number)
 
                     return loaded
                 REDIS_OPS_TOTAL.labels(op="get", result="miss").inc()
@@ -789,6 +847,11 @@ class CookieManager:
         profile: str,
         record: dict[str, Any],
     ) -> None:
+        """Store *record* in Redis, or in memory without Redis.
+
+        Raises:
+            ValueError: when *record* holds a number that is not finite, which is then stored nowhere.
+        """
         if not stored_sessions_allowed():
             logger.info(
                 "[CookieManager] Saved no session for %s: stored sessions serve the tenant default only",
@@ -796,11 +859,12 @@ class CookieManager:
             )
 
             return
+        serialized = json.dumps(record, allow_nan=False)
         if self.redis_client:
             try:
                 await self.redis_client.set(
                     self._redis_key(domain, profile),
-                    json.dumps(record),
+                    serialized,
                     ex=settings.SESSION_AUTH_TTL_SECONDS,
                 )
                 REDIS_OPS_TOTAL.labels(op="set", result="success").inc()

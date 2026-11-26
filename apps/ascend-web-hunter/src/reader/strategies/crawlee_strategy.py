@@ -231,6 +231,7 @@ class CrawleeStrategy(BaseStrategy):
                     lambda state: page_context.set_storage_state(cast("StorageState", state)),
                     replay.storage_state,
                     url,
+                    self.profile,
                 )
             result_container["refused_navigations"] = await install_browser_guard(
                 context.page.context, self.url_validator, family=BrowserFamily.CHROMIUM

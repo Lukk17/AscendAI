@@ -90,14 +90,23 @@ _LIVE_INDEXED_DB_MAX_STORES = 64
 
 _LIVE_INDEXED_DB_MAX_NAME_CHARS = 256
 
+_LIVE_STORAGE_MAX_ORIGINS_PER_POLL = 16
+
 _READ_FRAME_STORAGE = """async (options) => {
   let items;
+  let budget = options.maxReadChars;
   try {
     const storage = window.localStorage;
     items = [];
     for (let index = 0; index < storage.length; index += 1) {
       const name = storage.key(index);
-      items.push({name: name, value: storage.getItem(name)});
+      const value = storage.getItem(name);
+      budget -= name.length + (value === null ? 0 : value.length);
+      if (budget < 0) {
+        items = null;
+        break;
+      }
+      items.push({name: name, value: value});
     }
   } catch (error) {
     if (error.name === "SecurityError") {
@@ -106,7 +115,7 @@ _READ_FRAME_STORAGE = """async (options) => {
     throw error;
   }
   const state = {origin: location.origin, localStorage: items};
-  if (!options.readIndexedDb || !window.indexedDB || typeof indexedDB.databases !== "function") {
+  if (items === null || !window.indexedDB || typeof indexedDB.databases !== "function") {
     return state;
   }
   const settle = (request) => new Promise((resolve, reject) => {
@@ -217,7 +226,6 @@ _READ_FRAME_STORAGE = """async (options) => {
       && !options.excludedNames.includes(info.name)
       && !options.excludedPrefixes.some((prefix) => info.name.startsWith(prefix)));
     const read = [];
-    let budget = options.maxReadChars;
     let complete = true;
     for (const info of databases) {
       if (info.name.length > options.maxNameChars) {
@@ -448,13 +456,12 @@ async def _read_frame_storage(
     flow: NoVNCFlow,
     origin: str,
     pending_reads: dict[str, asyncio.Future[Any]],
-    *,
-    read_indexed_db: bool,
 ) -> dict[str, Any] | None:
-    """One frame read, left running in *pending_reads* under *origin* when it outlasts the poll interval."""
-    read = asyncio.ensure_future(
-        frame.evaluate(_READ_FRAME_STORAGE, {**_READ_FRAME_STORAGE_OPTIONS, "readIndexedDb": read_indexed_db})
-    )
+    """One frame read, left running in *pending_reads* under *origin* when it outlasts the poll interval.
+
+    Its localStorage is None when it alone spends the character budget of the read.
+    """
+    read = asyncio.ensure_future(frame.evaluate(_READ_FRAME_STORAGE, _READ_FRAME_STORAGE_OPTIONS))
     done, _ = await asyncio.wait({read}, timeout=settings.NOVNC_COOKIE_SYNC_POLL_SECONDS)
     if not done:
         pending_reads[origin] = read
@@ -490,29 +497,32 @@ def _frame_origin(address: str) -> str:
 async def _live_site_storage(
     context: Any, flow: NoVNCFlow, site: str, pending_reads: dict[str, asyncio.Future[Any]]
 ) -> list[dict[str, Any]]:
-    """The localStorage of every live frame on *site*, in every page of the window, popups included,
-    and the IndexedDB of the first readable frame of each origin.
+    """The localStorage and IndexedDB of the first readable live frame of each origin on *site*, in every
+    page of the window, popups included, for at most _LIVE_STORAGE_MAX_ORIGINS_PER_POLL origins.
 
     An origin whose last read still runs in the page is not read again until that read ends.
     """
     read: list[dict[str, Any]] = []
-    indexed_db_origins: set[str] = set()
+    tried: set[str] = set()
+    read_origins: set[str] = set()
     for page in context.pages:
         for frame in page.frames:
             if not belongs_to_site(frame.url, site):
                 continue
             origin = _frame_origin(frame.url)
+            if origin in read_origins or (
+                origin not in tried and len(tried) >= _LIVE_STORAGE_MAX_ORIGINS_PER_POLL
+            ):
+                continue
             pending = pending_reads.get(origin)
             if pending is not None and not pending.done():
                 continue
             pending_reads.pop(origin, None)
-            stored = await _read_frame_storage(
-                frame, flow, origin, pending_reads, read_indexed_db=origin not in indexed_db_origins
-            )
+            tried.add(origin)
+            stored = await _read_frame_storage(frame, flow, origin, pending_reads)
             if stored is None:
                 continue
-            if "indexedDB" in stored:
-                indexed_db_origins.add(origin)
+            read_origins.add(origin)
             read.append(stored)
 
     return read
@@ -540,7 +550,8 @@ async def _login_poll_state(
         progress.last_poll_address = address
     for stored in await _live_site_storage(context, flow, progress.site, progress.pending_reads):
         origin = str(stored["origin"])
-        progress.site_storage[origin] = stored["localStorage"]
+        if stored["localStorage"] is not None:
+            progress.site_storage[origin] = stored["localStorage"]
         if "indexedDB" in stored:
             progress.site_indexed_db[origin] = _merged_live_databases(
                 stored["indexedDB"],
@@ -968,7 +979,9 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
     proxy = proxy_provider.for_playwright()
     if proxy is not None:
         context_kwargs["proxy"] = browser_tunnel.chained_proxy(proxy)
-    context = await new_replay_context(browser.new_context, flow.url, replay.storage_state, **context_kwargs)
+    context = await new_replay_context(
+        browser.new_context, flow.url, flow.profile, replay.storage_state, **context_kwargs
+    )
     progress.refused_navigations = await install_browser_guard(
         context, shared_url_validator, family=BrowserFamily.CHROMIUM
     )

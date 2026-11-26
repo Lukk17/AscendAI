@@ -1,3 +1,4 @@
+import json
 import re
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -8,6 +9,7 @@ from httpx import AsyncClient
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT
+from src.session.cookie_shape import LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN
 from src.session.session_manager import SessionManager
 from tests.stored_cookie_values import cookie_values
 
@@ -1259,6 +1261,70 @@ _UNRESTORABLE: list[Any] = [
         "records",
         id="two-records-of-one-unique-key-path-array-key",
     ),
+    pytest.param(
+        _with_records(0, [{"valueEncoded": {"o": [], "id": 1}}]),
+        "records",
+        id="in-line-encoded-value-without-its-key",
+    ),
+    pytest.param(
+        _with_records(
+            0,
+            [
+                {"value": {"fbase_key": "a", "uid": "u"}},
+                {"valueEncoded": {"o": [{"k": "fbase_key", "v": "b"}, {"k": "uid", "v": "u"}], "id": 1}},
+            ],
+        ),
+        "records",
+        id="two-records-of-one-unique-index-key-through-an-encoded-value",
+    ),
+    pytest.param(
+        _with_records(
+            0,
+            [
+                {"valueEncoded": {"o": [{"k": "fbase_key", "v": "a"}, {"k": "uid", "v": "u"}], "id": 1}},
+                {"valueEncoded": {"o": [{"k": "fbase_key", "v": "b"}, {"k": "uid", "v": "u"}], "id": 1}},
+            ],
+        ),
+        "records",
+        id="two-encoded-values-of-one-unique-index-key",
+    ),
+    pytest.param(
+        _with_records(
+            1,
+            [
+                {"keyEncoded": {"d": None}, "value": 1},
+                {"keyEncoded": {"d": "1970-01-01T00:00:00.000Z"}, "value": 2},
+            ],
+        ),
+        "records",
+        id="two-date-keys-of-one-moment",
+    ),
+    pytest.param(
+        _with_records(1, [{"keyEncoded": {"d": "2026-01-01T00:00:00Z"}, "value": 1}]),
+        "keyEncoded",
+        id="date-key-of-the-moment-of-another-key-not-in-the-to-iso-string-form",
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"d": "2026-01-01"}}]),
+        "valueEncoded",
+        id="date-value-not-in-the-to-iso-string-form",
+    ),
+    pytest.param(_with_records(1, [{"key": 10**400, "value": 1}]), "key", id="key-of-400-digits"),
+    pytest.param(
+        _with_records(1, [{"key": ["k", 10**400], "value": 1}]), "key", id="array-key-holding-400-digits"
+    ),
+    pytest.param(
+        _with_store(
+            0, lambda store: store.update(autoIncrement=True, records=[{"value": {"fbase_key": None}}])
+        ),
+        "records",
+        id="auto-increment-in-line-key-that-is-no-valid-key",
+    ),
+    pytest.param(
+        _with_store(0, lambda store: store.update(autoIncrement=True, records=[{"value": "text"}])),
+        "records",
+        id="auto-increment-value-its-generated-key-cannot-be-written-into",
+    ),
 ]
 
 
@@ -1335,11 +1401,8 @@ _INDEX_SHAPES_PLAYWRIGHT_RESTORES: list[Any] = [
         id="unique-index-keys-that-differ",
     ),
     pytest.param(
-        [
-            {"value": {"fbase_key": "a", "uid": "u"}},
-            {"valueEncoded": {"o": [{"k": "fbase_key", "v": "b"}, {"k": "uid", "v": "u"}], "id": 1}},
-        ],
-        id="unique-index-key-repeated-by-an-encoded-value-left-to-the-replay",
+        [{"valueEncoded": {"o": [{"k": "fbase_key", "v": "a"}, {"k": "uid", "v": "u"}], "id": 1}}],
+        id="an-encoded-value-holding-its-in-line-key-and-a-unique-index-key",
     ),
 ]
 
@@ -1377,3 +1440,177 @@ async def test_import_accepts_an_origin_of_scheme_host_and_port(client: AsyncCli
 
     # then
     assert resp.status_code == 200
+
+
+def _raw_payload(origin: dict[str, Any] | None = None, **cookie: Any) -> str:
+    cookies = [{**_STORAGE["cookies"][0], **cookie}]
+    state = {"cookies": cookies, "origins": [] if origin is None else [origin]}
+
+    return json.dumps(_payload(storage_state=state))
+
+
+_NON_FINITE_NUMBERS: list[Any] = [
+    pytest.param(_raw_payload(expires=float("nan")), "expires", id="cookie-expires-nan"),
+    pytest.param(
+        _raw_payload(_with_records(1, [{"key": "k", "value": float("inf")}])), "value", id="value-infinity"
+    ),
+    pytest.param(
+        _raw_payload(_with_records(1, [{"key": "k", "value": {"nested": [1, float("nan")]}}])),
+        "value",
+        id="nested-value-nan",
+    ),
+    pytest.param(
+        _raw_payload(_with_records(1, [{"key": float("-inf"), "value": 1}])), "key", id="key-minus-infinity"
+    ),
+    pytest.param(
+        _raw_payload(_with_records(1, [{"keyEncoded": {"a": [1, float("inf")], "id": 1}, "value": 1}])),
+        "keyEncoded",
+        id="key-encoded-infinity",
+    ),
+    pytest.param(
+        _raw_payload(_with_records(1, [{"key": "k", "valueEncoded": float("nan")}])),
+        "valueEncoded",
+        id="value-encoded-nan",
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("body", "field"), _NON_FINITE_NUMBERS)
+async def test_import_refuses_a_number_that_is_not_finite_anywhere_in_the_body(
+    client: AsyncClient, body: str, field: str
+) -> None:
+    # given
+    from src.reader.cloudflare.cookie_manager import cookie_manager
+
+    await cookie_manager.save_storage_state(_URL, _STORED_LOGIN, _IMPORT_AGENT, "e2e", PRODUCED_BY_IMPORT)
+    before = await _stored_record()
+
+    # when
+    resp = await client.post(
+        "/api/v2/web/session/import", content=body, headers={"content-type": "application/json"}
+    )
+
+    # then
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "validation"
+    assert any(field in error["field"] for error in resp.json()["errors"])
+    assert await _stored_record() == before
+
+
+def _cookie_payload(**cookie: Any) -> dict[str, Any]:
+    return _payload(storage_state={"cookies": [{**_STORAGE["cookies"][0], **cookie}], "origins": []})
+
+
+_REFUSED_COOKIES: list[Any] = [
+    pytest.param({"value": "a\r\nSet-Cookie: b=c"}, "value", id="value-with-a-line-break"),
+    pytest.param({"value": "a;b"}, "value", id="value-with-a-semicolon"),
+    pytest.param({"value": "a\tb"}, "value", id="value-with-a-tab"),
+    pytest.param({"value": "a b"}, "value", id="value-with-a-space"),
+    pytest.param({"value": 'a"b'}, "value", id="value-with-a-quote-inside"),
+    pytest.param({"value": "zażółć"}, "value", id="value-not-ascii"),
+    pytest.param({"name": ""}, "name", id="empty-name"),
+    pytest.param({"name": "a=b"}, "name", id="name-with-an-equals-sign"),
+    pytest.param({"name": "a b"}, "name", id="name-with-a-space"),
+    pytest.param({"domain": "www.example.net:443"}, "domain", id="domain-with-a-port"),
+    pytest.param({"domain": "www example.net"}, "domain", id="domain-with-a-space"),
+    pytest.param({"domain": "..example.net"}, "domain", id="domain-with-two-leading-dots"),
+    pytest.param({"domain": ""}, "domain", id="empty-domain"),
+    pytest.param({"path": "account"}, "path", id="path-without-a-leading-slash"),
+    pytest.param({"path": ""}, "path", id="empty-path"),
+    pytest.param({"path": "/a;b"}, "path", id="path-with-a-semicolon"),
+    pytest.param({"path": "/a\r\nb"}, "path", id="path-with-a-line-break"),
+    pytest.param({"expires": -5}, "expires", id="expires-below-minus-one"),
+    pytest.param({"expires": 253_402_300_800}, "expires", id="expires-after-the-year-9999"),
+    pytest.param({"name": "n", "value": "x" * 4096}, "value", id="name-and-value-over-4096-bytes"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("cookie", "field"), _REFUSED_COOKIES)
+async def test_import_refuses_a_cookie_chromium_or_camoufox_cannot_restore(
+    client: AsyncClient, cookie: dict[str, Any], field: str
+) -> None:
+    # when / then
+    await _refused_import_keeps_the_stored_record(client, _cookie_payload(**cookie), field)
+
+
+_ACCEPTED_COOKIES: list[Any] = [
+    pytest.param({"value": '"quoted"'}, id="value-in-double-quotes"),
+    pytest.param({"value": ""}, id="empty-value"),
+    pytest.param({"value": "a=b/c+d"}, id="value-with-equals-slash-and-plus"),
+    pytest.param({"domain": "www.example.net"}, id="domain-without-a-leading-dot"),
+    pytest.param({"domain": "a_b.example.net"}, id="domain-with-an-underscore"),
+    pytest.param({"path": "/a b"}, id="path-with-a-space"),
+    pytest.param({"expires": 0}, id="expires-zero"),
+    pytest.param({"expires": 1_893_456_000.5}, id="expires-with-a-fraction"),
+    pytest.param({"expires": 253_402_300_799}, id="expires-at-the-end-of-the-year-9999"),
+    pytest.param({"name": "n", "value": "x" * 4095}, id="name-and-value-of-4096-bytes"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cookie", _ACCEPTED_COOKIES)
+async def test_import_accepts_a_cookie_both_browsers_restore(
+    client: AsyncClient, cookie: dict[str, Any]
+) -> None:
+    # when
+    with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):
+        resp = await client.post("/api/v2/web/session/import", json=_cookie_payload(**cookie))
+
+    # then
+    assert resp.status_code == 200
+    record = await _stored_record()
+    assert record is not None
+    stored = record["auth"]["storage_state"]["cookies"]
+    assert [(item["name"], item["value"], item["domain"]) for item in stored] == [
+        (
+            cookie.get("name", "sessionid"),
+            cookie.get("value", "canary-auth-1"),
+            cookie.get("domain", ".example.net"),
+        )
+    ]
+
+
+def _local_storage_origin(*items: tuple[str, str]) -> dict[str, Any]:
+    return {
+        "origin": "https://www.example.net",
+        "localStorage": [{"name": name, "value": value} for name, value in items],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "origin",
+    [
+        _local_storage_origin(("k", "x" * LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN)),
+        _local_storage_origin(
+            ("a", "x" * (LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN // 2)),
+            ("b", "x" * (LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN // 2)),
+        ),
+        _local_storage_origin(("k", "\U0001f600" * (LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN // 2))),
+    ],
+    ids=["one-item-over-the-limit", "two-items-over-the-limit-together", "characters-of-two-utf-16-units"],
+)
+async def test_import_refuses_an_origin_over_the_local_storage_limit(
+    client: AsyncClient, origin: dict[str, Any]
+) -> None:
+    # given
+    payload = _payload(storage_state={"cookies": _STORAGE["cookies"], "origins": [origin]})
+
+    # when / then
+    await _refused_import_keeps_the_stored_record(client, payload, "localStorage")
+
+
+@pytest.mark.asyncio
+async def test_import_accepts_an_origin_at_the_local_storage_limit(client: AsyncClient) -> None:
+    # given
+    origin = _local_storage_origin(("k", "x" * (LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN - 1)))
+
+    # when
+    with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):
+        resp, mock_save = await _import_origin(client, origin)
+
+    # then
+    assert resp.status_code == 200
+    assert mock_save.call_args.args[1]["origins"] == [origin]

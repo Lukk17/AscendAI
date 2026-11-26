@@ -35,6 +35,18 @@ from src.reader.cloudflare.cookie_manager import (
 from src.reader.novnc.flow_registry import flow_shape, novnc_flow_registry
 from src.reader.web_reader import OutputFormat, TierName, WebReader
 from src.search.search_client import SearxngClient
+from src.session.cookie_shape import (
+    COOKIE_MAX_EXPIRES_SECONDS,
+    COOKIE_MAX_NAME_AND_VALUE_BYTES,
+    LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN,
+    fits_cookie_size,
+    is_cookie_domain,
+    is_cookie_expiry,
+    is_cookie_name,
+    is_cookie_path,
+    is_cookie_value,
+    local_storage_units,
+)
 from src.session.indexed_db_shape import (
     MAX_INDEXED_DB_VERSION,
     encoded_key_identity,
@@ -105,21 +117,67 @@ class SessionClearRequest(BaseModel):
     profile: Profile | None = None
 
 
-class PlaywrightCookie(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+def _require_cookie_name(name: str) -> str:
+    if not is_cookie_name(name):
+        raise ValueError("must be an RFC 6265 token: visible ASCII with no separator, at least one character")
 
-    name: str
-    value: str
-    domain: str
-    path: str = "/"
-    expires: float = -1
+    return name
+
+
+def _require_cookie_value(value: str) -> str:
+    if not is_cookie_value(value):
+        raise ValueError("must be RFC 6265 cookie-octets, optionally inside double quotes")
+
+    return value
+
+
+def _require_cookie_domain(domain: str) -> str:
+    if not is_cookie_domain(domain):
+        raise ValueError("must be a host name, optionally after one leading dot, with no port and no space")
+
+    return domain
+
+
+def _require_cookie_path(path: str) -> str:
+    if not is_cookie_path(path):
+        raise ValueError("must start with / and hold no control character and no semicolon")
+
+    return path
+
+
+def _require_cookie_expiry(expires: float) -> float:
+    if not is_cookie_expiry(expires):
+        raise ValueError(f"must be -1 or seconds since 1970 from 0 to {COOKIE_MAX_EXPIRES_SECONDS:.0f}")
+
+    return expires
+
+
+class PlaywrightCookie(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, allow_inf_nan=False)
+
+    name: Annotated[str, AfterValidator(_require_cookie_name)]
+    value: Annotated[str, AfterValidator(_require_cookie_value)]
+    domain: Annotated[str, AfterValidator(_require_cookie_domain)]
+    path: Annotated[str, AfterValidator(_require_cookie_path)] = "/"
+    expires: Annotated[float, AfterValidator(_require_cookie_expiry)] = -1
     http_only: bool = Field(default=False, alias="httpOnly")
     secure: bool = False
     same_site: Literal["Strict", "Lax", "None"] = Field(default="Lax", alias="sameSite")
 
+    @field_validator("value")
+    @classmethod
+    def _require_cookie_size(cls, value: str, info: ValidationInfo) -> str:
+        name = info.data.get("name")
+        if name is not None and not fits_cookie_size(name, value):
+            raise ValueError(
+                f"must take at most {COOKIE_MAX_NAME_AND_VALUE_BYTES} bytes of UTF-8 with the name"
+            )
+
+        return value
+
 
 class PlaywrightLocalStorageItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, allow_inf_nan=False)
 
     name: str
     value: str
@@ -197,7 +255,7 @@ type _OmittableEncodedValue = Annotated[
 
 
 class PlaywrightIndexedDbRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, allow_inf_nan=False)
 
     key: Annotated[JsonValue, AfterValidator(_require_plain_key)] = None
     key_encoded: _OmittableEncodedKey = Field(default=None, alias="keyEncoded")
@@ -206,7 +264,7 @@ class PlaywrightIndexedDbRecord(BaseModel):
 
 
 class PlaywrightIndexedDbIndex(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, allow_inf_nan=False)
 
     name: str
     key_path: _OmittableKeyPath = Field(default=None, alias="keyPath")
@@ -224,7 +282,7 @@ class PlaywrightIndexedDbIndex(BaseModel):
 
 
 class PlaywrightIndexedDbStore(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, allow_inf_nan=False)
 
     name: str
     auto_increment: bool = Field(alias="autoIncrement")
@@ -282,7 +340,7 @@ class PlaywrightIndexedDbStore(BaseModel):
 
 
 class PlaywrightIndexedDb(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     name: str
     version: int = Field(ge=1, le=MAX_INDEXED_DB_VERSION)
@@ -297,11 +355,27 @@ class PlaywrightIndexedDb(BaseModel):
 
 
 class PlaywrightOrigin(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, allow_inf_nan=False)
 
     origin: Annotated[str, AfterValidator(_require_web_origin)]
     local_storage: list[PlaywrightLocalStorageItem] = Field(default_factory=list, alias="localStorage")
     indexed_db: list[PlaywrightIndexedDb] | None = Field(default=None, alias="indexedDB")
+
+    @field_validator("local_storage")
+    @classmethod
+    def _refuse_local_storage_over_the_quota(
+        cls, items: list[PlaywrightLocalStorageItem]
+    ) -> list[PlaywrightLocalStorageItem]:
+        if (
+            local_storage_units((item.name, item.value) for item in items)
+            > LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN
+        ):
+            raise ValueError(
+                f"must hold at most {LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN} UTF-16 code units of names "
+                "and values together"
+            )
+
+        return items
 
     @field_validator("indexed_db")
     @classmethod
@@ -322,7 +396,7 @@ class PlaywrightOrigin(BaseModel):
 
 
 class PlaywrightStorageState(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     cookies: list[PlaywrightCookie] = Field(default_factory=list)
     origins: list[PlaywrightOrigin] = Field(default_factory=list)
@@ -339,7 +413,7 @@ def _require_browser_agent(user_agent: str | None) -> str | None:
 
 
 class SessionImportRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     url: SessionHttpUrl
     profile: Profile | None = None
