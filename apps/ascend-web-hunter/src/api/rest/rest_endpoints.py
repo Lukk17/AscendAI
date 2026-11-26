@@ -15,6 +15,7 @@ from pydantic import (
     JsonValue,
     ValidationInfo,
     field_validator,
+    model_validator,
 )
 
 from src.api.exceptions import (
@@ -39,6 +40,7 @@ from src.session.cookie_shape import (
     COOKIE_MAX_EXPIRES_SECONDS,
     COOKIE_MAX_NAME_AND_VALUE_BYTES,
     LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN,
+    fits_cookie_prefix,
     fits_cookie_size,
     is_cookie_domain,
     is_cookie_expiry,
@@ -119,14 +121,14 @@ class SessionClearRequest(BaseModel):
 
 def _require_cookie_name(name: str) -> str:
     if not is_cookie_name(name):
-        raise ValueError("must be an RFC 6265 token: visible ASCII with no separator, at least one character")
+        raise ValueError("must hold no control character, no ; and no =, and start and end with no space")
 
     return name
 
 
 def _require_cookie_value(value: str) -> str:
     if not is_cookie_value(value):
-        raise ValueError("must be RFC 6265 cookie-octets, optionally inside double quotes")
+        raise ValueError("must hold no control character and no ;, and start and end with no space")
 
     return value
 
@@ -140,7 +142,7 @@ def _require_cookie_domain(domain: str) -> str:
 
 def _require_cookie_path(path: str) -> str:
     if not is_cookie_path(path):
-        raise ValueError("must start with / and hold no control character and no semicolon")
+        raise ValueError("must start with /, hold no NUL, line break or ;, and end with no space or tab")
 
     return path
 
@@ -174,6 +176,23 @@ class PlaywrightCookie(BaseModel):
             )
 
         return value
+
+    @model_validator(mode="after")
+    def _require_cookie_prefix(self) -> "PlaywrightCookie":
+        if not fits_cookie_prefix(
+            self.name,
+            self.value,
+            domain=self.domain,
+            path=self.path,
+            secure=self.secure,
+            http_only=self.http_only,
+        ):
+            raise ValueError(
+                "a cookie needs a name or a value, a nameless value must not start with a prefix, "
+                "and a __Secure-, __Http- or __Host- name must have the attributes its prefix needs"
+            )
+
+        return self
 
 
 class PlaywrightLocalStorageItem(BaseModel):

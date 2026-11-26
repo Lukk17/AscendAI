@@ -12,6 +12,7 @@ import redis.asyncio as redis
 from src.config.config import settings
 from src.observability.metrics import REDIS_OPS_TOTAL
 from src.reader.browser_guard import BrowserFamily
+from src.session.cookie_shape import is_restorable_cookie
 from src.session.indexed_db_shape import restorable_storage_state
 from src.session.site import registrable_site
 from src.session.stored_cookies import StoredCookies
@@ -515,7 +516,8 @@ class CookieManager:
         `PRODUCED_BY_*` constants). `browser_family` names the browser that ran
         with *user_agent*, and without it the agent string is classified. A
         *user_agent* that does not fit in one header line is not stored, and
-        neither is an IndexedDB record Playwright cannot restore. An
+        neither is a cookie Chromium or Camoufox cannot restore or an IndexedDB
+        record Playwright cannot restore. An
         import or login-seed producer marks the auth entry a login. A capture that
         drops an auth cookie of a valid stored login keeps that login, unless
         `replaces_login` says a new login was completed. The saved auth entry is
@@ -532,7 +534,19 @@ class CookieManager:
                 effective_profile,
                 restorable.trimmed_databases,
             )
-        auth_state, waf_state = _split_storage_state(restorable.storage_state)
+        cookies = restorable.storage_state.get("cookies") or []
+        restorable_cookies = [cookie for cookie in cookies if is_restorable_cookie(cookie)]
+        if len(restorable_cookies) < len(cookies):
+            logger.warning(
+                "[CookieManager] Saved the session of %s (profile=%s) without the cookies Chromium or "
+                "Camoufox cannot restore, %d cookies",
+                domain,
+                effective_profile,
+                len(cookies) - len(restorable_cookies),
+            )
+        auth_state, waf_state = _split_storage_state(
+            {**restorable.storage_state, "cookies": restorable_cookies}
+        )
         stored_agent = user_agent if is_sendable_user_agent(user_agent) else None
         if user_agent is not None and stored_agent is None:
             logger.warning(

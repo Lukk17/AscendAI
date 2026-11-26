@@ -11,6 +11,7 @@ contention impossible) and writes only its own session key.
 import asyncio
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlparse
 
 import pytest
 
@@ -54,7 +55,12 @@ def _factory(page_url: str, cookie_name: str) -> Any:
     context.route = AsyncMock()
     context.route_web_socket = None
     context.storage_state = AsyncMock(
-        return_value={"cookies": [{"name": cookie_name, "value": "TOKEN"}], "origins": []}
+        return_value={
+            "cookies": [
+                {"name": cookie_name, "value": "TOKEN", "domain": urlparse(page_url).hostname, "path": "/"}
+            ],
+            "origins": [],
+        }
     )
     context.cookies = AsyncMock(return_value=context.storage_state.return_value["cookies"])
     context.new_page = AsyncMock(return_value=page)

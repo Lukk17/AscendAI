@@ -273,11 +273,16 @@ after the last of them. The later three add their own lines.
   replay. No session record holding such a number is stored any more, and one stored before reads as no record.
   ADR-022 D11 records it.
 - `POST /api/v2/web/session/import` refuses with `validation` a cookie Chromium or Camoufox cannot restore, which
-  failed every browser tier: a name that is no RFC 6265 token, a value that is not cookie-octets, a name and value
-  above 4096 bytes, a domain with a port or a space, a path without a leading `/`, and an `expires` outside `-1` or
-  0 to 253402300799. It also refuses an origin with more than 5000000 UTF-16 code units of localStorage, under the
-  5242880 both browsers allow. A cookie value with a space, a comma or a character outside ASCII is refused too.
-  ADR-022 D12 records it.
+  failed every browser tier: a name or value with a control character, a `;` or a space at either end, a name with
+  `=`, a `__Secure-`, `__Http-` or `__Host-` name without the attributes its prefix needs, a nameless cookie with an
+  empty or prefixed value, a name and value above 4096 bytes, a domain with a port or a space, a path without a
+  leading `/` or with a NUL, a line break or `;`, and an `expires` outside `-1` or 0 to 253402300799. A space, a
+  comma, a quote, a backslash and text outside ASCII inside a name or value are accepted, as both browsers restore
+  them. It also refuses an origin with more than 5000000 UTF-16 code units of localStorage, under the 5242880 both
+  browsers allow. ADR-022 D12 records it.
+- Every saved session leaves out a cookie Chromium or Camoufox cannot restore, by the import rules, and logs one
+  warning with the site, the profile and the count. Before, a Camoufox capture with a tab inside a cookie value was
+  saved and failed every Chromium tier of that login. ADR-022 D12 records it.
 - `POST /api/v2/web/session/import` reads the in-line and unique index keys of an encoded value as Playwright parses
   it, accepts a date only in the form `Date.toISOString` writes, compares dates by their moment, and refuses an
   `autoIncrement` value that holds no valid key at its key path or cannot take its generated key. A key of 400 digits

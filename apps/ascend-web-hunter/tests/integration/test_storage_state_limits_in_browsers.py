@@ -1,8 +1,10 @@
-"""Every cookie and localStorage size the import accepts restores in a real Chromium and a real Camoufox.
+"""Every cookie the import accepts restores in a real Chromium and a real Camoufox, and every cookie it
+refuses fails at least one of them, except the domain with a port, which the decided domain shape refuses.
 
 The localStorage quota of both browsers is 5242880 UTF-16 code units of names and values per origin,
 measured on 2026-11-26, and LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN stays below it. Camoufox drops a cookie
-that expires more than 400 days ahead without failing the context, and Chromium keeps it.
+without failing the context when it expires more than 400 days ahead, when its name is empty or holds a
+character above U+00FF, or when its path holds a tab, and Chromium keeps each of them.
 Not part of the unit gate: excluded through `--ignore=tests/integration` in
 `pyproject.toml`, run alone as `python -m pytest tests/integration -q --no-cov`.
 """
@@ -17,11 +19,31 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 
 from src.session.cookie_shape import LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN
-from tests.api.rest.test_session_import import _ACCEPTED_COOKIES, _STORAGE
+from tests.api.rest.test_session_import import (
+    _ACCEPTED_COOKIES,
+    _REFUSED_COOKIE_COMBINATIONS,
+    _REFUSED_COOKIES,
+    _STORAGE,
+)
 
 _ORIGIN = "https://www.example.net"
 _MEASURED_QUOTA_UNITS = 5_242_880
 _FIREFOX_MAX_COOKIE_SECONDS = 400 * 24 * 60 * 60
+_REFUSED_BY_DECISION = frozenset({"domain-with-a-port"})
+_FAILS_ONLY_IN_CAMOUFOX = frozenset({"domain-with-a-space"})
+_FAILS_IN_BOTH = frozenset(
+    {
+        "domain-with-two-leading-dots",
+        "empty-domain",
+        "empty-path",
+        "expires-below-minus-one",
+        "expires-after-the-year-9999",
+    }
+)
+_DROPPED_BY_CAMOUFOX = frozenset({"empty-name", "name-beyond-latin-1", "path-with-a-tab-inside"})
+_REFUSED = [(case.id, case.values[0]) for case in _REFUSED_COOKIES] + [
+    (case.id, case.values[0]) for case in _REFUSED_COOKIE_COMBINATIONS
+]
 
 NewContext = Callable[..., Awaitable[Any]]
 
@@ -53,30 +75,69 @@ def _local_storage(units: int) -> dict[str, Any]:
     }
 
 
-async def _restored_cookies(new_context: NewContext, cookie: dict[str, Any]) -> list[dict[str, Any]]:
-    context = await new_context(storage_state={"cookies": [cookie], "origins": []})
+def _imported(cookie: dict[str, Any]) -> dict[str, Any]:
+    return {**_STORAGE["cookies"][0], **cookie}
+
+
+async def _restored_cookies(new_context: NewContext, cookie: dict[str, Any]) -> list[dict[str, Any]] | None:
+    try:
+        context = await new_context(storage_state={"cookies": [cookie], "origins": []})
+    except PlaywrightError:
+        return None
     cookies: list[dict[str, Any]] = await context.cookies()
     await context.close()
 
     return cookies
 
 
-@pytest.mark.parametrize("cookie", _ACCEPTED_COOKIES)
-async def test_a_cookie_the_import_accepts_restores(
-    new_context: NewContext, browser_name: str, cookie: dict[str, Any]
-) -> None:
+def _dropped_without_failing(browser_name: str, case_id: str, cookie: dict[str, Any]) -> bool:
+    if cookie["expires"] == 0:
+        return True
+    if browser_name != "camoufox":
+        return False
+
+    return case_id in _DROPPED_BY_CAMOUFOX or cookie["expires"] > time.time() + _FIREFOX_MAX_COOKIE_SECONDS
+
+
+async def test_every_cookie_the_import_accepts_restores(new_context: NewContext, browser_name: str) -> None:
     # given
-    imported = {**_STORAGE["cookies"][0], **cookie}
-    too_far = browser_name == "camoufox" and imported["expires"] > time.time() + _FIREFOX_MAX_COOKIE_SECONDS
-    expired = imported["expires"] == 0 or too_far
+    accepted = [(case.id, _imported(case.values[0])) for case in _ACCEPTED_COOKIES]
 
     # when
-    restored = await _restored_cookies(new_context, imported)
+    restored = {case_id: await _restored_cookies(new_context, cookie) for case_id, cookie in accepted}
 
     # then
-    assert [(item["name"], item["value"]) for item in restored] == (
-        [] if expired else [(imported["name"], imported["value"])]
+    assert {case_id for case_id, cookies in restored.items() if cookies is None} == set()
+    assert {
+        case_id
+        for case_id, cookie in accepted
+        if [(item["name"], item["value"]) for item in restored[case_id] or []]
+        == [(cookie["name"], cookie["value"])]
+    } == {
+        case_id for case_id, cookie in accepted if not _dropped_without_failing(browser_name, case_id, cookie)
+    }
+
+
+async def test_every_cookie_the_import_refuses_fails_the_browsers_measured(
+    new_context: NewContext, browser_name: str
+) -> None:
+    # given
+    every_refusal = {case_id for case_id, _ in _REFUSED}
+    expected = (
+        _FAILS_ONLY_IN_CAMOUFOX | _FAILS_IN_BOTH
+        if browser_name == "camoufox"
+        else every_refusal - _FAILS_ONLY_IN_CAMOUFOX - _REFUSED_BY_DECISION
     )
+
+    # when
+    failing = {
+        case_id
+        for case_id, cookie in _REFUSED
+        if await _restored_cookies(new_context, _imported(cookie)) is None
+    }
+
+    # then
+    assert failing == expected
 
 
 async def test_an_origin_at_the_local_storage_limit_restores(new_context: NewContext) -> None:

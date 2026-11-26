@@ -9,7 +9,8 @@ the same day: every save keeps only what Playwright restores (D9), the unique in
 and a replay that goes on without an IndexedDB Playwright cannot restore (D10). Amended a third time the same day
 after a security review of commit `20cea5e`: keys read from encoded values and exact dates in D2, the removal of an
 IndexedDB that failed in D10, the localStorage budget and the origin cap of D1, no number that is not finite (D11), and
-the cookie and localStorage rules of the import (D12).
+the cookie and localStorage rules of the import (D12). Amended a fourth time the same day after the review of commit
+`6914161`: the cookie rules of D12 follow what the browsers fail on, and every save applies them.
 
 ## Context
 
@@ -296,19 +297,33 @@ memory store, so no path stores such a record and the save raises `ValueError`. 
 
 ### D12, the import refuses a cookie or localStorage the browsers cannot restore
 
-Measured on 2026-11-26 with Playwright 1.60 in Chromium and Camoufox 0.5.8. Chromium fails the whole context with
-`Protocol error (Storage.setCookies): Invalid cookie fields` for a value holding a line break, a tab, a delete
-character or `;`, a name holding `=` or `;`, a name and value above 4096 bytes of UTF-8, and a path without a leading
-`/` or with `;` or a line break. Camoufox fails it with `NS_ERROR` for a domain with a space. Playwright fails both for
-an `expires` other than `-1` or 0 to 253402300799. A cookie of more than 4096 bytes, an empty name and a value with a
-line break are dropped by Camoufox without an error, and Camoufox drops a cookie that expires more than 400 days
-ahead. `src/session/cookie_shape.py` holds the rules, by the decision of the owner a little stricter than the
-browsers: a name is an RFC 6265 token, a value is cookie-octets, optionally in double quotes, a domain is a host name
-with at most one leading dot and no port or space, a path starts with `/` and holds no control character and no `;`.
-Both browsers allow 5242880 UTF-16 code units of localStorage names and values per origin, counted over all its items,
-and fail the context with a quota error above it, separately for each origin of one site.
-`LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN` is 5000000, and `tests/integration/test_storage_state_limits_in_browsers.py`
-restores an origin at that limit and every accepted cookie in both browsers. The rules apply at import only.
+Measured on 2026-11-26 with Playwright 1.60 in Chromium and Camoufox 0.5.8, through `new_context(storage_state=...)`
+and through `add_cookies`, which fail on the same cookies. Every ASCII character and ten characters outside ASCII were
+tried in a name and in a value, inside, first, last and alone. Chromium fails the whole context with `Protocol error
+(Storage.setCookies): Invalid cookie fields` for a name or a value holding a control character (U+0000 to U+001F, the
+tab included) or U+007F, a `;` in either, a `=` in a name, and a space as the first or last character of either. A
+space, a comma, a quote, a backslash and text outside ASCII inside a name or a value restore in both browsers. In any
+letter case Chromium fails a `__Secure-`, `__Http-` or `__Host-` name that is not `secure`, a `__Http-` or
+`__Host-Http-` name that is not `httpOnly`, a `__Host-` name with a leading dot on its domain or a path other than
+`/`, a cookie with no name whose value starts with one of those prefixes, and a cookie with neither a name nor a
+value. Its path fails on a NUL, a line break or `;`, on a space or a tab at the end, and without a leading `/`, and
+other control characters inside a path restore. A name and value above 4096 bytes of UTF-8 fail. Camoufox fails it
+with `NS_ERROR` only for a domain it cannot read, a space among them, and drops without an error a cookie with an
+empty name, a name holding a character above U+00FF, a path holding a tab, a cookie that expires more than 400 days
+ahead, and the cookies Chromium fails on. Playwright fails both for an `expires` other than `-1` or 0 to 253402300799.
+
+`src/session/cookie_shape.py` refuses what at least one browser fails on, and by the decision of the owner a domain is
+a host name with at most one leading dot and no port. Both browsers allow 5242880 UTF-16 code units of localStorage
+names and values per origin, counted over all its items, and fail the context with a quota error above it, separately
+for each origin of one site. `LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN` is 5000000.
+`tests/integration/test_storage_state_limits_in_browsers.py` restores every accepted cookie and an origin at that
+limit in both browsers, and checks which refused cookie fails in which browser.
+
+`save_storage_state` applies the same rules to every capture through `is_restorable_cookie`, leaves out each cookie
+that breaks one, keeps the rest, and logs one warning with the site, the profile and the count of cookies left out,
+with no value. Camoufox keeps a tab inside a cookie value set by a `Set-Cookie` header or by `document.cookie`, and
+`tests/integration/test_camoufox_capture_chromium_cannot_restore.py` shows that such a capture fails Chromium whole
+and restores once saved.
 
 ## Consequences
 
@@ -339,10 +354,9 @@ restores an origin at that limit and every accepted cookie in both browsers. The
   restored as `undefined`, because Playwright's capture never wrote it.
 - A replay that falls back to D10 reads without any of its stored IndexedDB and removes it from the stored login, so a
   login kept only there is lost and the site asks for a new login, and the failure is paid once.
-- The import refuses a cookie whose value holds a space, a comma, a backslash, an inner double quote or a character
-  outside ASCII, which both browsers restore.
-- The cookie rules of D12 run at import only. A cookie Camoufox captured that Chromium refuses, such as a value with a
-  tab, is saved and fails the Chromium tiers of that login.
+- The import refuses a cookie domain with a port, which both browsers restore. No browser capture holds one.
+- A capture that loses a cookie to the rules of D12 reads without it in every tier, `4b-camoufox` included, which
+  restores a cookie with a tab inside its value.
 - An origin past the cap of 16 origins in one NoVNC poll, or whose localStorage passes the live budget, is judged as
   last read until the next address change.
 - The Crawlee tier restores the stored session after its context is made and before its navigation, inside the

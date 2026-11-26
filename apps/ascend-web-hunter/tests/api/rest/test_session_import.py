@@ -941,7 +941,7 @@ async def _stored_record() -> dict[str, Any] | None:
 
 async def _refused_import_keeps_the_stored_record(
     client: AsyncClient, payload: dict[str, Any], field: str
-) -> None:
+) -> list[str]:
     from src.reader.cloudflare.cookie_manager import cookie_manager
 
     await cookie_manager.save_storage_state(_URL, _STORED_LOGIN, _IMPORT_AGENT, "e2e", PRODUCED_BY_IMPORT)
@@ -955,6 +955,8 @@ async def _refused_import_keeps_the_stored_record(
     assert any(field in error["field"] for error in resp.json()["errors"])
     assert await _stored_record() == before
     mock_purge.assert_not_called()
+
+    return [error["field"] for error in resp.json()["errors"]]
 
 
 @pytest.mark.asyncio
@@ -1506,12 +1508,16 @@ _REFUSED_COOKIES: list[Any] = [
     pytest.param({"value": "a\r\nSet-Cookie: b=c"}, "value", id="value-with-a-line-break"),
     pytest.param({"value": "a;b"}, "value", id="value-with-a-semicolon"),
     pytest.param({"value": "a\tb"}, "value", id="value-with-a-tab"),
-    pytest.param({"value": "a b"}, "value", id="value-with-a-space"),
-    pytest.param({"value": 'a"b'}, "value", id="value-with-a-quote-inside"),
-    pytest.param({"value": "zażółć"}, "value", id="value-not-ascii"),
-    pytest.param({"name": ""}, "name", id="empty-name"),
+    pytest.param({"value": "a\x00b"}, "value", id="value-with-a-null-character"),
+    pytest.param({"value": "a\x7fb"}, "value", id="value-with-a-delete-character"),
+    pytest.param({"value": " ab"}, "value", id="value-starting-with-a-space"),
+    pytest.param({"value": "ab "}, "value", id="value-ending-with-a-space"),
     pytest.param({"name": "a=b"}, "name", id="name-with-an-equals-sign"),
-    pytest.param({"name": "a b"}, "name", id="name-with-a-space"),
+    pytest.param({"name": "a;b"}, "name", id="name-with-a-semicolon"),
+    pytest.param({"name": "a\tb"}, "name", id="name-with-a-tab"),
+    pytest.param({"name": "a\x7fb"}, "name", id="name-with-a-delete-character"),
+    pytest.param({"name": " ab"}, "name", id="name-starting-with-a-space"),
+    pytest.param({"name": "ab "}, "name", id="name-ending-with-a-space"),
     pytest.param({"domain": "www.example.net:443"}, "domain", id="domain-with-a-port"),
     pytest.param({"domain": "www example.net"}, "domain", id="domain-with-a-space"),
     pytest.param({"domain": "..example.net"}, "domain", id="domain-with-two-leading-dots"),
@@ -1520,10 +1526,48 @@ _REFUSED_COOKIES: list[Any] = [
     pytest.param({"path": ""}, "path", id="empty-path"),
     pytest.param({"path": "/a;b"}, "path", id="path-with-a-semicolon"),
     pytest.param({"path": "/a\r\nb"}, "path", id="path-with-a-line-break"),
+    pytest.param({"path": "/a\x00b"}, "path", id="path-with-a-null-character"),
+    pytest.param({"path": "/a "}, "path", id="path-ending-with-a-space"),
+    pytest.param({"path": "/a\t"}, "path", id="path-ending-with-a-tab"),
     pytest.param({"expires": -5}, "expires", id="expires-below-minus-one"),
     pytest.param({"expires": 253_402_300_800}, "expires", id="expires-after-the-year-9999"),
     pytest.param({"name": "n", "value": "x" * 4096}, "value", id="name-and-value-over-4096-bytes"),
 ]
+
+
+_REFUSED_COOKIE_COMBINATIONS: list[Any] = [
+    pytest.param({"name": "", "value": ""}, id="empty-name-and-empty-value"),
+    pytest.param({"name": "", "value": "__Host-x"}, id="empty-name-and-a-value-with-a-prefix"),
+    pytest.param({"name": "__Secure-x", "secure": False}, id="secure-prefix-without-secure"),
+    pytest.param({"name": "__SECURE-x", "secure": False}, id="secure-prefix-in-capitals-without-secure"),
+    pytest.param({"name": "__Host-x"}, id="host-prefix-on-a-domain-cookie"),
+    pytest.param(
+        {"name": "__Host-x", "domain": "www.example.net", "path": "/a"},
+        id="host-prefix-on-another-path",
+    ),
+    pytest.param(
+        {"name": "__Host-x", "domain": "www.example.net", "secure": False},
+        id="host-prefix-without-secure",
+    ),
+    pytest.param({"name": "__Http-x"}, id="http-prefix-without-http-only"),
+    pytest.param({"name": "__Http-x", "httpOnly": True, "secure": False}, id="http-prefix-without-secure"),
+    pytest.param(
+        {"name": "__Host-Http-x", "domain": "www.example.net"},
+        id="host-http-prefix-without-http-only",
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cookie", _REFUSED_COOKIE_COMBINATIONS)
+async def test_import_refuses_a_cookie_whose_fields_together_chromium_cannot_restore(
+    client: AsyncClient, cookie: dict[str, Any]
+) -> None:
+    # when
+    fields = await _refused_import_keeps_the_stored_record(client, _cookie_payload(**cookie), "cookies")
+
+    # then
+    assert fields == ["storage_state.cookies.0"]
 
 
 @pytest.mark.asyncio
@@ -1539,9 +1583,27 @@ _ACCEPTED_COOKIES: list[Any] = [
     pytest.param({"value": '"quoted"'}, id="value-in-double-quotes"),
     pytest.param({"value": ""}, id="empty-value"),
     pytest.param({"value": "a=b/c+d"}, id="value-with-equals-slash-and-plus"),
+    pytest.param({"value": "a b"}, id="value-with-a-space"),
+    pytest.param({"value": "a,b"}, id="value-with-a-comma"),
+    pytest.param({"value": "a\\b"}, id="value-with-a-backslash"),
+    pytest.param({"value": 'a"b'}, id="value-with-a-quote-inside"),
+    pytest.param({"value": "zażółć gęślą jaźń"}, id="value-not-ascii"),
+    pytest.param({"name": "a b"}, id="name-with-a-space"),
+    pytest.param({"name": "café"}, id="name-not-ascii"),
+    pytest.param({"name": "żółw"}, id="name-beyond-latin-1"),
+    pytest.param({"name": ""}, id="empty-name"),
+    pytest.param({"name": "__Secure-x"}, id="secure-prefix-on-a-secure-cookie"),
+    pytest.param({"name": "__Host-x", "domain": "www.example.net"}, id="host-prefix-on-a-host-cookie"),
+    pytest.param({"name": "__Http-x", "httpOnly": True}, id="http-prefix-on-an-http-only-cookie"),
+    pytest.param(
+        {"name": "__Host-Http-x", "domain": "www.example.net", "httpOnly": True}, id="host-http-prefix"
+    ),
+    pytest.param({"name": "x__Host-y"}, id="prefix-text-inside-a-name"),
     pytest.param({"domain": "www.example.net"}, id="domain-without-a-leading-dot"),
     pytest.param({"domain": "a_b.example.net"}, id="domain-with-an-underscore"),
     pytest.param({"path": "/a b"}, id="path-with-a-space"),
+    pytest.param({"path": "/a\tb"}, id="path-with-a-tab-inside"),
+    pytest.param({"path": "/a\x01\x7fb"}, id="path-with-other-control-characters-inside"),
     pytest.param({"expires": 0}, id="expires-zero"),
     pytest.param({"expires": 1_893_456_000.5}, id="expires-with-a-fraction"),
     pytest.param({"expires": 253_402_300_799}, id="expires-at-the-end-of-the-year-9999"),
