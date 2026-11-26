@@ -290,11 +290,14 @@ after the last of them. The later three add their own lines.
   `autoIncrement` value that holds no valid key at its key path or cannot take its generated key. A key of 400 digits
   answers `validation` instead of `500`.
 - After one IndexedDB restore failure a tier removes that IndexedDB from the stored login and keeps its cookies and
-  localStorage, so the next read makes one context instead of failing and retrying every time. It removes it only
-  when a Chromium tier failed on the stored data, with a DataError, DataCloneError, ConstraintError, SyntaxError,
-  TypeError or InvalidAccessError message Chromium was measured to give. A quota or other browser failure, and every
-  Camoufox failure, reads without IndexedDB once and keeps it stored. The removal writes only while the stored record is the
-  one it read, so it never overwrites a newer save from another request or copy. ADR-022 D10 records it.
+  localStorage, so the next read makes one context instead of failing and retrying every time. It removes it only when
+  a Chromium tier failed on the stored data, with a DataError, DataCloneError, ConstraintError, SyntaxError, TypeError
+  or InvalidAccessError message Chromium was measured to give, and an aborted upgrade only when the stored store and
+  index layout is one Chromium cannot create. With several origins it restores each origin's IndexedDB alone and
+  removes only the IndexedDB of the origins that fail alone, so a frame of another site no longer removes the login of
+  the site. A quota or other browser failure, and every Camoufox failure, reads without IndexedDB once and keeps it
+  stored. The removal writes only while the stored record is the one it read, so it never overwrites a newer save from
+  another copy, and keeps the remaining lifetime of the record instead of starting a new one. ADR-022 D10 records it.
 - `POST /api/v2/web/session/import` refuses with `validation` a cookie domain or an origin host longer than 253
   characters or with a label longer than 63, before any label is decoded. Before, a cookie domain or origin host of
   `xn--` and 200000 characters held the event loop of that copy for about 10 seconds in Python's punycode decoder, on
@@ -305,6 +308,19 @@ after the last of them. The later three add their own lines.
 - A `key`, `keyEncoded`, `value` or `valueEncoded` of an IndexedDB record nests at most 200 levels of arrays and
   objects. The import refuses a deeper one with `validation`, and every save leaves it out. Before, a capture holding
   a value 900 levels deep failed its save with `RecursionError`. ADR-022 D13 records it.
+- An IndexedDB key reaches each array once, as the IndexedDB specification converts a value to a key, and nests at
+  most 200 levels also through references, and a record whose value reaches one array twice at a key path of its store
+  or of an index is refused at the import and left out at every save. Before, a `keyEncoded` whose levels each held
+  the level below twice by reference held the event loop of the copy on the import and on every save for about 8
+  seconds at 20 levels, measured, and twice as long for each level more, and a key reached through 3000 references
+  answered `500`. ADR-022 D14 records it.
+- A cookie with a host longer than 253 characters or a label longer than 63 belongs to no site, checked before the
+  public suffix lookup decodes any label. ADR-022 D12 records it.
+- A host-only cookie and a domain cookie of one name, host and path are two cookies, as in the browsers, so a capture
+  of only the host-only `sid` no longer replaces a stored login holding the domain `sid`. ADR-022 D12 records it.
+- A cookie stored before the cookie domain checks for a domain both browsers would not restore, such as `.github.io`,
+  goes with no request. Before, a redirect from `alice.github.io` to `bob.github.io` sent the cookie of Alice to Bob.
+  ADR-022 D12 records it.
 - A NoVNC login poll counts the localStorage of a frame toward the live read budget and reads at most 16 origins, each
   once, so a page with a huge localStorage or many site frames cannot make a poll grow.
 

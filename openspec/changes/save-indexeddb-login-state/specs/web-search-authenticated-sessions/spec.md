@@ -240,7 +240,7 @@ An imported storage state SHALL NOT hold `NaN`, `Infinity` or `-Infinity` anywhe
 
 ### Requirement: The import refuses a cookie or localStorage the browsers cannot restore
 
-A cookie domain SHALL be one both browsers restore, and a cookie domain or origin host SHALL have at most 253 characters, the port and one trailing dot not counted, and no label of more than 63, checked before any label is decoded. Its path SHALL start with `/`, hold no NUL, line break or `;`, and end in no space or tab, and `expires` SHALL be `-1` or 0 to 253402300799. An origin SHALL hold at most 5000000 UTF-16 code units of localStorage. A break SHALL answer `400 validation`.
+A cookie domain SHALL be one both browsers restore, and a cookie domain or origin host SHALL have at most 253 characters, the port and one trailing dot not counted, and no label of more than 63, checked before any decode. A longer host belongs to no site. Its path SHALL start with `/`, hold no NUL, line break or `;`, end in no space or tab, and `expires` SHALL be `-1` or 0 to 253402300799. An origin SHALL hold at most 5000000 UTF-16 code units of localStorage. A break answers `400 validation`.
 
 #### Scenario: A host of 200000 characters
 
@@ -311,11 +311,21 @@ Every tier that replays a stored session SHALL make its browser context through 
 
 ### Requirement: A failed restore removes the stored IndexedDB only for its data
 
-The stored login SHALL lose the IndexedDB that failed only when a Chromium tier failed on its data, with a DataError, DataCloneError, ConstraintError, SyntaxError, TypeError or InvalidAccessError message Chromium was measured to give. Any other failure, and every Camoufox failure, SHALL replay without IndexedDB for that read only and keep it stored. The removal SHALL write only while the stored record still holds the replayed IndexedDB.
+The stored login SHALL lose an origin's IndexedDB only when a Chromium tier fails on its data alone, with a DataError, DataCloneError, ConstraintError, SyntaxError, TypeError or InvalidAccessError message Chromium was measured to give, or an aborted upgrade of a layout Chromium cannot create. Every other failure, and every Camoufox failure, SHALL keep it stored. The removal SHALL write only while the stored record still holds the replayed IndexedDB, and keep its remaining lifetime.
 
 #### Scenario: A quota failure
 
-- **WHEN** a Chromium restore fails with a QuotaExceededError
+- **WHEN** a stored record is larger than the quota of its origin in Chromium
+- **THEN** the read goes on and the stored IndexedDB stays
+
+#### Scenario: A frame origin of another site fails
+
+- **WHEN** a Chromium restore fails on the data of a frame origin of another site and the site's own origin restores alone
+- **THEN** only the frame origin loses its stored IndexedDB, and the read restores the IndexedDB of the site
+
+#### Scenario: An aborted upgrade of a layout Chromium creates
+
+- **WHEN** Chromium aborts the upgrade of a stored layout with no repeated name, no invalid key path and no autoIncrement or multiEntry over a path it refuses
 - **THEN** the read goes on without IndexedDB and the stored IndexedDB stays
 
 #### Scenario: A Camoufox failure
@@ -337,14 +347,38 @@ A `key`, `keyEncoded`, `value` or `valueEncoded` SHALL nest at most 200 levels o
 - **WHEN** an imported `valueEncoded` nests 900 or 5000 levels deep
 - **THEN** the answer is `400` and the stored record is unchanged
 
+### Requirement: An IndexedDB key reaches each array once
+
+A key SHALL reach each array once, as the IndexedDB specification converts a value to a key, and nest at most 200 levels, also through references. A value SHALL reach no array twice at a key path of its store or of an index, because both browsers walk a shared array again on each visit. The import SHALL refuse a break with `400 validation` and never `500`, every save SHALL leave the record out, and each check SHALL take time in proportion to the record.
+
+#### Scenario: A key of 40 doubling levels
+
+- **WHEN** an imported `keyEncoded`, or a `valueEncoded` at the key path of its store, holds an array that holds the one below it twice, 40 levels deep
+- **THEN** the answer is `400` with code `validation` within one second
+
+#### Scenario: A capture of 40 doubling levels
+
+- **WHEN** a capture holds a `keyEncoded` of 40 doubling levels
+- **THEN** it is saved without that record within one second
+
 ### Requirement: A cookie domain is stored as the browsers store it
 
-The import SHALL store each cookie domain in the form the browsers store it, the ASCII host with no port and no trailing dot, after its leading dot when it has one. Every comparison of two stored cookies SHALL use that host, so a capture replaces a login imported in another form.
+The import SHALL store each cookie domain in the form the browsers store it, the ASCII host with no port and no trailing dot, after its leading dot when it has one. Two stored cookies SHALL be one cookie only when their names, hosts and paths match and both or neither have a leading dot, so a capture replaces a login imported in another form. A stored cookie of a domain both browsers would not restore SHALL go with no request.
 
 #### Scenario: An imported trailing dot
 
 - **WHEN** a login imported for the domain `example.com.` is followed by a capture of the same cookie for `example.com`
 - **THEN** the capture replaces the login
+
+#### Scenario: A host-only cookie beside a domain cookie of one name
+
+- **WHEN** the stored login holds the cookie `sid` for `.example.com` and a capture holds only `sid` for `example.com`
+- **THEN** the stored login keeps its cookie for `.example.com`
+
+#### Scenario: A stored cookie of a private suffix
+
+- **WHEN** a record stored before these checks holds a cookie for `.github.io`
+- **THEN** a request to `alice.github.io` or `bob.github.io` carries no such cookie
 
 ### Requirement: A browser tier saves only the WAF clearance it earned
 

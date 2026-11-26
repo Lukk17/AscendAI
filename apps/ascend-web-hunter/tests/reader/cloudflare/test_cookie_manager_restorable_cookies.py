@@ -139,6 +139,42 @@ async def test_a_capture_of_the_host_the_browsers_store_replaces_a_login_stored_
     assert stored == capture["cookies"]
 
 
+async def test_a_capture_of_only_the_host_only_cookie_keeps_the_stored_domain_cookie_of_that_name() -> None:
+    # given
+    manager = _fresh()
+    login = {"cookies": [_cookie("sid", "domain-login", domain=".example.com")], "origins": []}
+    await manager.save_storage_state(_URL, login, None, _PROFILE, PRODUCED_BY_NOVNC, replaces_login=True)
+    capture = {"cookies": [_cookie("sid", "host-only", domain="example.com")], "origins": []}
+
+    # when
+    await manager.save_storage_state(_URL, capture, None, _PROFILE, PRODUCED_BY_NOVNC)
+
+    # then
+    stored = manager._memory_store[f"example.com:{_PROFILE}"]["auth"]["storage_state"]["cookies"]
+    assert stored == login["cookies"]
+
+
+async def test_a_capture_of_both_cookies_of_one_name_replaces_the_stored_domain_cookie() -> None:
+    # given
+    manager = _fresh()
+    login = {"cookies": [_cookie("sid", "domain-login", domain=".example.com")], "origins": []}
+    await manager.save_storage_state(_URL, login, None, _PROFILE, PRODUCED_BY_NOVNC, replaces_login=True)
+    capture = {
+        "cookies": [
+            _cookie("sid", "host-only", domain="example.com"),
+            _cookie("sid", "domain-fresh", domain=".example.com"),
+        ],
+        "origins": [],
+    }
+
+    # when
+    await manager.save_storage_state(_URL, capture, None, _PROFILE, PRODUCED_BY_NOVNC)
+
+    # then
+    stored = manager._memory_store[f"example.com:{_PROFILE}"]["auth"]["storage_state"]["cookies"]
+    assert stored == capture["cookies"]
+
+
 async def test_a_capture_with_a_host_of_200000_characters_is_saved_without_it_within_one_second() -> None:
     # given
     manager = _fresh()

@@ -1,17 +1,20 @@
 """A saved capture keeps every IndexedDB record Playwright 1.60 restores and leaves out the rest."""
 
 import copy
+import time
 from typing import Any
 
 import pytest
 
 from src.session.indexed_db_shape import (
     INDEXED_DB_RECORD_MAX_DEPTH,
+    encoded_key_identity,
     is_web_origin,
     iso_date_milliseconds,
     restorable_storage_state,
     unrestorable_records,
 )
+from tests.shared_encoded_arrays import doubling_encoded_array, value_holding, value_referencing_a_chain
 
 _ORIGIN = "https://app.example.com"
 _DATE = "2026-11-26T08:00:00.000Z"
@@ -561,3 +564,161 @@ def test_an_origin_whose_host_no_site_can_have_is_no_web_origin(origin: str) -> 
 def test_an_origin_whose_host_fits_the_lengths_is_a_web_origin(origin: str) -> None:
     # when / then
     assert is_web_origin(origin) is True
+
+
+_DOUBLING_LEVELS = 40
+_ONE_SECOND = 1.0
+_LOGIN_RECORD = {"key": "login", "value": "t"}
+_LOGIN_VALUE = {"value": {"id": "login", "tag": "t", "tags": ["t"]}}
+_SHARED_ARRAY = {"a": [{"a": [1], "id": 2}, {"ref": 2}], "id": 1}
+
+
+def _index(name: str, key_path: str, *, unique: bool, multi_entry: bool = False) -> dict[str, Any]:
+    return {"name": name, "keyPath": key_path, "multiEntry": multi_entry, "unique": unique}
+
+
+def _doubling_value(field: str) -> dict[str, Any]:
+    return {"valueEncoded": value_holding(field, doubling_encoded_array(_DOUBLING_LEVELS))}
+
+
+@pytest.mark.parametrize(
+    ("store", "kept"),
+    [
+        pytest.param(
+            _store([{"keyEncoded": doubling_encoded_array(_DOUBLING_LEVELS), "value": 1}, _LOGIN_RECORD]),
+            _LOGIN_RECORD,
+            id="key-encoded",
+        ),
+        pytest.param(
+            _store([_doubling_value("id"), _LOGIN_VALUE], key_path="id"),
+            _LOGIN_VALUE,
+            id="value-encoded-at-the-store-key-path",
+        ),
+        pytest.param(
+            _store([_doubling_value("tag"), _LOGIN_RECORD], indexes=[_index("by_tag", "tag", unique=True)]),
+            _LOGIN_RECORD,
+            id="value-encoded-at-a-unique-index-path",
+        ),
+        pytest.param(
+            _store([_doubling_value("tag"), _LOGIN_RECORD], indexes=[_index("by_tag", "tag", unique=False)]),
+            _LOGIN_RECORD,
+            id="value-encoded-at-an-index-path",
+        ),
+        pytest.param(
+            _store(
+                [_doubling_value("tags"), _LOGIN_RECORD],
+                indexes=[_index("by_tags", "tags", unique=True, multi_entry=True)],
+            ),
+            _LOGIN_RECORD,
+            id="value-encoded-at-a-multi-entry-index-path",
+        ),
+    ],
+)
+def test_a_record_whose_key_paths_read_an_array_of_40_doubling_levels_is_left_out_within_one_second(
+    store: dict[str, Any], kept: dict[str, Any]
+) -> None:
+    # given
+    started = time.perf_counter()
+
+    # when
+    restorable = restorable_storage_state(_state(store))
+
+    # then
+    assert time.perf_counter() - started < _ONE_SECOND
+    assert _kept_records(restorable.storage_state) == [[kept]]
+
+
+@pytest.mark.parametrize(
+    "encoded",
+    [
+        pytest.param(_SHARED_ARRAY, id="one-array-twice"),
+        pytest.param({"a": [_SHARED_ARRAY, {"ref": 1}], "id": 0}, id="an-array-holding-one-array-twice"),
+        pytest.param({"a": [{"a": [{"ref": 1}], "id": 2}], "id": 1}, id="an-array-holding-itself"),
+    ],
+)
+def test_a_key_encoded_that_reaches_one_array_twice_is_no_key(encoded: dict[str, Any]) -> None:
+    # when / then
+    assert encoded_key_identity(encoded) is None
+
+
+def test_a_key_path_array_whose_paths_reach_one_array_is_no_key() -> None:
+    # given
+    shared = {"a": ["x"], "id": 1}
+    record = {"valueEncoded": {"o": [{"k": "a", "v": shared}, {"k": "b", "v": {"ref": 1}}], "id": 0}}
+
+    # when
+    refused = unrestorable_records(_store([record], key_path_array=["a", "b"]))
+
+    # then
+    assert [item.position for item in refused] == [0]
+
+
+def test_a_multi_entry_index_reaching_one_array_twice_refuses_the_record() -> None:
+    # given
+    record = {"key": "k", "valueEncoded": value_holding("tags", _SHARED_ARRAY, identifier=0)}
+
+    # when
+    refused = unrestorable_records(
+        _store([record], indexes=[_index("by_tags", "tags", unique=False, multi_entry=True)])
+    )
+
+    # then
+    assert [(item.position, item.reason) for item in refused] == [
+        (0, "a value must reach no array twice at a key path of its store or of an index")
+    ]
+
+
+def test_a_multi_entry_index_of_distinct_arrays_counts_each_entry_once() -> None:
+    # given
+    first = {"key": "a", "value": {"tags": [["x"], ["y"]]}}
+    second = {"key": "b", "value": {"tags": [["y"]]}}
+
+    # when
+    refused = unrestorable_records(
+        _store([first, second], indexes=[_index("by_tags", "tags", unique=True, multi_entry=True)])
+    )
+
+    # then
+    assert [item.position for item in refused] == [1]
+
+
+def test_a_value_whose_store_key_path_nests_deeper_than_the_limit_through_references_is_left_out() -> None:
+    # given
+    deep = {"valueEncoded": value_referencing_a_chain("id", 3000)}
+
+    # when
+    restorable = restorable_storage_state(_state(_store([deep, _LOGIN_VALUE], key_path="id")))
+
+    # then
+    assert _kept_records(restorable.storage_state) == [[_LOGIN_VALUE]]
+
+
+@pytest.mark.parametrize(
+    ("length", "refused_positions"),
+    [
+        pytest.param(INDEXED_DB_RECORD_MAX_DEPTH, [], id="as-deep-as-the-limit"),
+        pytest.param(INDEXED_DB_RECORD_MAX_DEPTH + 1, [0], id="one-level-too-deep"),
+    ],
+)
+def test_a_key_reached_through_references_nests_at_most_the_record_limit(
+    length: int, refused_positions: list[int]
+) -> None:
+    # given
+    record = {"valueEncoded": value_referencing_a_chain("id", length)}
+
+    # when
+    refused = unrestorable_records(_store([record], key_path="id"))
+
+    # then
+    assert [item.position for item in refused] == refused_positions
+
+
+def test_a_value_whose_index_path_nests_deeper_than_the_limit_through_references_is_kept_unindexed() -> None:
+    # given
+    deep = {"key": "deep", "valueEncoded": value_referencing_a_chain("tag", 3000)}
+
+    # when
+    refused = unrestorable_records(_store([deep], indexes=[_index("by_tag", "tag", unique=True)]))
+
+    # then
+    assert refused == []

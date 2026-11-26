@@ -12,6 +12,7 @@ from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, PRODUCED_BY_NOVNC
 from src.session.cookie_shape import LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN
 from src.session.session_manager import SessionManager
+from tests.shared_encoded_arrays import doubling_encoded_array, value_holding, value_referencing_a_chain
 from tests.stored_cookie_values import cookie_values
 
 _URL = "https://www.example.net/page"
@@ -1784,6 +1785,42 @@ async def test_import_refuses_a_host_of_200000_characters_within_one_second(
     client: AsyncClient, payload: dict[str, Any], field: str
 ) -> None:
     # given
+    started = time.perf_counter()
+
+    # when
+    fields = await _refused_import_keeps_the_stored_record(client, payload, field)
+
+    # then
+    assert time.perf_counter() - started < _ONE_SECOND
+    assert all(field in name for name in fields)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("origin", "field"),
+    [
+        pytest.param(
+            _with_records(1, [{"keyEncoded": doubling_encoded_array(40), "value": "v"}]),
+            "keyEncoded",
+            id="key-encoded-of-40-doubling-levels",
+        ),
+        pytest.param(
+            _with_records(0, [{"valueEncoded": value_holding("fbase_key", doubling_encoded_array(40))}]),
+            "records",
+            id="value-encoded-of-40-doubling-levels-at-the-store-key-path",
+        ),
+        pytest.param(
+            _with_records(0, [{"valueEncoded": value_referencing_a_chain("fbase_key", 3000)}]),
+            "records",
+            id="value-encoded-nesting-3000-levels-through-references-at-the-store-key-path",
+        ),
+    ],
+)
+async def test_import_refuses_a_key_that_reaches_one_array_twice_or_too_deep_within_one_second(
+    client: AsyncClient, origin: dict[str, Any], field: str
+) -> None:
+    # given
+    payload = _payload(storage_state={"cookies": _STORAGE["cookies"], "origins": [origin]})
     started = time.perf_counter()
 
     # when

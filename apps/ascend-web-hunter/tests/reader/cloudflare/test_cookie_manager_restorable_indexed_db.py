@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,6 +14,7 @@ from src.config.config import settings
 from src.reader.cloudflare import cookie_manager as cookie_manager_module
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, CookieManager
 from src.session.tenant_sessions import stored_sessions_for
+from tests.shared_encoded_arrays import doubling_encoded_array
 
 _URL = "https://app.example.com/dashboard"
 _ORIGIN = "https://app.example.com"
@@ -93,6 +95,22 @@ async def test_a_capture_playwright_restores_whole_is_saved_whole_and_logs_nothi
     # then
     assert _stored_databases(manager) == capture["origins"][0]["indexedDB"]
     assert "IndexedDB" not in caplog.text
+
+
+async def test_a_capture_with_a_key_of_40_doubling_levels_loses_that_record_within_one_second() -> None:
+    # given
+    manager = _fresh()
+    capture = _capture(
+        _database("first", [{"keyEncoded": doubling_encoded_array(40), "value": "v"}, _LOGIN_RECORD])
+    )
+    started = time.perf_counter()
+
+    # when
+    await manager.save_storage_state(_URL, capture, None, None, PRODUCED_BY_NOVNC, replaces_login=True)
+
+    # then
+    assert time.perf_counter() - started < 1.0
+    assert [database["stores"][0]["records"] for database in _stored_databases(manager)] == [[_LOGIN_RECORD]]
 
 
 def _stored_auth(manager: CookieManager) -> dict[str, Any]:
@@ -257,6 +275,25 @@ async def test_redis_removes_the_failed_indexed_db_and_keeps_the_session_lifetim
     assert 0 < direct.ttl(_REDIS_KEY) <= settings.SESSION_AUTH_TTL_SECONDS
 
 
+async def test_redis_removes_the_failed_indexed_db_and_keeps_the_remaining_session_lifetime() -> None:
+    # given
+    manager, direct = _with_redis()
+    await _save(manager, _capture(_database("first", [_LOGIN_RECORD])))
+    replayed = await manager.get_storage_state(_URL)
+    assert replayed is not None
+    remaining = 600
+    direct.expire(_REDIS_KEY, remaining)
+
+    # when
+    await manager.forget_unrestorable_indexed_db(_URL, None, replayed)
+
+    # then
+    assert json.loads(_raw(direct))["auth"]["storage_state"]["origins"] == [
+        {"origin": _ORIGIN, "localStorage": []}
+    ]
+    assert 0 < direct.ttl(_REDIS_KEY) <= remaining
+
+
 async def test_a_stored_session_that_changes_on_every_attempt_keeps_its_indexed_db(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -328,59 +365,6 @@ async def test_a_redis_failure_while_removing_the_failed_indexed_db_falls_back_t
         {"origin": _ORIGIN, "localStorage": []}
     ]
     assert "redis is down" in caplog.text
-
-
-async def test_a_save_that_lands_while_memory_removes_the_failed_indexed_db_is_kept() -> None:
-    # given
-    manager = _fresh()
-    await _save(manager, _NEWER_CAPTURE)
-    newer = manager._memory_store[_MEMORY_KEY]
-    await _save(manager, _capture(_database("first", [_LOGIN_RECORD])))
-    replayed = await manager.get_storage_state(_URL)
-    assert replayed is not None
-    older = manager._memory_store[_MEMORY_KEY]
-    real = cookie_manager_module._without_failed_indexed_db
-
-    def a_save_lands_first(stored: dict[str, Any], replayed_state: dict[str, Any]) -> tuple[Any, int]:
-        if manager._memory_store[_MEMORY_KEY] is older:
-            manager._memory_store[_MEMORY_KEY] = newer
-
-        return real(stored, replayed_state)
-
-    # when
-    with patch(_WITHOUT_FAILED, side_effect=a_save_lands_first):
-        await manager.forget_unrestorable_indexed_db(_URL, None, replayed)
-
-    # then
-    assert manager._memory_store[_MEMORY_KEY] is newer
-
-
-async def test_a_session_in_memory_that_changes_on_every_attempt_keeps_its_indexed_db(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # given
-    manager = _fresh()
-    await _save(manager, _capture(_database("first", [_LOGIN_RECORD])))
-    replayed = await manager.get_storage_state(_URL)
-    assert replayed is not None
-    older = manager._memory_store[_MEMORY_KEY]
-    real = cookie_manager_module._without_failed_indexed_db
-
-    def a_save_lands_each_time(stored: dict[str, Any], replayed_state: dict[str, Any]) -> tuple[Any, int]:
-        manager._memory_store[_MEMORY_KEY] = json.loads(json.dumps(older))
-
-        return real(stored, replayed_state)
-
-    # when
-    with (
-        caplog.at_level(logging.WARNING, logger="src.reader.cloudflare.cookie_manager"),
-        patch(_WITHOUT_FAILED, side_effect=a_save_lands_each_time),
-    ):
-        await manager.forget_unrestorable_indexed_db(_URL, None, replayed)
-
-    # then
-    assert manager._memory_store[_MEMORY_KEY] == older
-    assert [record.getMessage() for record in caplog.records if "Kept the IndexedDB" in record.getMessage()]
 
 
 async def test_a_failed_replay_of_another_tenant_changes_no_stored_session() -> None:

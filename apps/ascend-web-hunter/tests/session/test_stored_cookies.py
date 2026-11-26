@@ -128,9 +128,22 @@ def test_an_expired_cookie_is_not_sent_and_a_session_cookie_is() -> None:
     assert sent == ["live", "session"]
 
 
-def test_a_domain_cookie_of_an_address_goes_to_that_address_only() -> None:
+def test_a_domain_cookie_never_goes_to_an_address_that_ends_with_its_domain() -> None:
     # given
-    cookies = _jar(_entry("sid", ".93.184.216.34"), _entry("sub", ".184.216.34"))
+    cookies = StoredCookies((StoredCookie("sub", "v", "184.216.34", host_only=False),))
+
+    # when
+    sent = _names(cookies, "https://93.184.216.34/a.pdf")
+
+    # then
+    assert sent == []
+
+
+def test_only_a_host_only_cookie_of_an_address_goes_to_that_address() -> None:
+    # given
+    cookies = _jar(
+        _entry("dotted", ".93.184.216.34"), _entry("sub", ".184.216.34"), _entry("sid", "93.184.216.34")
+    )
 
     # when
     sent = _names(cookies, "https://93.184.216.34/a.pdf")
@@ -212,3 +225,29 @@ def test_a_stored_cookie_holds_the_host_the_browsers_store(domain: str, stored: 
     # then
     assert cookie is not None
     assert (cookie.domain, cookie.host_only) == (stored, host_only)
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        pytest.param(".github.io", id="private-suffix"),
+        pytest.param(".com", id="public-suffix"),
+        pytest.param(".localhost", id="dot-before-a-single-label"),
+        pytest.param("::1", id="address-without-brackets"),
+        pytest.param("https://example.com", id="address-with-a-scheme"),
+    ],
+)
+def test_a_stored_entry_whose_domain_no_browser_restores_builds_no_cookie(domain: str) -> None:
+    # when / then
+    assert StoredCookie.from_playwright(_entry("sid", domain)) is None
+
+
+def test_a_cookie_stored_for_a_private_suffix_is_sent_to_no_owner_of_it() -> None:
+    # given
+    cookies = _jar(_entry("sid", ".github.io"))
+
+    # when
+    sent = [_names(cookies, f"https://{owner}.github.io/") for owner in ("alice", "bob")]
+
+    # then
+    assert sent == [[], []]

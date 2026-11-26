@@ -435,6 +435,16 @@ def test_an_address_whose_stored_host_is_on_the_site_belongs_to_it(address: str,
     [
         pytest.param("app.example.org:443", "example.com", id="other-site-with-a-port"),
         pytest.param("example.com", "", id="no-site"),
+        pytest.param(
+            "https://xn--a-" + "b" * 1000 + ".example.com",
+            "example.com",
+            id="origin-with-a-label-no-host-can-have",
+        ),
+        pytest.param(
+            "https://www.xn--a-" + "b" * 1000 + ".example.com/frame",
+            "example.com",
+            id="frame-with-a-long-punycode-label",
+        ),
     ],
 )
 def test_an_address_of_another_site_does_not_belong_to_it(address: str, site: str) -> None:

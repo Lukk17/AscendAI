@@ -20,5 +20,14 @@ def site_replay(
     return StoredReplay(storage_state={"cookies": cookies, "origins": []}, user_agent=user_agent)
 
 
+def address_replay(values: dict[str, str], address: str) -> StoredReplay:
+    """A replay of host-only cookies of *address* holding *values*, the only kind a browser keeps for it."""
+    cookies = [
+        {"name": name, "value": value, "domain": address, "path": "/"} for name, value in values.items()
+    ]
+
+    return StoredReplay(storage_state={"cookies": cookies, "origins": []})
+
+
 def cookie_values(cookies: StoredCookies) -> dict[str, str]:
     return {cookie.name: cookie.value for cookie in cookies.cookies}

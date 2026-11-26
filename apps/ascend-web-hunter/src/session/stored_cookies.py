@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import urlsplit
 
-from src.session.cookie_shape import stored_cookie_host
+from src.session.cookie_shape import is_cookie_domain, stored_cookie_host
 
 _HTTPS_SCHEME: Final[str] = "https"
 _ROOT_PATH: Final[str] = "/"
@@ -57,19 +57,19 @@ class StoredCookie:
 
     @classmethod
     def from_playwright(cls, cookie: Mapping[str, Any]) -> "StoredCookie | None":
-        """The cookie a Playwright storage_state entry describes, or None when it names no domain."""
+        """The cookie a Playwright storage_state entry describes, or None when its domain is no domain both
+        browsers restore, such as a suffix after a leading dot."""
         name = cookie.get("name")
         value = cookie.get("value")
         raw_domain = str(cookie.get("domain") or "").strip()
-        domain = stored_cookie_host(raw_domain)
-        if not isinstance(name, str) or not isinstance(value, str) or not domain:
+        if not isinstance(name, str) or not isinstance(value, str) or not is_cookie_domain(raw_domain):
             return None
         path = cookie.get("path")
 
         return cls(
             name=name,
             value=value,
-            domain=domain,
+            domain=stored_cookie_host(raw_domain),
             host_only=not raw_domain.startswith(_DOMAIN_COOKIE_MARK),
             path=path if isinstance(path, str) and path.startswith(_ROOT_PATH) else _ROOT_PATH,
             secure=cookie.get("secure") is True,

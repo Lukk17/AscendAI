@@ -11,9 +11,10 @@ Not part of the unit gate: excluded through `--ignore=tests/integration` in
 import threading
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from playwright.async_api import async_playwright
 
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, cookie_manager
@@ -21,8 +22,11 @@ from src.reader.strategies.base_strategy import BaseStrategy
 from src.reader.strategies.crawlee_strategy import CrawleeStrategy
 from src.reader.strategies.patchright_strategy import PatchrightStrategy
 from src.reader.strategies.playwright_strategy import PlaywrightStrategy
-from src.session.replay_context import new_replay_context
+from src.session.replay_context import new_replay_context, restore_replay
 from src.validator.url_validator import url_validator
+
+if TYPE_CHECKING:
+    from playwright.async_api import StorageState
 
 pytestmark = pytest.mark.filterwarnings("ignore:Implicitly cleaning up:ResourceWarning")
 """Crawlee launches persistent browser contexts in temp dirs it never closes
@@ -181,3 +185,126 @@ async def test_the_first_failed_restore_removes_the_stored_indexed_db_so_the_nex
     assert [origin.get("indexedDB") for origin in stored["origins"]] == [None]
     assert stored["origins"][0]["localStorage"] == [{"name": "auth_token", "value": "stored-token"}]
     assert all("cookie session=signed-in" in page and "stored-token" in page for page in (first, second))
+
+
+_WIDGETS_ORIGIN = "https://widgets.example.net"
+_SITE_DATABASE = {
+    "name": "tokens",
+    "version": 1,
+    "stores": [
+        {
+            "name": "tokens",
+            "autoIncrement": False,
+            "records": [{"key": "auth", "value": "stored-idb-token"}],
+            "indexes": [],
+        }
+    ],
+}
+
+
+async def test_a_third_party_origin_playwright_cannot_restore_loses_only_its_own_indexed_db(
+    web_server: str,
+) -> None:
+    # given
+    url = f"{web_server}{_PAGE_PATH}"
+    state = _stored_session(_WIDGETS_ORIGIN)
+    state["origins"].insert(0, {"origin": web_server, "localStorage": [], "indexedDB": [_SITE_DATABASE]})
+    await cookie_manager.save_storage_state(
+        url,
+        state,
+        _STORED_AGENT,
+        None,
+        PRODUCED_BY_NOVNC,
+        replaces_login=True,
+        browser_family=BrowserFamily.CHROMIUM,
+    )
+
+    # when
+    page = str(await PlaywrightStrategy(lambda: _STORED_AGENT, url_validator).get_html(url))
+    stored = await cookie_manager.get_storage_state(url)
+
+    # then
+    assert "cookie session=signed-in" in page
+    assert stored is not None
+    assert [(origin["origin"], origin.get("indexedDB")) for origin in stored["origins"]] == [
+        (web_server, [_SITE_DATABASE]),
+        (_WIDGETS_ORIGIN, None),
+    ]
+
+
+_QUOTA_ORIGIN = "https://quota.example"
+_COUNT_RECORDS = """async () => {
+  const db = await new Promise((resolve, reject) => {
+    const open = indexedDB.open('big');
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  return await new Promise((resolve) => {
+    const count = db.transaction('big').objectStore('big').count();
+    count.onsuccess = () => resolve(count.result);
+  });
+}"""
+
+
+async def test_a_restore_over_the_quota_of_the_origin_keeps_the_stored_indexed_db() -> None:
+    # given
+    url = f"{_QUOTA_ORIGIN}/account"
+    big = {
+        "name": "big",
+        "version": 1,
+        "stores": [
+            {
+                "name": "big",
+                "autoIncrement": False,
+                "records": [{"key": "k", "value": "x" * 100_000}],
+                "indexes": [],
+            }
+        ],
+    }
+    login = {
+        "cookies": [],
+        "origins": [
+            {
+                "origin": _QUOTA_ORIGIN,
+                "localStorage": [{"name": "auth_token", "value": "t"}],
+                "indexedDB": [big],
+            }
+        ],
+    }
+    await cookie_manager.save_storage_state(
+        url,
+        login,
+        _STORED_AGENT,
+        None,
+        PRODUCED_BY_NOVNC,
+        replaces_login=True,
+        browser_family=BrowserFamily.CHROMIUM,
+    )
+    replayed = await cookie_manager.get_storage_state(url)
+    assert replayed is not None
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        context = await browser.new_context()
+        page = await context.new_page()
+        await page.route("**/*", lambda route: route.fulfill(body="<html></html>", content_type="text/html"))
+        await page.goto(f"{_QUOTA_ORIGIN}/")
+        session = await context.new_cdp_session(page)
+        await session.send("Storage.overrideQuotaForOrigin", {"origin": _QUOTA_ORIGIN, "quotaSize": 1})
+
+        # when
+        await restore_replay(
+            lambda state: context.set_storage_state(cast("StorageState", state)),
+            replayed,
+            url,
+            None,
+            family=BrowserFamily.CHROMIUM,
+        )
+        await page.goto(f"{_QUOTA_ORIGIN}/again")
+        restored_records = await page.evaluate(_COUNT_RECORDS)
+        await browser.close()
+
+    # then
+    stored = await cookie_manager.get_storage_state(url)
+    assert restored_records == 0
+    assert stored is not None
+    assert stored["origins"][0]["indexedDB"] == [big]

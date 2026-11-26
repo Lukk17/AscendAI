@@ -17,7 +17,10 @@ _SITE_EXTRACT = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None, inclu
 
 
 def registrable_site(host: str) -> str | None:
-    """The registrable domain of *host*, or None for a host with none, such as an address or a suffix."""
+    """The registrable domain of *host*, or None for a host with none, such as an address, a suffix or a
+    host longer than `fits_host_lengths` allows."""
+    if not fits_host_lengths(host):
+        return None
     extracted = _SITE_EXTRACT(host)
     if extracted.domain and extracted.suffix:
         return f"{extracted.domain}.{extracted.suffix}"
@@ -26,8 +29,9 @@ def registrable_site(host: str) -> str | None:
 
 
 def is_public_suffix(host: str) -> bool:
-    """True when *host* itself is a public or a private suffix, such as ``co.uk`` or ``github.io``."""
-    return not _SITE_EXTRACT(host).domain
+    """True when *host* itself is a public or a private suffix, such as ``co.uk`` or ``github.io``, or a
+    host longer than `fits_host_lengths` allows, which no site can have."""
+    return not fits_host_lengths(host) or not _SITE_EXTRACT(host).domain
 
 
 def fits_host_lengths(host: str) -> bool:

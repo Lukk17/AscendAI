@@ -4,20 +4,23 @@ Every tier that replays a stored session creates its context here, so a stored I
 in `src.session.indexed_db_shape` refuses still never fails the read: the cookies and localStorage go on.
 When a Chromium tier fails on the stored data itself, with one of the DataError, DataCloneError,
 ConstraintError, SyntaxError, TypeError or InvalidAccessError messages Chromium 148 was measured to give,
-the stored login loses that IndexedDB, so the next read restores it whole. Any other failure, and every
-failure in Camoufox, replays without IndexedDB for that read only and keeps the stored IndexedDB.
+each origin's IndexedDB is restored alone, and the stored login loses the IndexedDB of each origin that
+fails alone on its data, so the next read restores the rest whole. The aborted upgrade counts as such a
+failure only when the stored layout is one Chromium cannot create. Any other failure, and every failure in
+Camoufox, replays without IndexedDB for that read only and keeps the stored IndexedDB.
 """
 
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping
-from typing import Any, Final
+from collections.abc import Awaitable, Callable, Collection, Mapping
+from typing import Any, Final, Protocol
 
 from patchright.async_api import Error as PatchrightError
 from playwright.async_api import Error as PlaywrightError
 
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import CookieManager, cookie_manager
+from src.session.indexed_db_shape import holds_an_uncreatable_layout
 
 logger = logging.getLogger(__name__)
 
@@ -43,9 +46,8 @@ _CHROMIUM_DATA_ERRORS: Final[tuple[re.Pattern[str], ...]] = tuple(
         _ADD_FAILURE + r".+ could not be cloned\.",
         re.escape("Key already exists in the object store."),
         r"Unable to add key to index '.*': at least one key does not satisfy the uniqueness requirements\.",
-        re.escape("Version change transaction was aborted in upgradeneeded event handler."),
         r"\w+ is not a constructor",
-        r"Cannot read properties of (?:null|undefined) \(reading '.*'\)",
+        r"Cannot read properties of (?:null|undefined) \(reading '[mpb]'\)",
         r"value\.\w+ is not iterable",
         re.escape("Failed to construct 'URL': Invalid URL"),
         r"Cannot convert .* to a BigInt",
@@ -54,23 +56,81 @@ _CHROMIUM_DATA_ERRORS: Final[tuple[re.Pattern[str], ...]] = tuple(
 )
 
 
-def _fails_on_the_stored_data(error: Exception, family: BrowserFamily) -> bool:
-    detail = str(error).partition(_DETAIL_START)[2].partition(_DETAIL_END)[0]
+_UPGRADE_ABORTED: Final[str] = "Version change transaction was aborted in upgradeneeded event handler."
+_RESTORE_ERRORS: Final[tuple[type[Exception], ...]] = (PlaywrightError, PatchrightError)
 
-    return family is BrowserFamily.CHROMIUM and any(
-        pattern.fullmatch(detail) for pattern in _CHROMIUM_DATA_ERRORS
-    )
+
+class _Closable(Protocol):
+    async def close(self) -> None: ...
+
+
+def _fails_on_the_stored_data(
+    error: Exception, family: BrowserFamily, storage_state: Mapping[str, Any]
+) -> bool:
+    detail = str(error).partition(_DETAIL_START)[2].partition(_DETAIL_END)[0]
+    if family is not BrowserFamily.CHROMIUM:
+        return False
+    if detail == _UPGRADE_ABORTED:
+        return holds_an_uncreatable_layout(storage_state)
+
+    return any(pattern.fullmatch(detail) for pattern in _CHROMIUM_DATA_ERRORS)
+
+
+def _is_indexed_db_failure(error: Exception) -> bool:
+    return INDEXED_DB_RESTORE_FAILURE in str(error)
+
+
+def _keeping_indexed_db_of(storage_state: Mapping[str, Any], origins: Collection[object]) -> dict[str, Any]:
+    """*storage_state* with the IndexedDB of *origins* only, *storage_state* unchanged."""
+    return {
+        **storage_state,
+        "origins": [
+            origin
+            if origin.get("origin") in origins
+            else {name: value for name, value in origin.items() if name != "indexedDB"}
+            for origin in storage_state.get("origins", [])
+        ],
+    }
 
 
 def without_indexed_db(storage_state: Mapping[str, Any]) -> dict[str, Any]:
     """*storage_state* with its cookies and localStorage and no IndexedDB, *storage_state* unchanged."""
-    return {
-        **storage_state,
-        "origins": [
-            {name: value for name, value in origin.items() if name != "indexedDB"}
-            for origin in storage_state.get("origins", [])
-        ],
-    }
+    return _keeping_indexed_db_of(storage_state, ())
+
+
+def _origins_with_indexed_db(storage_state: Mapping[str, Any]) -> list[object]:
+    return [origin.get("origin") for origin in storage_state.get("origins", []) if origin.get("indexedDB")]
+
+
+async def _origins_failing_alone[ResultT](
+    restore: Callable[[dict[str, Any]], Awaitable[ResultT]],
+    storage_state: dict[str, Any],
+    origins: list[object],
+    family: BrowserFamily,
+    discard: Callable[[ResultT], Awaitable[object]] | None,
+) -> tuple[set[object], set[object]]:
+    """The origins whose IndexedDB fails alone on its data, and all whose IndexedDB fails alone."""
+    on_the_data: set[object] = set()
+    failing: set[object] = set()
+    for origin in origins:
+        alone = _keeping_indexed_db_of(storage_state, (origin,))
+        try:
+            restored = await restore(alone)
+        except _RESTORE_ERRORS as error:
+            if not _is_indexed_db_failure(error):
+                raise
+            failing.add(origin)
+            if _fails_on_the_stored_data(error, family, alone):
+                on_the_data.add(origin)
+            continue
+        if discard is not None:
+            await discard(restored)
+
+    return on_the_data, failing
+
+
+async def _close(context: _Closable) -> None:
+    await context.close()
 
 
 async def restore_replay[ResultT](
@@ -80,43 +140,63 @@ async def restore_replay[ResultT](
     profile: str | None,
     *,
     family: BrowserFamily,
+    discard: Callable[[ResultT], Awaitable[object]] | None = None,
 ) -> ResultT:
-    """Restore *storage_state* through *restore*, then without IndexedDB when Playwright cannot restore it.
+    """Restore *storage_state* through *restore*, then without the IndexedDB Playwright cannot restore.
 
-    The stored session of *url* and *profile* loses the IndexedDB that failed only when a *family*
-    Chromium browser failed on the stored data, see the module docstring.
+    When a *family* Chromium browser failed on the stored data, each origin's IndexedDB is restored alone,
+    every such result handed to *discard*, and the stored session of *url* and *profile* loses the
+    IndexedDB of each origin that fails alone on its data, see the module docstring.
 
     Raises:
         PlaywrightError: when the restore fails for another reason, or fails again without IndexedDB.
     """
     try:
         return await restore(storage_state)
-    except (PlaywrightError, PatchrightError) as error:
-        if INDEXED_DB_RESTORE_FAILURE not in str(error):
+    except _RESTORE_ERRORS as error:
+        if not _is_indexed_db_failure(error):
             raise
-        forgets = _fails_on_the_stored_data(error, family)
-        site = CookieManager.registrable_domain(url)
-        if forgets:
-            logger.warning(
-                "[ReplayContext] Replayed the stored session of %s without its IndexedDB, "
-                "Playwright could not restore it: %s",
-                site,
-                type(error).__name__,
-            )
-        else:
-            logger.warning(
-                "[ReplayContext] Replayed the stored session of %s without its IndexedDB for this read only "
-                "and kept the stored IndexedDB, the restore failed for a reason other than its data: %s",
-                site,
-                type(error).__name__,
-            )
-    if forgets:
-        await cookie_manager.forget_unrestorable_indexed_db(url, profile, storage_state)
+        failure = error
+    site = CookieManager.registrable_domain(url)
+    origins = _origins_with_indexed_db(storage_state)
+    on_the_data: set[object] = set()
+    failing: set[object] = set(origins)
+    if _fails_on_the_stored_data(failure, family, storage_state):
+        on_the_data, failing = (
+            (set(origins), set(origins))
+            if len(origins) == 1
+            else await _origins_failing_alone(restore, storage_state, origins, family, discard)
+        )
+    if on_the_data:
+        logger.warning(
+            "[ReplayContext] Replayed the stored session of %s without its IndexedDB, "
+            "Playwright could not restore it: %s",
+            site,
+            type(failure).__name__,
+        )
+        await cookie_manager.forget_unrestorable_indexed_db(
+            url, profile, _keeping_indexed_db_of(storage_state, on_the_data)
+        )
+    else:
+        logger.warning(
+            "[ReplayContext] Replayed the stored session of %s without its IndexedDB for this read only "
+            "and kept the stored IndexedDB, the restore failed for a reason other than its data: %s",
+            site,
+            type(failure).__name__,
+        )
+    restorable = [origin for origin in origins if origin not in failing]
+    if not failing or not restorable:
+        return await restore(without_indexed_db(storage_state))
+    try:
+        return await restore(_keeping_indexed_db_of(storage_state, restorable))
+    except _RESTORE_ERRORS as error:
+        if not _is_indexed_db_failure(error):
+            raise
 
     return await restore(without_indexed_db(storage_state))
 
 
-async def new_replay_context[ContextT](
+async def new_replay_context[ContextT: _Closable](
     new_context: Callable[..., Awaitable[ContextT]],
     url: str,
     profile: str | None,
@@ -137,5 +217,10 @@ async def new_replay_context[ContextT](
         return await new_context(**options)
 
     return await restore_replay(
-        lambda state: new_context(**options, storage_state=state), storage_state, url, profile, family=family
+        lambda state: new_context(**options, storage_state=state),
+        storage_state,
+        url,
+        profile,
+        family=family,
+        discard=_close,
     )

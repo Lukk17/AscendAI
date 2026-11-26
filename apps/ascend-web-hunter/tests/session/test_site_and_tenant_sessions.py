@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from src.session.site import registrable_site
+from src.session.site import is_public_suffix, registrable_site
 from src.session.tenant_sessions import stored_sessions_allowed, stored_sessions_for, stored_sessions_serve
 
 
@@ -24,6 +24,19 @@ def test_the_site_of_a_host_counts_private_suffixes(host: str, site: str | None)
 
     # then
     assert found == site
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        pytest.param("a" * 64 + ".example.com", id="label-of-64-characters"),
+        pytest.param("xn--a-" + "b" * 1000 + ".example.com", id="punycode-label-of-1006-characters"),
+        pytest.param(("a" * 63 + ".") * 3 + "a" * 62 + ".com", id="host-of-258-characters"),
+    ],
+)
+def test_a_host_no_site_can_have_has_no_registrable_site_and_counts_as_a_suffix(host: str) -> None:
+    # when / then
+    assert (registrable_site(host), is_public_suffix(host)) == (None, True)
 
 
 @pytest.mark.parametrize(("tenant", "serves"), [("default", True), ("e2e-dl-b", False), ("acme", False)])

@@ -2,7 +2,7 @@
 
 import logging
 from typing import Any
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from patchright.async_api import Error as PatchrightError
@@ -56,9 +56,10 @@ _CHROMIUM_DATA_ERRORS: list[Any] = [
         "Unable to add key to index 'email': at least one key does not satisfy the uniqueness requirements.",
         id="repeated-unique-index-key",
     ),
-    pytest.param("Version change transaction was aborted in upgradeneeded event handler.", id="schema-error"),
     pytest.param("TypedArrayConstructor is not a constructor", id="unknown-typed-array"),
     pytest.param("Cannot read properties of null (reading 'b')", id="missing-binary-field"),
+    pytest.param("Cannot read properties of null (reading 'm')", id="missing-error-field"),
+    pytest.param("Cannot read properties of undefined (reading 'p')", id="missing-regular-expression-field"),
     pytest.param("value.a is not iterable", id="array-that-is-no-list"),
     pytest.param("value.o is not iterable", id="object-that-is-no-list"),
     pytest.param("Failed to construct 'URL': Invalid URL", id="invalid-address"),
@@ -83,6 +84,11 @@ _OTHER_RESTORE_FAILURES: list[Any] = [
         f"{_ADD}The parameter is not a valid key. And more", id="data-error-text-with-more-after-it"
     ),
     pytest.param("", id="no-detail"),
+    pytest.param("Cannot read properties of null (reading 'databases')", id="no-indexed-db-in-the-page"),
+    pytest.param(
+        "Version change transaction was aborted in upgradeneeded event handler.",
+        id="upgrade-aborted-with-a-layout-chromium-creates",
+    ),
 ]
 
 
@@ -287,3 +293,318 @@ async def test_a_second_indexed_db_restore_failure_is_raised() -> None:
         await restore_replay(restore, _state(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
     assert restore.await_args_list == [call(_state()), call(_without_indexed_db())]
     forget.assert_awaited_once_with(_URL, _PROFILE, _state())
+
+
+_UPGRADE_ABORTED = "Version change transaction was aborted in upgradeneeded event handler."
+
+
+def _store(**shape: Any) -> dict[str, Any]:
+    return {"name": "store", "autoIncrement": False, "records": [], "indexes": [], **shape}
+
+
+def _index(**shape: Any) -> dict[str, Any]:
+    return {"name": "by_a", "keyPath": "a", "multiEntry": False, "unique": False, **shape}
+
+
+def _state_of_stores(*stores: dict[str, Any]) -> dict[str, Any]:
+    state = _state()
+    state["origins"][0]["indexedDB"] = [{"name": "app", "version": 1, "stores": list(stores)}]
+
+    return state
+
+
+@pytest.mark.parametrize(
+    "stores",
+    [
+        pytest.param([_store(), _store()], id="repeated-store-name"),
+        pytest.param([_store(indexes=[_index(), _index()])], id="repeated-index-name"),
+        pytest.param([_store(autoIncrement=True, keyPath="")], id="auto-increment-over-an-empty-key-path"),
+        pytest.param(
+            [_store(autoIncrement=True, keyPathArray=["a"])], id="auto-increment-over-a-key-path-array"
+        ),
+        pytest.param([_store(keyPath="a b")], id="store-key-path-syntax"),
+        pytest.param([_store(keyPathArray=["a", "b c"])], id="store-key-path-array-item-syntax"),
+        pytest.param([_store(keyPathArray=[])], id="empty-store-key-path-array"),
+        pytest.param([_store(indexes=[_index(keyPath="1x")])], id="index-key-path-syntax"),
+        pytest.param(
+            [_store(indexes=[{"name": "i", "keyPathArray": [], "multiEntry": False, "unique": False}])],
+            id="empty-index-key-path-array",
+        ),
+        pytest.param(
+            [
+                _store(
+                    indexes=[{"name": "i", "keyPathArray": ["a", "b"], "multiEntry": True, "unique": False}]
+                )
+            ],
+            id="multi-entry-over-a-key-path-array",
+        ),
+    ],
+)
+async def test_an_aborted_upgrade_of_a_layout_chromium_cannot_create_forgets_the_stored_indexed_db(
+    stores: list[dict[str, Any]],
+) -> None:
+    # given
+    state = _state_of_stores(*stores)
+    restore = AsyncMock(
+        side_effect=[PlaywrightError(f"{_RESTORE_FAILURE_PREFIX}{_UPGRADE_ABORTED}"), "context"]
+    )
+
+    # when
+    with patch(_FORGET, new=AsyncMock()) as forget:
+        context = await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert context == "context"
+    forget.assert_awaited_once_with(_URL, _PROFILE, state)
+
+
+@pytest.mark.parametrize(
+    "stores",
+    [
+        pytest.param([], id="no-store"),
+        pytest.param(
+            [
+                _store(
+                    keyPath="a.b",
+                    indexes=[_index(), _index(name="by_pair", keyPath=None, keyPathArray=["a", "c"])],
+                ),
+                _store(
+                    name="second",
+                    autoIncrement=True,
+                    keyPath="id",
+                    indexes=[{"name": "i", "multiEntry": True, "unique": True}],
+                ),
+            ],
+            id="stores-and-indexes-chromium-creates",
+        ),
+    ],
+)
+async def test_an_aborted_upgrade_of_a_layout_chromium_creates_keeps_the_stored_indexed_db(
+    stores: list[dict[str, Any]],
+) -> None:
+    # given
+    state = _state_of_stores(*stores)
+    restore = AsyncMock(
+        side_effect=[PlaywrightError(f"{_RESTORE_FAILURE_PREFIX}{_UPGRADE_ABORTED}"), "context"]
+    )
+
+    # when
+    with patch(_FORGET, new=AsyncMock()) as forget:
+        context = await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert context == "context"
+    forget.assert_not_awaited()
+
+
+_SITE_ORIGIN = "https://app.example.com"
+_FRAME_ORIGIN = "https://widgets.example.net"
+_DATA_ERROR = PlaywrightError(f"{_RESTORE_FAILURE}\nCall log:")
+_OTHER_ERROR = PlaywrightError(f"{_RESTORE_FAILURE_PREFIX}Internal error.")
+
+
+def _database(name: str) -> list[dict[str, Any]]:
+    return [{"name": name, "version": 1, "stores": []}]
+
+
+def _two_origins() -> dict[str, Any]:
+    return {
+        "cookies": [{"name": "session", "value": "secret-cookie", "domain": "app.example.com", "path": "/"}],
+        "origins": [
+            {
+                "origin": _SITE_ORIGIN,
+                "localStorage": [{"name": "token", "value": "t"}],
+                "indexedDB": _database("site"),
+            },
+            {"origin": _FRAME_ORIGIN, "localStorage": [], "indexedDB": _database("frame")},
+        ],
+    }
+
+
+def _keeping(*origins: str) -> dict[str, Any]:
+    state = _two_origins()
+    for origin in state["origins"]:
+        if origin["origin"] not in origins:
+            del origin["indexedDB"]
+
+    return state
+
+
+def _restoring(failing: dict[str, Exception], made: list[MagicMock]) -> AsyncMock:
+    async def restore(state: dict[str, Any]) -> MagicMock:
+        for origin in state["origins"]:
+            if origin.get("indexedDB") and origin["origin"] in failing:
+                raise failing[origin["origin"]]
+        context = MagicMock(close=AsyncMock())
+        made.append(context)
+
+        return context
+
+    return AsyncMock(side_effect=restore)
+
+
+async def _close(context: MagicMock) -> None:
+    await context.close()
+
+
+async def test_a_data_error_of_one_origin_forgets_only_that_origin_and_replays_the_others() -> None:
+    # given
+    made: list[MagicMock] = []
+    restore = _restoring({_FRAME_ORIGIN: _DATA_ERROR}, made)
+
+    # when
+    with patch(_FORGET, new=AsyncMock()) as forget:
+        context = await restore_replay(
+            restore, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=_close
+        )
+
+    # then
+    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_FRAME_ORIGIN))
+    assert restore.await_args_list == [
+        call(_two_origins()),
+        call(_keeping(_SITE_ORIGIN)),
+        call(_keeping(_FRAME_ORIGIN)),
+        call(_keeping(_SITE_ORIGIN)),
+    ]
+    assert context is made[-1]
+    made[0].close.assert_awaited_once()
+    context.close.assert_not_awaited()
+
+
+async def test_an_origin_that_fails_alone_for_another_reason_is_left_out_of_this_read_and_kept() -> None:
+    # given
+    made: list[MagicMock] = []
+    restore = _restoring({_SITE_ORIGIN: _DATA_ERROR, _FRAME_ORIGIN: _OTHER_ERROR}, made)
+
+    # when
+    with patch(_FORGET, new=AsyncMock()) as forget:
+        context = await restore_replay(
+            restore, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=_close
+        )
+
+    # then
+    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_SITE_ORIGIN))
+    assert restore.await_args_list[-1] == call(_keeping())
+    assert context is made[-1]
+
+
+async def test_origins_that_restore_alone_but_fail_together_keep_their_indexed_db_and_replay_without_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    made: list[MagicMock] = []
+
+    async def fails_together(state: dict[str, Any]) -> MagicMock:
+        if sum(bool(origin.get("indexedDB")) for origin in state["origins"]) > 1:
+            raise _DATA_ERROR
+        context = MagicMock(close=AsyncMock())
+        made.append(context)
+
+        return context
+
+    restore = AsyncMock(side_effect=fails_together)
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger="src.session.replay_context"),
+        patch(_FORGET, new=AsyncMock()) as forget,
+    ):
+        context = await restore_replay(
+            restore, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=_close
+        )
+
+    # then
+    forget.assert_not_awaited()
+    assert restore.await_args_list[-2:] == [
+        call(_keeping(_FRAME_ORIGIN)),
+        call(without_indexed_db(_two_origins())),
+    ]
+    assert context is made[-1]
+    assert [made[0].close.await_count, made[1].close.await_count, context.close.await_count] == [1, 1, 0]
+    assert [record.getMessage() for record in caplog.records] == [_KEPT]
+
+
+async def test_a_restore_that_returns_nothing_needs_nothing_discarded() -> None:
+    # given
+    async def set_storage_state(state: dict[str, Any]) -> None:
+        if any(origin.get("indexedDB") and origin["origin"] == _FRAME_ORIGIN for origin in state["origins"]):
+            raise _DATA_ERROR
+
+    restore = AsyncMock(side_effect=set_storage_state)
+
+    # when
+    with patch(_FORGET, new=AsyncMock()) as forget:
+        restored = await restore_replay(
+            restore, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM
+        )
+
+    # then
+    assert restored is None
+    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_FRAME_ORIGIN))
+    assert restore.await_args_list[-1] == call(_keeping(_SITE_ORIGIN))
+
+
+async def test_a_probe_that_fails_for_a_reason_other_than_indexed_db_is_raised() -> None:
+    # given
+    restore = AsyncMock(
+        side_effect=[_DATA_ERROR, PlaywrightError("Target page, context or browser has been closed")]
+    )
+
+    # when / then
+    with pytest.raises(PlaywrightError, match="has been closed"), patch(_FORGET, new=AsyncMock()) as forget:
+        await restore_replay(restore, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+    forget.assert_not_awaited()
+
+
+async def test_a_replay_of_the_origins_left_that_fails_again_replays_without_indexed_db() -> None:
+    # given
+    restore = AsyncMock(side_effect=[_DATA_ERROR, "site-alone", _DATA_ERROR, _OTHER_ERROR, "context"])
+
+    # when
+    with patch(_FORGET, new=AsyncMock()) as forget:
+        context = await restore_replay(
+            restore, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=AsyncMock()
+        )
+
+    # then
+    assert context == "context"
+    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_FRAME_ORIGIN))
+    assert restore.await_args_list[-2:] == [
+        call(_keeping(_SITE_ORIGIN)),
+        call(without_indexed_db(_two_origins())),
+    ]
+
+
+async def test_a_replay_context_closes_each_context_it_made_only_to_find_the_failing_origin() -> None:
+    # given
+    made: list[MagicMock] = []
+    restoring = _restoring({_FRAME_ORIGIN: _DATA_ERROR}, made)
+
+    async def new_context(**options: Any) -> MagicMock:
+        context: MagicMock = await restoring(options["storage_state"])
+
+        return context
+
+    # when
+    with patch(_FORGET, new=AsyncMock()):
+        context = await new_replay_context(
+            new_context, _URL, _PROFILE, _two_origins(), family=BrowserFamily.CHROMIUM
+        )
+
+    # then
+    assert context is made[-1]
+    made[0].close.assert_awaited_once()
+    context.close.assert_not_awaited()
+
+
+async def test_a_replay_of_the_origins_left_that_fails_for_another_reason_is_raised() -> None:
+    # given
+    closed = PlaywrightError("Target page, context or browser has been closed")
+    restore = AsyncMock(side_effect=[_DATA_ERROR, "site-alone", _DATA_ERROR, closed])
+
+    # when / then
+    with pytest.raises(PlaywrightError, match="has been closed"), patch(_FORGET, new=AsyncMock()):
+        await restore_replay(
+            restore, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=AsyncMock()
+        )
+    assert restore.await_args_list[-1] == call(_keeping(_SITE_ORIGIN))

@@ -33,7 +33,7 @@ FORGET_INDEXED_DB_ATTEMPTS = 3
 
 _REPLACE_UNCHANGED_SCRIPT = (
     "if redis.call('GET', KEYS[1]) == ARGV[1] "
-    "then redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]) return 1 "
+    "then redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL') return 1 "
     "else return 0 end"
 )
 
@@ -299,11 +299,14 @@ def _record_without_failed_indexed_db(
     return {**record, "auth": {**auth_entry, "storage_state": stored_state}}, removed
 
 
-def _cookie_identity(cookie: dict[str, Any]) -> tuple[str, str, str]:
-    """Name, domain and path: what makes two Playwright cookies the same cookie."""
+def _cookie_identity(cookie: dict[str, Any]) -> tuple[str, str, bool, str]:
+    """Name, host, domain cookie or not, and path: what makes two Playwright cookies the same cookie."""
+    domain = str(cookie.get("domain", ""))
+
     return (
         str(cookie.get("name", "")),
-        stored_cookie_host(str(cookie.get("domain", ""))),
+        stored_cookie_host(domain),
+        domain.startswith("."),
         str(cookie.get("path", "/")),
     )
 
@@ -797,9 +800,10 @@ class CookieManager:
         """Remove from the stored login each origin's IndexedDB that *replayed_state* replayed and Playwright
         could not restore, and keep its cookies and localStorage.
 
-        The removal is a compare and set: it writes only while the stored record is the one it read, in
-        Redis through a Lua script and in memory by identity, and reads again up to
-        FORGET_INDEXED_DB_ATTEMPTS times, so an IndexedDB saved since that replay differs from it and is kept.
+        In Redis the removal is a compare and set: a Lua script writes only while the key still holds the
+        text it read, keeps the remaining lifetime of the key, and the removal reads again up to
+        FORGET_INDEXED_DB_ATTEMPTS times. In both stores an IndexedDB saved since that replay differs from
+        the one replayed and is kept.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
@@ -846,9 +850,7 @@ class CookieManager:
                 if not removed:
                     return 0
                 serialized = json.dumps(updated, allow_nan=False)
-                if await self.redis_client.eval(
-                    _REPLACE_UNCHANGED_SCRIPT, 1, key, raw, serialized, settings.SESSION_AUTH_TTL_SECONDS
-                ):
+                if await self.redis_client.eval(_REPLACE_UNCHANGED_SCRIPT, 1, key, raw, serialized):
                     REDIS_OPS_TOTAL.labels(op="set", result="success").inc()
 
                     return removed
@@ -860,22 +862,17 @@ class CookieManager:
 
         return None
 
-    def _forget_in_memory(self, domain: str, profile: str, replayed_state: dict[str, Any]) -> int | None:
-        """Origins that lost their IndexedDB in memory, 0 for no record, None when it changed every time."""
+    def _forget_in_memory(self, domain: str, profile: str, replayed_state: dict[str, Any]) -> int:
+        """Origins that lost their IndexedDB in memory, 0 for no record."""
         key = self._memory_key(domain, profile)
-        for _ in range(FORGET_INDEXED_DB_ATTEMPTS):
-            loaded = self._memory_store.get(key)
-            if loaded is None:
-                return 0
-            updated, removed = _record_without_failed_indexed_db(loaded, replayed_state)
-            if not removed:
-                return 0
-            if self._memory_store.get(key) is loaded:
-                self._memory_store[key] = updated
+        loaded = self._memory_store.get(key)
+        if loaded is None:
+            return 0
+        updated, removed = _record_without_failed_indexed_db(loaded, replayed_state)
+        if removed:
+            self._memory_store[key] = updated
 
-                return removed
-
-        return None
+        return removed
 
     async def clear_session(
         self,

@@ -126,6 +126,58 @@ def is_key_path_array(paths: Sequence[str]) -> bool:
     return bool(paths) and all(is_key_path(path) for path in paths)
 
 
+def _is_creatable_key_path(shape: Mapping[str, Any]) -> bool:
+    key_path_array = shape.get("keyPathArray")
+    if key_path_array is not None:
+        return is_key_path_array(key_path_array)
+    key_path = shape.get("keyPath")
+
+    return key_path is None or is_key_path(key_path)
+
+
+def _names_once(shapes: Sequence[Mapping[str, Any]]) -> bool:
+    names = [shape.get("name") for shape in shapes]
+
+    return len(set(names)) == len(names)
+
+
+def _is_creatable_index(index: Mapping[str, Any]) -> bool:
+    multi_entry_over_an_array = index.get("multiEntry") is True and index.get("keyPathArray") is not None
+
+    return _is_creatable_key_path(index) and not multi_entry_over_an_array
+
+
+def _is_creatable_store(store: Mapping[str, Any]) -> bool:
+    indexes: list[Mapping[str, Any]] = store.get("indexes") or []
+    auto_increment_over_no_name = store.get("autoIncrement") is True and (
+        store.get("keyPathArray") is not None or store.get("keyPath") == ""
+    )
+
+    return (
+        _is_creatable_key_path(store)
+        and not auto_increment_over_no_name
+        and _names_once(indexes)
+        and all(_is_creatable_index(index) for index in indexes)
+    )
+
+
+def holds_an_uncreatable_layout(storage_state: Mapping[str, Any]) -> bool:
+    """True when a database of *storage_state* has a layout Chromium refuses to create in its upgrade.
+
+    That is a repeated store name, a repeated index name in one store, a key path or key path array that is
+    no valid key path, autoIncrement over an empty or array key path, or multiEntry over an array key path.
+    """
+    databases = (
+        database for origin in storage_state.get("origins", []) for database in origin.get("indexedDB") or []
+    )
+    for database in databases:
+        stores: list[Mapping[str, Any]] = database.get("stores") or []
+        if not _names_once(stores) or not all(_is_creatable_store(store) for store in stores):
+            return True
+
+    return False
+
+
 def _is_base64(text: object) -> bool:
     if not isinstance(text, str):
         return False
@@ -343,16 +395,43 @@ def _encoded_node(encoded: object, refs: dict[int, _Node]) -> _Node:
     return _plain_leaf(encoded)
 
 
-def _node_key(node: _Node, visiting: frozenset[int] = frozenset()) -> KeyIdentity | None:
+def _node_key(node: _Node, seen: set[int] | None = None, depth: int = 0) -> KeyIdentity | None:
+    """The key *node* converts to, None when it is none.
+
+    As the IndexedDB specification converts a value to a key, every array the conversion reaches joins
+    one *seen* set and a second visit to any of them makes no key. A key nested more than
+    INDEXED_DB_RECORD_MAX_DEPTH levels deep is no key either.
+    """
     if isinstance(node, _Leaf):
         return node.identity
-    if isinstance(node, dict) or id(node) in visiting:
+    seen = set() if seen is None else seen
+    if isinstance(node, dict) or id(node) in seen or depth == INDEXED_DB_RECORD_MAX_DEPTH:
         return None
-    items = [_node_key(item, visiting | {id(node)}) for item in node]
-    if any(item is None for item in items):
-        return None
+    seen.add(id(node))
+    items: list[KeyIdentity] = []
+    for item in node:
+        key = _node_key(item, seen, depth + 1)
+        if key is None:
+            return None
+        items.append(key)
 
     return ("array", *items)
+
+
+def _reaches_an_array_twice(node: _Node) -> bool:
+    """True when walking the arrays of *node* reaches one array a second time, through a cycle or a share."""
+    seen: set[int] = set()
+    pending: list[_Node] = [node]
+    while pending:
+        item = pending.pop()
+        if not isinstance(item, list):
+            continue
+        if id(item) in seen:
+            return True
+        seen.add(id(item))
+        pending.extend(item)
+
+    return False
 
 
 def encoded_key_identity(encoded: object) -> KeyIdentity | None:
@@ -394,18 +473,21 @@ def _evaluated(node: _Node, key_path: str) -> _Node | _Outcome:
     return found
 
 
+def _evaluated_at(node: _Node, key_path: str | Sequence[str]) -> _Node | _Outcome:
+    """What *key_path* yields on *node*, a key path array yielding a new array of what each path yields."""
+    if isinstance(key_path, str):
+        return _evaluated(node, key_path)
+    parts = [_evaluated(node, path) for path in key_path]
+    for outcome in (_Outcome.MISSING, _Outcome.UNKNOWN):
+        if outcome in parts:
+            return outcome
+
+    return [part for part in parts if not isinstance(part, _Outcome)]
+
+
 def _key_at(node: _Node, key_path: str | Sequence[str]) -> KeyIdentity | _Outcome | None:
     """The key *node* holds at *key_path*, None when it holds a value there that is no key."""
-    if not isinstance(key_path, str):
-        parts = [_key_at(node, path) for path in key_path]
-        for outcome in (_Outcome.MISSING, _Outcome.UNKNOWN):
-            if outcome in parts:
-                return outcome
-        if any(part is None for part in parts):
-            return None
-
-        return ("array", *parts)
-    found = _evaluated(node, key_path)
+    found = _evaluated_at(node, key_path)
 
     return found if isinstance(found, _Outcome) else _node_key(found)
 
@@ -431,7 +513,8 @@ def _index_keys(
         return frozenset()
     found = _evaluated(node, key_path) if isinstance(key_path, str) else None
     if multi_entry and isinstance(found, list):
-        items = (_node_key(item) for item in found)
+        seen = {id(found)}
+        items = [_node_key(item, seen, 1) for item in found]
 
         return frozenset(item for item in items if item is not None)
     key = _key_at(node, key_path)
@@ -483,6 +566,9 @@ _GENERATED_KEY_REFUSED: Final[str] = (
 )
 _KEY_REPEATED: Final[str] = "must not hold two records of one key"
 _UNIQUE_KEY_REPEATED: Final[str] = "must not hold two records of one key of a unique index"
+_ARRAY_REACHED_TWICE: Final[str] = (
+    "a value must reach no array twice at a key path of its store or of an index"
+)
 
 
 def _value_node(record: Mapping[str, Any]) -> _Node | None:
@@ -540,6 +626,21 @@ def _record_key(
     return _in_line_key(node, key_path, auto_increment)
 
 
+def _read_key_paths(store: Mapping[str, Any]) -> list[str | list[str]]:
+    """The key paths of *store* and of each of its indexes, the paths a browser reads keys from."""
+    indexes: list[Mapping[str, Any]] = store.get("indexes") or []
+    paths = (_key_path_of(shape) for shape in (store, *indexes))
+
+    return [path for path in paths if path is not None]
+
+
+def _reads_an_array_twice(node: _Node, key_paths: Iterable[str | list[str]]) -> bool:
+    return any(
+        not isinstance(found, _Outcome) and _reaches_an_array_twice(found)
+        for found in (_evaluated_at(node, key_path) for key_path in key_paths)
+    )
+
+
 def _unique_indexes(store: Mapping[str, Any]) -> list[_UniqueIndex]:
     indexes: list[Mapping[str, Any]] = store.get("indexes") or []
     found = ((_key_path_of(index), index) for index in indexes if index.get("unique") is True)
@@ -556,10 +657,13 @@ def unrestorable_records(store: Mapping[str, Any]) -> list[UnrestorableRecord]:
 
     A record whose key, or whose key in a unique index, a record kept before it already holds is refused,
     so the records left restore together. The keys are read from the value or the parsed valueEncoded.
+    A record whose value reaches one array twice at a key path of the store or of any index is refused
+    too, because Chromium and Camoufox walk a shared array again on every visit.
     """
     key_path = _key_path_of(store)
     auto_increment = store.get("autoIncrement") is True
     unique_indexes = _unique_indexes(store)
+    read_key_paths = _read_key_paths(store)
     kept_keys: set[KeyIdentity] = set()
     kept_index_keys: list[set[KeyIdentity]] = [set() for _ in unique_indexes]
     refused: list[UnrestorableRecord] = []
@@ -569,6 +673,8 @@ def unrestorable_records(store: Mapping[str, Any]) -> list[UnrestorableRecord]:
         if reason is None and key is not None and key in kept_keys:
             reason = _KEY_REPEATED
         node = _value_node(record) if reason is None else None
+        if node is not None and _reads_an_array_twice(node, read_key_paths):
+            reason, node = _ARRAY_REACHED_TWICE, None
         index_keys = [_index_keys(node, index.key_path, index.multi_entry) for index in unique_indexes]
         if reason is None and any(
             keys & kept for keys, kept in zip(index_keys, kept_index_keys, strict=True)
