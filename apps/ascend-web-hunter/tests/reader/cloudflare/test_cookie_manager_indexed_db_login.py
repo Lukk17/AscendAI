@@ -384,3 +384,18 @@ async def test_a_capture_without_the_heartbeat_database_still_replaces_the_login
 
     # then
     assert manager._memory_store["example.com:default"]["auth"]["storage_state"] == renewed
+
+
+def test_holds_login_state_stops_at_the_first_login_record_without_serializing_the_rest() -> None:
+    # given a site record, then a record no JSON encoder can write
+    unserializable = {"value": {"fbase_key": "other", "value": object()}}
+    state = {
+        "cookies": [],
+        "origins": [_origin(_SITE_ORIGIN, _firebase_db(_in_line_record("k", "t"), unserializable))],
+    }
+
+    # when
+    held = holds_login_state(state, _SITE)
+
+    # then
+    assert held is True

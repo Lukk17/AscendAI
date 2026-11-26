@@ -27,7 +27,7 @@ What the pinned versions do, read in the installed packages:
   with "Unable to restore IndexedDB" when they cannot. Collecting it fails with "Unable to serialize IndexedDB". The
   protocol shape is `origins[].indexedDB[]` with `name`, `version` and `stores[]`, each store with `name`,
   `autoIncrement`, an optional `keyPath` or `keyPathArray`, `records[]` (`key` or `keyEncoded` only when the store has
-  no key path, and `value` or `valueEncoded`) and `indexes[]`.
+  no key path, and `value` or `valueEncoded`, each left out when it is falsy) and `indexes[]`.
 - `camoufox==0.5.8` builds its context with `AsyncNewContext`, which calls Playwright's Firefox `new_context`, so the
   stored IndexedDB is restored there too.
 - `crawlee==1.3.1` passes `browser_new_context_options` to `new_context`, so the stored IndexedDB is restored. Its
@@ -79,16 +79,37 @@ is counted with `count()` and never read, and one whose records pass 262144 char
 (`_LIVE_INDEXED_DB_MAX_CHARS`) is dropped from the answer. Such a database is judged as the last whole read left it, so
 a change only inside it is seen at the next address change. The live read marks a key or value that is not plain JSON
 as encoded instead of copying Playwright's encoding, and the login check marks the encoded parts of a whole read the
-same way, so the two reads of one record compare equal. The state the window saves is always a whole read. When the browser cannot serialize the IndexedDB, the window logs a warning and reads cookies and
-localStorage only, so an unreadable database never loses a login that worked before. A browser gone error is raised as
-before and is not tried again. The clearance an automatic browser tier saves stays its WAF cookies only (ADR-010,
+same way, so the two reads of one record compare equal. Each frame read is cut off after
+`NOVNC_COOKIE_SYNC_POLL_SECONDS`, and the poll then keeps the storage it last read. The script opens each database
+with an upgrade handler that aborts the upgrade, so a database the site deleted between listing and reading is skipped
+and never created again. The login entries of a poll are built off the event loop with `asyncio.to_thread`.
+
+The state the window saves is always a whole read. When the browser cannot serialize the IndexedDB, the window logs a
+warning and reads cookies and localStorage only, so an unreadable database never loses a login that worked before. A
+login window whose new login entry is only in IndexedDB then saves without replacing the stored login, does not
+resolve, and polls on, because the fallback save does not hold that entry. A login the fallback still holds in a
+cookie or a localStorage entry resolves as before. A browser gone error is raised as before and is not tried again. The clearance an automatic browser tier saves stays its WAF cookies only (ADR-010,
 amendment of 2026-11-09), so it gains no IndexedDB.
 
 ### D2, the import keeps IndexedDB in Playwright's own shape
 
 `POST /api/v2/web/session/import` accepts `origins[].indexedDB` in the protocol shape above. The fields Playwright
-needs to restore a database are required, an unknown field is refused with `validation`, and an optional field is
-stored only when the import carried it, so the stored state is exactly what Playwright restores.
+needs to restore a database are required, an unknown field is refused with `validation`, the origin and localStorage
+fields included, so a misspelt `indexedDb` is refused instead of dropped, and an optional field is stored only when the
+import carried it, so the stored state is exactly what Playwright restores.
+
+The import also refuses what the installed `playwright==1.60.0` cannot restore, read in
+`driver/package/protocol.yml` and `driver/package/lib/coreBundle.js`:
+
+- A `version` below 1. The protocol types it as an integer, and the restore calls `indexedDB.open(name, version)`,
+  which throws a `TypeError` for 0 or a negative number.
+- An explicit null in `keyPath`, `keyPathArray`, `keyEncoded` or `valueEncoded`. The protocol marks them optional,
+  which accepts a field only when it is left out, so the driver refuses a null key path. A null encoded key would
+  restore as a null key, which `objectStore.add` refuses.
+
+Everything Playwright's own capture writes is accepted. It writes no `value` and no `valueEncoded` for a falsy value
+(`0`, `false`, an empty string or `null`), and no `key` and no `keyEncoded` for a falsy key, so a record may carry
+neither, as a NoVNC capture stores it.
 
 ### D3, an IndexedDB record of the site is login state
 
@@ -117,14 +138,22 @@ returns the auth `origins` unchanged.
 The stored state has no size bound for cookies and localStorage, and the import requirement says the endpoint shall
 not refuse a storage state for its size. IndexedDB follows the same rule and adds no bound.
 
-### D6, a replayed session carries the stored user agent
+### D6, a replayed session carries the stored user agent of the same browser family
 
-Every tier that replays a stored session sends the user agent it was saved with: the fast tiers through
+Every tier that replays a stored session sends the user agent a browser of the same browser family saved with it: the fast tiers through
 `fetch_with_curl_cffi`, the crawl probe and the robots.txt fetch, the direct step of a download, `4-playwright_stealth`,
 `4a-patchright`, the browser download step and, from this change, the NoVNC window and `5-crawlee_adaptive`. For a read
 with a stored user agent the Crawlee tier turns its fingerprint generator off, sets `user_agent` and an empty
 `extra_http_headers`, because both the fingerprint injector and Crawlee's header generator would replace the
 `User-Agent` header otherwise. A read without a stored session keeps the drawn fingerprint.
+
+The stored login and the stored WAF clearance each keep the browser family, `chromium` or `firefox`, next to their user
+agent. `cookie_manager.get_user_agent` takes the family of the asking tier and hands out only an agent of that family,
+so the Firefox agent of a clearance `4b-camoufox` earned never reaches a Chromium tier. While the WAF clearance is
+valid its agent wins over the agent of the login, because `cf_clearance` is bound to the agent that earned it. A record
+saved before the family was stored, and an imported session, count as `firefox` when the agent names `Firefox/` and not
+`Chrome/`, and as `chromium` otherwise. The fast tiers, the crawl fetches and the direct step of a download impersonate
+Chrome and ask as `chromium`.
 
 `4b-camoufox` stays the one exception of ADR-015 D1 and never takes an injected user agent. A pass cookie earned in
 Chromium is bound to Chromium's user agent and to its connection fingerprint. Forcing that user agent onto a Firefox
@@ -148,6 +177,8 @@ Camoufox by `tests/integration/test_camoufox_stored_session_restore.py`.
 - Every save of a NoVNC window, and every new address of a login window, reads every IndexedDB database of the origins
   the window visited, which adds time to those reads.
 - A stored clearance earned in Chromium still fails in `4b-camoufox`, which sends its own Firefox user agent.
+- A clearance earned in `4b-camoufox` is not used by a Chromium tier for its user agent, which keeps the login agent
+  or its own.
 - With a stored user agent the Crawlee tier reads with Chromium's own fingerprint and that user agent, not a drawn one.
 - The live check with a real Firebase login runs in the combined run of the change.
 

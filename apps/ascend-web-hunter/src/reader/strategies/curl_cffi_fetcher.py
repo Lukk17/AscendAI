@@ -27,7 +27,7 @@ from src.fetch.pinned_fetch import (
 )
 from src.observability.safe_address import address_without_query, exception_text_without_queries
 from src.proxy.proxy_provider import proxy_provider
-from src.reader.browser_guard import web_hunter_fetch_policy
+from src.reader.browser_guard import BrowserFamily, web_hunter_fetch_policy
 from src.reader.strategies.base_strategy import FetchedHtml
 
 __all__ = ["_resolve_entries", "fetch_with_curl_cffi"]
@@ -182,7 +182,7 @@ async def fetch_with_curl_cffi(
         return ""
 
     stored_cookies = await cookie_manager.get_stored_cookies(url, profile)
-    stored_ua = await cookie_manager.get_user_agent(url, profile)
+    stored_ua = await cookie_manager.get_user_agent(url, profile, family=BrowserFamily.CHROMIUM)
 
     headers: dict[str, str] = {"User-Agent": stored_ua or user_agent_provider()}
 

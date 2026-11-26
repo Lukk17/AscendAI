@@ -1,5 +1,7 @@
 """A NoVNC window captures the IndexedDB of the site with the rest of the storage state."""
 
+import asyncio
+import threading
 import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -8,12 +10,12 @@ import pytest
 from patchright.async_api import Error as PatchrightError
 
 from src.config.config import settings
+from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import NON_LOGIN_INDEXED_DB_NAMES
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
 from src.reader.novnc.window_layout import rect_for_slot
+from src.reader.strategies import novnc_strategy
 from src.reader.strategies.novnc_strategy import (
-    _LIVE_INDEXED_DB_MAX_CHARS,
-    _LIVE_INDEXED_DB_MAX_RECORDS,
     _RESOLVED_OUTCOME,
     _FlowProgress,
     _poll_once,
@@ -149,6 +151,7 @@ async def test_a_resolved_captcha_saves_the_state_read_with_indexed_db() -> None
     storage_state.assert_awaited_once_with(indexed_db=True)
     assert save.await_args is not None
     assert save.await_args.args[1] == full_state
+    assert save.await_args.kwargs["browser_family"] is BrowserFamily.CHROMIUM
 
 
 async def test_a_login_seen_only_in_indexed_db_resolves_and_saves_it() -> None:
@@ -172,6 +175,7 @@ async def test_a_login_seen_only_in_indexed_db_resolves_and_saves_it() -> None:
     assert save.await_args is not None
     assert save.await_args.args[1] == _signed_in_state()
     assert save.await_args.kwargs["replaces_login"] is True
+    assert save.await_args.kwargs["browser_family"] is BrowserFamily.CHROMIUM
 
 
 async def test_an_indexed_db_the_browser_cannot_serialize_falls_back_to_cookies_and_local_storage() -> None:
@@ -380,7 +384,106 @@ async def test_indexed_db_is_read_once_per_origin_with_the_bounds_and_the_fireba
     assert [option["readIndexedDb"] for option in options] == [True, True, False, True]
     assert options[0]["excludedNames"] == sorted(NON_LOGIN_INDEXED_DB_NAMES)
     assert options[0]["excludedPrefixes"] == ["firestore/"]
-    assert (options[0]["maxRecords"], options[0]["maxChars"]) == (
-        _LIVE_INDEXED_DB_MAX_RECORDS,
-        _LIVE_INDEXED_DB_MAX_CHARS,
-    )
+    assert (options[0]["maxRecords"], options[0]["maxChars"]) == (500, 262_144)
+
+
+async def test_a_frame_read_that_outlasts_the_poll_interval_keeps_the_storage_last_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given a frame read once, then a read that never answers
+    monkeypatch.setattr(settings, "NOVNC_COOKIE_SYNC_POLL_SECONDS", 0.01)
+    first = {**_live_read(_firebase_database()), "localStorage": [{"name": "token", "value": "t"}]}
+    reads = 0
+
+    async def evaluate(_script: str, _options: dict[str, Any]) -> dict[str, Any]:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            return first
+        await asyncio.Event().wait()
+        raise AssertionError("a frame read that never answers returned")
+
+    frame = MagicMock()
+    frame.url = _HOME_URL
+    frame.evaluate = evaluate
+    page = _page(_HOME_URL, _ARTICLE, frames=[frame])
+    context = _context(page, AsyncMock(return_value=_signed_out_state()))
+    flow = _flow(_HOME_URL, "login")
+    progress = _FlowProgress(site=_SITE)
+    await _poll_once(page, _responses(), context, flow, progress)
+
+    # when
+    outcome, _ = await asyncio.wait_for(_poll_once(page, _responses(), context, flow, progress), timeout=5)
+
+    # then
+    assert (outcome, reads) == (None, 2)
+    assert progress.site_storage[_ORIGIN] == first["localStorage"]
+    assert progress.site_indexed_db[_ORIGIN] == first["indexedDB"]
+
+
+async def test_an_indexed_db_login_the_whole_read_cannot_capture_keeps_the_stored_login_and_polls_on() -> (
+    None
+):
+    # given a login seen only in the live IndexedDB, then a whole read that falls back to no IndexedDB
+    unreadable = PatchrightError("Unable to serialize IndexedDB: DataCloneError")
+    frame = _frame(_HOME_URL, _live_read(), _live_read(_firebase_database()))
+    storage_state = AsyncMock(side_effect=[_signed_out_state(), unreadable, _signed_out_state()])
+    save = AsyncMock()
+
+    # when
+    outcomes = await _wall_then_content(frame, storage_state, save)
+
+    # then
+    assert outcomes == [None, None]
+    save.assert_awaited_once()
+    assert save.await_args is not None
+    assert save.await_args.args[1] == _signed_out_state()
+    assert save.await_args.kwargs["replaces_login"] is False
+
+
+async def test_a_cookie_login_resolves_when_the_whole_read_falls_back_to_no_indexed_db() -> None:
+    # given a login seen in a new cookie, then a whole read that falls back to no IndexedDB
+    login_cookie = {"name": "session", "value": "s", "domain": ".www.shop-site.com", "path": "/"}
+    unreadable = PatchrightError("Unable to serialize IndexedDB: DataCloneError")
+    fallback = {**_signed_out_state(), "cookies": [login_cookie]}
+    page = _page(_HOME_URL, _LOGIN_FORM)
+    context = _context(page, AsyncMock(side_effect=[_signed_out_state(), unreadable, fallback]))
+    context.cookies = AsyncMock(side_effect=[[], [login_cookie]])
+    flow = _flow(_HOME_URL, "login")
+    progress = _FlowProgress(site=_SITE)
+    save = AsyncMock()
+
+    # when
+    with patch(_SAVE, new=save):
+        before, _ = await _poll_once(page, _responses(), context, flow, progress)
+        page.content = AsyncMock(return_value=_ARTICLE)
+        page.locator = MagicMock(return_value=MagicMock(count=AsyncMock(return_value=0)))
+        after, _ = await _poll_once(page, _responses(), context, flow, progress)
+
+    # then
+    assert (before, after) == (None, _RESOLVED_OUTCOME)
+    assert save.await_args is not None
+    assert save.await_args.args[1] == fallback
+    assert save.await_args.kwargs["replaces_login"] is True
+
+
+async def test_the_login_entries_of_a_poll_are_built_off_the_event_loop() -> None:
+    # given
+    threads: list[int] = []
+    real = novnc_strategy._site_login_entries
+
+    def recording(storage_state: dict[str, Any], site: str) -> frozenset[Any]:
+        threads.append(threading.get_ident())
+
+        return real(storage_state, site)
+
+    page = _page(_SIGNIN_URL, _LOGIN_FORM)
+    context = _context(page, AsyncMock(return_value=_signed_out_state()))
+
+    # when
+    with patch.object(novnc_strategy, "_site_login_entries", new=recording):
+        await _poll_once(page, _responses(), context, _flow(_SIGNIN_URL, "login"), _FlowProgress(_SITE))
+
+    # then
+    assert threads
+    assert threading.get_ident() not in threads

@@ -786,3 +786,121 @@ async def test_import_refuses_an_indexed_db_that_playwright_could_not_restore(
     assert resp.status_code == 400
     assert resp.json()["code"] == "validation"
     mock_save.assert_not_awaited()
+
+
+async def _import_origin(client: AsyncClient, origin: dict[str, Any]) -> tuple[Any, AsyncMock]:
+    state = {"cookies": _STORAGE["cookies"], "origins": [origin]}
+    with patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save:
+        resp = await client.post("/api/v2/web/session/import", json=_payload(storage_state=state))
+
+    return resp, mock_save
+
+
+def _assert_refused_at(resp: Any, mock_save: AsyncMock, field: str) -> None:
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "validation"
+    assert any(field in error["field"] for error in resp.json()["errors"])
+    mock_save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("version", [0, -1])
+async def test_import_refuses_an_indexed_db_version_below_one(client: AsyncClient, version: int) -> None:
+    # given
+    origin = _firebase_origin("https://www.example.net")
+    origin["indexedDB"][0]["version"] = version
+
+    # when
+    resp, mock_save = await _import_origin(client, origin)
+
+    # then
+    _assert_refused_at(resp, mock_save, "version")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "record",
+    [{"key": "k"}, {}],
+    ids=["falsy-value", "falsy-key-and-value"],
+)
+async def test_import_accepts_a_record_playwright_wrote_for_a_falsy_value(
+    client: AsyncClient, record: dict[str, Any]
+) -> None:
+    # given a record the way Playwright's own capture writes a value such as 0, false or an empty string
+    origin = _firebase_origin("https://www.example.net")
+    origin["indexedDB"][0]["stores"][1]["records"] = [record]
+
+    # when
+    with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):
+        resp, mock_save = await _import_origin(client, origin)
+
+    # then
+    assert resp.status_code == 200
+    assert mock_save.call_args.args[1]["origins"] == [origin]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("place", "field"),
+    [
+        ("store", "keyPath"),
+        ("store", "keyPathArray"),
+        ("index", "keyPath"),
+        ("index", "keyPathArray"),
+    ],
+    ids=["store-key-path", "store-key-path-array", "index-key-path", "index-key-path-array"],
+)
+async def test_import_refuses_an_explicit_null_key_path(client: AsyncClient, place: str, field: str) -> None:
+    # given
+    origin = _firebase_origin("https://www.example.net")
+    store = origin["indexedDB"][0]["stores"][0]
+    target = store if place == "store" else store["indexes"][0]
+    target[field] = None
+
+    # when
+    resp, mock_save = await _import_origin(client, origin)
+
+    # then
+    _assert_refused_at(resp, mock_save, field)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["keyEncoded", "valueEncoded"])
+async def test_import_refuses_an_explicit_null_encoded_field(client: AsyncClient, field: str) -> None:
+    # given
+    origin = _firebase_origin("https://www.example.net")
+    origin["indexedDB"][0]["stores"][1]["records"] = [{"keyEncoded": {"d": 1}, "value": "v", field: None}]
+
+    # when
+    resp, mock_save = await _import_origin(client, origin)
+
+    # then
+    _assert_refused_at(resp, mock_save, field)
+
+
+@pytest.mark.asyncio
+async def test_import_refuses_an_origin_with_a_misspelt_indexed_db_field(client: AsyncClient) -> None:
+    # given
+    origin = _firebase_origin("https://www.example.net")
+    origin["indexedDb"] = origin.pop("indexedDB")
+
+    # when
+    resp, mock_save = await _import_origin(client, origin)
+
+    # then
+    _assert_refused_at(resp, mock_save, "indexedDb")
+
+
+@pytest.mark.asyncio
+async def test_import_refuses_a_local_storage_item_with_an_unknown_field(client: AsyncClient) -> None:
+    # given
+    origin = {
+        "origin": "https://www.example.net",
+        "localStorage": [{"name": "t", "value": "v", "expires": 1}],
+    }
+
+    # when
+    resp, mock_save = await _import_origin(client, origin)
+
+    # then
+    _assert_refused_at(resp, mock_save, "expires")

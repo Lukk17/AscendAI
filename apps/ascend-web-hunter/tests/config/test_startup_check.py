@@ -87,7 +87,9 @@ def test_refused_settings_fail_the_check_and_name_the_setting(capsys: pytest.Cap
 
     # then
     assert exit_code == 1
-    assert "NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name ':99'" in capsys.readouterr().err
+    error_output = capsys.readouterr().err
+    assert "NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name one screen" in error_output
+    assert ":99" not in error_output
 
 
 def test_a_refused_field_is_named_without_its_input_value(capsys: pytest.CaptureFixture[str]) -> None:
@@ -136,7 +138,8 @@ def test_the_module_run_as_a_program_exits_one_on_refused_settings(tmp_path: Pat
     # then
     assert answer.returncode == 1
     assert answer.stderr.startswith(_REFUSED)
-    assert "NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name ':99'" in answer.stderr
+    assert "NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name one screen" in answer.stderr
+    assert ":99" not in answer.stderr
 
 
 def test_the_module_run_as_a_program_exits_one_when_both_screens_are_empty(tmp_path: Path) -> None:
@@ -197,5 +200,52 @@ def test_the_module_run_as_a_program_never_prints_a_secret_beside_another_refusa
 
     # then
     assert answer.returncode == 1
-    assert "NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name ':99'" in answer.stderr
+    assert "NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name one screen" in answer.stderr
+    assert ":99" not in answer.stderr
     assert _INPUT_MARKER not in answer.stderr
+
+
+@pytest.mark.parametrize(
+    ("environment", "setting", "refused"),
+    [
+        ({"NOVNC_DISPLAY": ":4711x", "AUTOMATIC_BROWSER_DISPLAY": ":98"}, "NOVNC_DISPLAY", ":4711x"),
+        (
+            {"NOVNC_DISPLAY": ":99", "AUTOMATIC_BROWSER_DISPLAY": ":4711x"},
+            "AUTOMATIC_BROWSER_DISPLAY",
+            ":4711x",
+        ),
+        (
+            {"NOVNC_DISPLAY": ":4711", "AUTOMATIC_BROWSER_DISPLAY": ":4711"},
+            "AUTOMATIC_BROWSER_DISPLAY",
+            ":4711",
+        ),
+        ({"NOVNC_DISPLAY_SIZE": "4711xwide"}, "NOVNC_DISPLAY_SIZE", "4711xwide"),
+        ({"NOVNC_DISPLAY_SIZE": "640x4711"}, "NOVNC_DISPLAY_SIZE", "640x4711"),
+        ({"NOVNC_DISPLAY_SIZE": "4711x400"}, "NOVNC_DISPLAY_SIZE", "4711x400"),
+        ({"AUTOMATIC_BROWSER_DISPLAY_SIZE": "4711xwide"}, "AUTOMATIC_BROWSER_DISPLAY_SIZE", "4711xwide"),
+    ],
+    ids=[
+        "malformed-novnc-display",
+        "malformed-automatic-display",
+        "same-screen",
+        "malformed-novnc-size",
+        "novnc-size-narrower-than-a-window",
+        "novnc-size-lower-than-a-window",
+        "malformed-automatic-size",
+    ],
+)
+def test_a_refused_screen_or_size_setting_is_named_without_its_value(
+    environment: dict[str, str], setting: str, refused: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # given
+    refusal = _refusal(**environment)
+
+    # when
+    with patch("src.config.startup_check.import_module", side_effect=refusal):
+        exit_code = main()
+
+    # then
+    assert exit_code == 1
+    error_output = capsys.readouterr().err
+    assert setting in error_output
+    assert refused not in error_output

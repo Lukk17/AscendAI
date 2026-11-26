@@ -112,7 +112,7 @@ class CrawleeStrategy(BaseStrategy):
             "browser_new_context_options": browser_new_context_options,
             "use_incognito_pages": True,
         }
-        stored_agent = await cookie_manager.get_user_agent(url, self.profile)
+        stored_agent = await cookie_manager.get_user_agent(url, self.profile, family=BrowserFamily.CHROMIUM)
         if stored_agent:
             browser_new_context_options["user_agent"] = stored_agent
             browser_new_context_options["extra_http_headers"] = {}

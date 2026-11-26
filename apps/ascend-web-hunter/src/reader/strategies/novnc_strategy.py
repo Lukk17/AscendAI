@@ -121,8 +121,24 @@ _READ_FRAME_STORAGE = """async (options) => {
       return false;
     }
   };
+  const openExisting = (name) => new Promise((resolve, reject) => {
+    const request = indexedDB.open(name);
+    request.onupgradeneeded = () => request.transaction.abort();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = (event) => {
+      if (request.error && request.error.name === "AbortError") {
+        event.preventDefault();
+        resolve(null);
+        return;
+      }
+      reject(request.error);
+    };
+  });
   const readDatabase = async (info) => {
-    const database = await settle(indexedDB.open(info.name));
+    const database = await openExisting(info.name);
+    if (database === null) {
+      return null;
+    }
     database.onversionchange = () => database.close();
     try {
       const names = [...database.objectStoreNames];
@@ -181,7 +197,8 @@ _READ_FRAME_STORAGE = """async (options) => {
     const databases = (await indexedDB.databases()).filter((info) => info.name
       && !options.excludedNames.includes(info.name)
       && !options.excludedPrefixes.some((prefix) => info.name.startsWith(prefix)));
-    return {...state, indexedDB: await Promise.all(databases.map(readDatabase))};
+    const read = await Promise.all(databases.map(readDatabase));
+    return {...state, indexedDB: read.filter((database) => database !== null)};
   } catch (error) {
     return state;
   }
@@ -337,7 +354,15 @@ def _merged_live_databases(
     ]
 
 
-async def _whole_storage_state(context: Any, flow: NoVNCFlow) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _WholeState:
+    """A whole storage state read of the window, `indexed_db_read` False when it fell back to no IndexedDB."""
+
+    state: dict[str, Any]
+    indexed_db_read: bool
+
+
+async def _whole_storage_state(context: Any, flow: NoVNCFlow) -> _WholeState:
     """The cookies, localStorage and IndexedDB of the window, without IndexedDB when it cannot be read."""
     try:
         state: dict[str, Any] = await context.storage_state(indexed_db=True)
@@ -351,15 +376,19 @@ async def _whole_storage_state(context: Any, flow: NoVNCFlow) -> dict[str, Any]:
             flow.window.slot,
             type(e).__name__,
         )
-        state = await context.storage_state()
 
-    return state
+        return _WholeState(await context.storage_state(), indexed_db_read=False)
+
+    return _WholeState(state, indexed_db_read=True)
 
 
 async def _read_frame_storage(frame: Any, flow: NoVNCFlow, *, read_indexed_db: bool) -> dict[str, Any] | None:
     try:
-        stored: dict[str, Any] | None = await frame.evaluate(
-            _READ_FRAME_STORAGE, {**_READ_FRAME_STORAGE_OPTIONS, "readIndexedDb": read_indexed_db}
+        stored: dict[str, Any] | None = await asyncio.wait_for(
+            frame.evaluate(
+                _READ_FRAME_STORAGE, {**_READ_FRAME_STORAGE_OPTIONS, "readIndexedDb": read_indexed_db}
+            ),
+            timeout=settings.NOVNC_COOKIE_SYNC_POLL_SECONDS,
         )
     except Exception as e:
         logger.debug(
@@ -416,7 +445,7 @@ async def _login_poll_state(
     cookies = await context.cookies()
     address = page.url or ""
     if address != progress.last_poll_address:
-        whole_state = await _whole_storage_state(context, flow)
+        whole_state = (await _whole_storage_state(context, flow)).state
         progress.site_storage = _on_site_storage(whole_state, progress.site)
         progress.site_indexed_db = _on_site_indexed_db(whole_state, progress.site)
         progress.last_poll_address = address
@@ -498,8 +527,15 @@ async def _poll_captcha(
         return False, verdict.wall
 
     user_agent = await page.evaluate("navigator.userAgent")
-    full_state = await _whole_storage_state(context, flow)
-    await cookie_manager.save_storage_state(flow.url, full_state, user_agent, flow.profile, PRODUCED_BY_NOVNC)
+    whole = await _whole_storage_state(context, flow)
+    await cookie_manager.save_storage_state(
+        flow.url,
+        whole.state,
+        user_agent,
+        flow.profile,
+        PRODUCED_BY_NOVNC,
+        browser_family=BrowserFamily.CHROMIUM,
+    )
     logger.info(
         "NoVNC Strategy: captcha solved for %s flow_id=%s slot=%s, captured session and stopping",
         address_without_query(flow.url),
@@ -562,9 +598,10 @@ async def _poll_login(
     A login has resolved once a login wall was seen on the target's site, the
     window is on a page of that site that is not a login wall, and the site's
     own login state (see `_site_login_entries`) gained or changed an entry since
-    that wall. Only then is the whole storage state read and saved, replacing any stored login. After
-    the first wall a login address still counts as a wall only when its origin
-    and path are one the window already saw as a wall. A window opened on a
+    that wall. Only then is the whole storage state read and saved, replacing any stored login. A
+    whole read that fell back to no IndexedDB and holds no new login entry is saved without replacing
+    the stored login, and the window polls on. After the first wall a login address still counts as a
+    wall only when its origin and path are one the window already saw as a wall. A window opened on a
     valid stored login whose first rendered page of the site is content, not a
     login wall, settles as already authenticated.
     """
@@ -572,7 +609,7 @@ async def _poll_login(
     page_content = await bounded_page_content(page)
     verdict = await _assess_page(page_content, responses, storage_state, flow, progress)
     on_site = belongs_to_site(current_url, progress.site)
-    entries = _site_login_entries(storage_state, progress.site)
+    entries = await asyncio.to_thread(_site_login_entries, storage_state, progress.site)
     address = address_without_query(current_url)
     at_login_address = _is_login_address(flow.url, current_url, page_content)
     counts_as_login_address = at_login_address and (
@@ -600,10 +637,28 @@ async def _poll_login(
         return None
 
     user_agent = await page.evaluate("navigator.userAgent")
-    full_state = await _whole_storage_state(context, flow)
-    await cookie_manager.save_storage_state(
-        flow.url, full_state, user_agent, flow.profile, PRODUCED_BY_NOVNC, replaces_login=True
+    whole = await _whole_storage_state(context, flow)
+    captures_login = whole.indexed_db_read or await _gains_login_entry(
+        whole.state, progress.site, progress.login_wall_entries
     )
+    await cookie_manager.save_storage_state(
+        flow.url,
+        whole.state,
+        user_agent,
+        flow.profile,
+        PRODUCED_BY_NOVNC,
+        replaces_login=captures_login,
+        browser_family=BrowserFamily.CHROMIUM,
+    )
+    if not captures_login:
+        logger.warning(
+            "NoVNC Strategy: the login of flow_id=%s slot=%s was seen only in IndexedDB the window could not "
+            "save, kept the stored login and polling on",
+            flow.flow_id,
+            flow.window.slot,
+        )
+
+        return None
     logger.info(
         "NoVNC Strategy: login resolved (now at %s) flow_id=%s slot=%s, captured session and stopping",
         address,
@@ -612,6 +667,15 @@ async def _poll_login(
     )
 
     return _RESOLVED_OUTCOME
+
+
+async def _gains_login_entry(
+    storage_state: dict[str, Any], site: str, wall_entries: frozenset[SiteEntry]
+) -> bool:
+    """True when *storage_state* holds a login entry of *site* that *wall_entries* did not hold."""
+    entries = await asyncio.to_thread(_site_login_entries, storage_state, site)
+
+    return not entries <= wall_entries
 
 
 def _page_has_loaded(page: Any) -> bool:
@@ -806,7 +870,7 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
     stored_state = await cookie_manager.get_storage_state(flow.url, flow.profile)
     if stored_state is not None:
         context_kwargs["storage_state"] = stored_state
-    stored_agent = await cookie_manager.get_user_agent(flow.url, flow.profile)
+    stored_agent = await cookie_manager.get_user_agent(flow.url, flow.profile, family=BrowserFamily.CHROMIUM)
     if stored_agent:
         context_kwargs["user_agent"] = stored_agent
     opened.progress = progress = _FlowProgress(

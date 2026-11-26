@@ -1,11 +1,11 @@
 import random
 import time
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
 from ascend_python_common.uri_guard import UnsafeUriError, check_fetch_uri
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, HttpUrl, JsonValue
 
 from src.api.exceptions import (
     FormatCombinationError,
@@ -97,25 +97,39 @@ class PlaywrightCookie(BaseModel):
 
 
 class PlaywrightLocalStorageItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
     name: str
     value: str
+
+
+def _refuse_null(value: object) -> object:
+    if value is None:
+        raise ValueError("may be left out but not null")
+
+    return value
+
+
+type _OmittableKeyPath = Annotated[str | None, BeforeValidator(_refuse_null)]
+type _OmittableKeyPathArray = Annotated[list[str] | None, BeforeValidator(_refuse_null)]
+type _OmittableEncoded = Annotated[JsonValue, BeforeValidator(_refuse_null)]
 
 
 class PlaywrightIndexedDbRecord(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     key: JsonValue = None
-    key_encoded: JsonValue = Field(default=None, alias="keyEncoded")
+    key_encoded: _OmittableEncoded = Field(default=None, alias="keyEncoded")
     value: JsonValue = None
-    value_encoded: JsonValue = Field(default=None, alias="valueEncoded")
+    value_encoded: _OmittableEncoded = Field(default=None, alias="valueEncoded")
 
 
 class PlaywrightIndexedDbIndex(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     name: str
-    key_path: str | None = Field(default=None, alias="keyPath")
-    key_path_array: list[str] | None = Field(default=None, alias="keyPathArray")
+    key_path: _OmittableKeyPath = Field(default=None, alias="keyPath")
+    key_path_array: _OmittableKeyPathArray = Field(default=None, alias="keyPathArray")
     multi_entry: bool = Field(alias="multiEntry")
     unique: bool
 
@@ -125,8 +139,8 @@ class PlaywrightIndexedDbStore(BaseModel):
 
     name: str
     auto_increment: bool = Field(alias="autoIncrement")
-    key_path: str | None = Field(default=None, alias="keyPath")
-    key_path_array: list[str] | None = Field(default=None, alias="keyPathArray")
+    key_path: _OmittableKeyPath = Field(default=None, alias="keyPath")
+    key_path_array: _OmittableKeyPathArray = Field(default=None, alias="keyPathArray")
     records: list[PlaywrightIndexedDbRecord]
     indexes: list[PlaywrightIndexedDbIndex]
 
@@ -135,12 +149,12 @@ class PlaywrightIndexedDb(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    version: int
+    version: int = Field(ge=1)
     stores: list[PlaywrightIndexedDbStore]
 
 
 class PlaywrightOrigin(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     origin: str
     local_storage: list[PlaywrightLocalStorageItem] = Field(default_factory=list, alias="localStorage")

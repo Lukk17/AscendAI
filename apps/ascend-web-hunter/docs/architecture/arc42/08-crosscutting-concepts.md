@@ -147,7 +147,8 @@ Linux Chromium of the image keeps a Cloudflare challenge up that the same browse
 Camoufox draws a complete Firefox identity per context, so `4b-camoufox` never injects a stored user agent. A
 Chromium user agent would contradict the drawn fingerprint, and even a Firefox one would disagree with the
 generated version and client hints. Only the stored `storage_state`, the cookies, localStorage and IndexedDB, is
-replayed. Every other tier that replays a stored session sends the stored user agent (ADR-022 D6). A pass cookie
+replayed. Every other tier that replays a stored session is a Chromium tier and sends the stored user agent a
+Chromium browser saved, never the Firefox agent of a clearance this tier earned (ADR-022 D6). A pass cookie
 earned in Chromium is bound to Chromium's user agent and connection fingerprint, so it stays invalid in this tier,
 while a stored login cookie, localStorage entry or IndexedDB record that is not bound to the browser works.
 

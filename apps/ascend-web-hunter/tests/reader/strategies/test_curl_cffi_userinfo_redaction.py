@@ -13,7 +13,7 @@ class _NoCookies:
     async def get_stored_cookies(self, _url: str, _profile: str | None) -> StoredCookies:
         return StoredCookies()
 
-    async def get_user_agent(self, _url: str, _profile: str | None) -> None:
+    async def get_user_agent(self, _url: str, _profile: str | None, *, family: str) -> None:
         return None
 
 

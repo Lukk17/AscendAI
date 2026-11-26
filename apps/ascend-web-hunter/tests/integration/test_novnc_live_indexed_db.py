@@ -18,7 +18,6 @@ from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies.main_frame_response import MainFrameResponses
 from src.reader.strategies.novnc_strategy import (
-    _LIVE_INDEXED_DB_MAX_RECORDS,
     _FlowProgress,
     _live_site_storage,
     _on_site_indexed_db,
@@ -29,6 +28,14 @@ _SITE = "shop-site.com"
 _MAIN_URL = "https://www.shop-site.com/account"
 _AUTH_ORIGIN = "https://auth.shop-site.com"
 _EVENT_SETTLE_SECONDS = 0.2
+_KEY_JSON_CHARS = len('"k"')
+_STRING_QUOTE_CHARS = len('""')
+_LIST_A_DELETED_DATABASE = """() => {
+  const listed = indexedDB.databases.bind(indexedDB);
+  window.listedDatabases = listed;
+  indexedDB.databases = async () => [...(await listed()), {name: "deleted-meanwhile", version: 1}];
+}"""
+_EXISTING_DATABASE_NAMES = "async () => (await window.listedDatabases()).map((database) => database.name)"
 _LOGIN_PAGE = (
     "<html><head><title>Shop</title></head><body><form action='/session' method='post'>"
     "<input type='text' name='user'><input type='password' name='password'>"
@@ -107,7 +114,7 @@ async def test_a_live_frame_read_matches_the_whole_read_and_skips_the_firebase_n
     await _write(auth_frame, "firebaseLocalStorageDb", "fbase_key", [(None, login)])
     await _write(auth_frame, "firebase-heartbeat-database", None, [("app", {"heartbeats": []})])
     await _write(auth_frame, "dates", None, [("when", "date")])
-    many = [(index, "x") for index in range(_LIVE_INDEXED_DB_MAX_RECORDS + 1)]
+    many = [(index, "x") for index in range(501)]
     await _write(auth_frame, "big-cache", None, many)
 
     # when
@@ -157,3 +164,60 @@ async def test_an_indexed_db_login_in_a_live_frame_is_seen_without_a_new_address
     records = progress.site_indexed_db[_AUTH_ORIGIN][0]["stores"][0]["records"]
     assert records == [{"value": login}]
     assert progress.last_poll_address == _MAIN_URL
+
+
+def _auth_databases(live: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    auth = next(stored for stored in live if stored["origin"] == _AUTH_ORIGIN)
+
+    return {database["name"]: database for database in auth["indexedDB"]}
+
+
+async def test_a_database_of_exactly_500_records_is_read_live(window: tuple[Any, Any, Any]) -> None:
+    # given
+    _, context, auth_frame = window
+    await _write(auth_frame, "five-hundred", None, [(index, "x") for index in range(500)])
+
+    # when
+    databases = _auth_databases(await _live_site_storage(context, _flow(), _SITE))
+
+    # then
+    assert len(databases["five-hundred"]["stores"][0]["records"]) == 500
+
+
+@pytest.mark.parametrize(
+    ("value_chars", "dropped"),
+    [
+        (262_144 - _KEY_JSON_CHARS - _STRING_QUOTE_CHARS, False),
+        (262_145 - _KEY_JSON_CHARS - _STRING_QUOTE_CHARS, True),
+    ],
+    ids=["exactly-262144-characters", "262145-characters"],
+)
+async def test_a_database_is_dropped_from_the_live_read_only_above_262144_characters(
+    window: tuple[Any, Any, Any], value_chars: int, dropped: bool
+) -> None:
+    # given
+    _, context, auth_frame = window
+    await _write(auth_frame, "sized", None, [("k", "x" * value_chars)])
+
+    # when
+    databases = _auth_databases(await _live_site_storage(context, _flow(), _SITE))
+
+    # then
+    assert (databases["sized"] == {"name": "sized", "truncated": True}) is dropped
+
+
+async def test_a_database_deleted_between_listing_and_reading_is_not_created_again(
+    window: tuple[Any, Any, Any],
+) -> None:
+    # given a frame whose database list still names a database the site deleted
+    _, context, auth_frame = window
+    login = {"fbase_key": "firebase:authUser:key:[DEFAULT]", "value": {"uid": "u1"}}
+    await _write(auth_frame, "firebaseLocalStorageDb", "fbase_key", [(None, login)])
+    await auth_frame.evaluate(_LIST_A_DELETED_DATABASE)
+
+    # when
+    databases = _auth_databases(await _live_site_storage(context, _flow(), _SITE))
+
+    # then
+    assert sorted(databases) == ["firebaseLocalStorageDb"]
+    assert await auth_frame.evaluate(_EXISTING_DATABASE_NAMES) == ["firebaseLocalStorageDb"]

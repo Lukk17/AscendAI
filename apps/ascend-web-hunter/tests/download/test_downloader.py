@@ -51,8 +51,9 @@ from src.fetch.byte_fetch import DocumentTooLargeError, FetchedFile, FetchRefusa
 from src.observability.metrics import DOWNLOADS_TOTAL
 from src.observability.safe_address import address_digest
 from src.reader import tier_memory
+from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.challenge_signals import ChallengeVerdict
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, cookie_manager
+from src.reader.cloudflare.cookie_manager import PRODUCED_BY_CAMOUFOX, PRODUCED_BY_IMPORT, cookie_manager
 from src.reader.web_reader import NOVNC_STRATEGY_NAME, WebReader
 from tests.download.conftest import (
     FIXTURE_FILES,
@@ -252,6 +253,31 @@ async def test_stored_cookies_and_user_agent_are_replayed_on_the_direct_fetch(
     assert outcome.meta.fetch_path == "direct"
     assert fake_site.sent[0].cookies == {"cf_clearance": "w1"}
     assert fake_site.sent[0].headers["User-Agent"] == "Agent/1.0"
+
+
+async def test_the_direct_fetch_never_sends_the_agent_of_a_clearance_a_firefox_browser_earned(
+    downloader: Downloader, fake_site: FakeCurlSite
+) -> None:
+    # given
+    firefox_agent = "Mozilla/5.0 (X11; Linux x86_64; rv:135.0) Gecko/20100101 Firefox/135.0"
+    fake_site.serve_file(_PDF_URL, "canary.pdf")
+    await cookie_manager.save_storage_state(
+        _PDF_URL,
+        {
+            "cookies": [{"name": "cf_clearance", "value": "w1", "domain": ".example.test", "path": "/"}],
+            "origins": [],
+        },
+        firefox_agent,
+        produced_by=PRODUCED_BY_CAMOUFOX,
+        browser_family=BrowserFamily.FIREFOX,
+    )
+
+    # when
+    outcome = await downloader.download(_TENANT, _request())
+
+    # then
+    assert outcome.meta.fetch_path == "direct"
+    assert fake_site.sent[0].headers.get("User-Agent") != firefox_agent
 
 
 async def test_an_imported_session_is_replayed_on_the_direct_fetch(

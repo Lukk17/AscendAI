@@ -10,7 +10,7 @@ from playwright.async_api import BrowserContext, Page
 from src.api.exceptions import ChallengeDetectedException
 from src.config.config import settings
 from src.observability.safe_address import address_without_query
-from src.reader.browser_guard import guarded_goto
+from src.reader.browser_guard import BrowserFamily, guarded_goto
 from src.reader.cloudflare.challenge_detector import ChallengeDetector
 from src.reader.cloudflare.challenge_signals import (
     ChallengeVerdict,
@@ -269,7 +269,12 @@ async def _poll_until_settled(
 
 
 async def _save_earned_clearance(
-    page: Page, url: str, producer: str, profile: str | None, error_type: type[Exception]
+    page: Page,
+    url: str,
+    producer: str,
+    profile: str | None,
+    error_type: type[Exception],
+    family: BrowserFamily,
 ) -> None:
     """Store the WAF cookies of a read that cleared a wall, never its other cookies or storage."""
     try:
@@ -293,7 +298,7 @@ async def _save_earned_clearance(
     ]
     if any(cookie["name"] == _CLEARANCE_COOKIE for cookie in waf_cookies):
         await cookie_manager.save_storage_state(
-            url, {"cookies": waf_cookies, "origins": []}, user_agent, profile, producer
+            url, {"cookies": waf_cookies, "origins": []}, user_agent, profile, producer, browser_family=family
         )
 
 
@@ -307,6 +312,7 @@ async def render_and_judge(
     error_type: type[Exception],
     producer: str,
     profile: str | None,
+    family: BrowserFamily,
 ) -> FetchedHtml:
     """Navigate, wait for a challenge to clear, render, and return the accepted page.
 
@@ -347,6 +353,6 @@ async def render_and_judge(
         raise ChallengeDetectedException(verdict)
 
     if verdicts.saw_wall:
-        await _save_earned_clearance(page, url, producer, profile, error_type)
+        await _save_earned_clearance(page, url, producer, profile, error_type, family)
 
     return await responses.page_html(content)

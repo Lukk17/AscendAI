@@ -119,6 +119,10 @@ render extension. The service process and every browser it starts without naming
 | The screen the human sees | `NOVNC_DISPLAY` (`:99`) | `NOVNC_DISPLAY_SIZE` | Only the `6-novnc` windows, also opened by `POST /api/v2/web/session/establish` | x11vnc, websockify on port 7900, the edge proxy and the Ngrok tunnel |
 | The automatic browser screen | `AUTOMATIC_BROWSER_DISPLAY` (`:98`) | `AUTOMATIC_BROWSER_DISPLAY_SIZE` | `4-playwright_stealth`, `4a-patchright`, `4b-camoufox`, `5-crawlee_adaptive`, and the screenshots, crawl jobs and browser download step that use them | Nobody: no viewer and no port, only processes inside the container |
 
+x11vnc runs with `-shared` (`supervisord.conf`), so a second viewer joins the same screen instead of closing the first.
+Every viewer then shares one mouse and one keyboard: what one person types or clicks, every other viewer sees and
+cannot stop.
+
 `docker-entrypoint.sh` checks the settings with `python -m src.config.startup_check` before supervisord starts, so a
 pair that names one screen twice, or two empty names, never reaches Xvfb. The fluxbox of the automatic screen keeps
 its settings under `/home/webhunter/.automatic-screen`, apart from the other one. The memory cost of the second Xvfb and fluxbox is not measured

@@ -157,7 +157,8 @@ browser rationale in
   a base64 PNG from the serving browser tier.
 - **Observability ready.** `/health` (liveness), `/ready` (dependency probes), `/metrics` (Prometheus
   counters), `X-Request-ID` middleware on every response.
-- **Remote CAPTCHA solving via Ngrok.** Solve from a phone, no SSH required. See
+- **Remote CAPTCHA solving via Ngrok.** Solve from a phone, no SSH required. Several viewers can open the
+  same window at once, and they share one mouse and one keyboard. See
   [ADR-003](docs/architecture/decisions/ADR-003-novnc-ngrok-captcha-intervention.md).
 - **Saved logins and windows you can close.** A saved login counts while it holds a cookie, a localStorage
   entry or an IndexedDB record the site set on its own origin, and the browser tiers restore all three. The

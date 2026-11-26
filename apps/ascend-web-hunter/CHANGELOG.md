@@ -230,6 +230,16 @@ after the last of them. The later three add their own lines.
   as page content.
 - A second noVNC viewer of the same copy now joins the screen instead of staying Disconnected: x11vnc runs with
   `-shared`, so opening the link on a second device does not lock it out. All viewers share one mouse and keyboard.
+- A Chromium tier no longer sends the Firefox user agent of a clearance `4b-camoufox` earned. The stored login and the
+  stored clearance keep their browser family, `chromium` or `firefox`, next to their user agent, every tier gets only
+  an agent of its own family, and while the clearance is valid its agent wins over the agent of the login. A record
+  saved before 0.0.16, and an imported session, count as `firefox` when the agent names `Firefox/` and not `Chrome/`.
+- A refused `NOVNC_DISPLAY`, `AUTOMATIC_BROWSER_DISPLAY`, `NOVNC_DISPLAY_SIZE` or `AUTOMATIC_BROWSER_DISPLAY_SIZE`
+  no longer shows its value in the error, only the setting and the form it must have.
+- `POST /api/v2/web/session/import` refuses with `validation` an IndexedDB database whose `version` is below 1 and
+  an explicit null in `keyPath`, `keyPathArray`, `keyEncoded` or `valueEncoded`, which Playwright cannot restore.
+- `POST /api/v2/web/session/import` refuses an unknown field of an origin or a localStorage item, so a misspelt
+  `indexedDb` answers `validation` instead of being dropped.
 
 ## [0.0.15] - <release date>
 

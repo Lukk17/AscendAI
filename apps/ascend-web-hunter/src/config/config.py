@@ -916,13 +916,13 @@ class Settings(ServiceSettings):
         width, height = _parsed_display_size("NOVNC_DISPLAY_SIZE", self.NOVNC_DISPLAY_SIZE)
         if width < self.NOVNC_WINDOW_WIDTH_PX:
             raise ValueError(
-                f"NOVNC_DISPLAY_SIZE {self.NOVNC_DISPLAY_SIZE!r} is smaller than "
-                f"NOVNC_WINDOW_WIDTH_PX ({self.NOVNC_WINDOW_WIDTH_PX}) on the x axis"
+                "NOVNC_DISPLAY_SIZE is narrower than NOVNC_WINDOW_WIDTH_PX: it must read <width>x<height> "
+                "with a width of at least NOVNC_WINDOW_WIDTH_PX"
             )
         if height < self.NOVNC_WINDOW_HEIGHT_PX:
             raise ValueError(
-                f"NOVNC_DISPLAY_SIZE {self.NOVNC_DISPLAY_SIZE!r} is smaller than "
-                f"NOVNC_WINDOW_HEIGHT_PX ({self.NOVNC_WINDOW_HEIGHT_PX}) on the y axis"
+                "NOVNC_DISPLAY_SIZE is lower than NOVNC_WINDOW_HEIGHT_PX: it must read <width>x<height> "
+                "with a height of at least NOVNC_WINDOW_HEIGHT_PX"
             )
         return self
 

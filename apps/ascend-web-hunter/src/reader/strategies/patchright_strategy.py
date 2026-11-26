@@ -74,6 +74,7 @@ class PatchrightStrategy(BaseStrategy):
                     tier=_PATCHRIGHT_TIER,
                     error_type=PatchrightError,
                     producer=PRODUCED_BY_PATCHRIGHT,
+                    family=BrowserFamily.CHROMIUM,
                     profile=self.profile,
                 )
             finally:
@@ -95,7 +96,7 @@ class PatchrightStrategy(BaseStrategy):
     async def _create_context(self, browser: Browser, url: str) -> BrowserContext:
         fp = self.fingerprint
         stored_state = await cookie_manager.get_storage_state(url, self.profile)
-        stored_ua = await cookie_manager.get_user_agent(url, self.profile)
+        stored_ua = await cookie_manager.get_user_agent(url, self.profile, family=BrowserFamily.CHROMIUM)
 
         kwargs: dict[str, Any] = {
             "viewport": {"width": fp.viewport_width, "height": fp.viewport_height},

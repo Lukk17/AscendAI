@@ -87,7 +87,7 @@ from src.observability.safe_address import (
     exception_text_without_queries,
 )
 from src.reader import tier_memory
-from src.reader.browser_guard import web_hunter_fetch_policy
+from src.reader.browser_guard import BrowserFamily, web_hunter_fetch_policy
 from src.reader.cloudflare.challenge_signals import ChallengeVerdict, assess
 from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.strategies.base_strategy import BaseStrategy
@@ -367,7 +367,7 @@ class Downloader:
         url = attempt.url
         profile = attempt.request.profile
         cookies = await cookie_manager.get_stored_cookies(url, profile)
-        agent = await cookie_manager.get_user_agent(url, profile)
+        agent = await cookie_manager.get_user_agent(url, profile, family=BrowserFamily.CHROMIUM)
         result = await stream_to_file(
             url,
             attempt.allowance.max_bytes,

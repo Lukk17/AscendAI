@@ -9,6 +9,7 @@ from curl_cffi import CurlOpt
 
 from src.config.config import settings
 from src.crawl.fetcher import ConditionalProbe, RobotsFetch, conditional_probe, fetch_robots_txt
+from src.reader.browser_guard import BrowserFamily
 from src.session.stored_cookies import StoredCookies
 from tests.stored_cookie_values import site_cookies
 
@@ -240,7 +241,9 @@ async def test_probe_sends_the_stored_cookies_and_user_agent_of_the_profile(stor
     # then the probe carries the same session the read tiers send for that profile
     assert probe.status == 304
     stored_session.get_stored_cookies.assert_awaited_once_with("https://example.com/page", "alice")
-    stored_session.get_user_agent.assert_awaited_once_with("https://example.com/page", "alice")
+    stored_session.get_user_agent.assert_awaited_once_with(
+        "https://example.com/page", "alice", family=BrowserFamily.CHROMIUM
+    )
     assert session.sent_kwargs["cookies"] == {"sid": "s1"}
     assert session.sent_headers == {"User-Agent": "StoredAgent/1", "If-None-Match": '"old"'}
 
@@ -547,7 +550,7 @@ async def test_robots_fetch_keeps_a_body_of_exactly_the_cap(monkeypatch: pytest.
 async def test_robots_fetch_sends_the_cookies_and_user_agent_of_the_job_profile(stored_session: Any) -> None:
     # given two profiles with their own stored sessions
     stored_session.get_stored_cookies.side_effect = lambda url, profile: site_cookies({"sid": f"s-{profile}"})
-    stored_session.get_user_agent.side_effect = lambda url, profile: f"Agent-{profile}"
+    stored_session.get_user_agent.side_effect = lambda url, profile, *, family: f"Agent-{profile}-{family}"
     sessions = [_FakeSession(_robots_response(200)), _FakeSession(_robots_response(200))]
 
     # when
@@ -561,8 +564,8 @@ async def test_robots_fetch_sends_the_cookies_and_user_agent_of_the_job_profile(
     # then each fetch carried its own profile's session
     assert [session.sent_kwargs["cookies"] for session in sessions] == [{"sid": "s-alice"}, {"sid": "s-bob"}]
     assert [session.sent_headers for session in sessions] == [
-        {"User-Agent": "Agent-alice", "Accept-Encoding": "identity"},
-        {"User-Agent": "Agent-bob", "Accept-Encoding": "identity"},
+        {"User-Agent": "Agent-alice-chromium", "Accept-Encoding": "identity"},
+        {"User-Agent": "Agent-bob-chromium", "Accept-Encoding": "identity"},
     ]
 
 

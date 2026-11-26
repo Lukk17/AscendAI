@@ -18,7 +18,7 @@ def parse_display_size(display_size: str) -> tuple[int, int]:
     """
     match = _DISPLAY_SIZE.fullmatch(display_size)
     if match is None:
-        raise ValueError(f"{display_size!r} must read <width>x<height>, e.g. '1920x1080'")
+        raise ValueError("must read <width>x<height>, e.g. '1920x1080'")
 
     return int(match[1]), int(match[2])
 
@@ -44,7 +44,7 @@ def check_display_pair(novnc_display: str, automatic_display: str, *, allow_unse
         (AUTOMATIC_BROWSER_DISPLAY_SETTING, automatic_display),
     ):
         if value and _DISPLAY_NAME.fullmatch(value) is None:
-            raise ValueError(f"{setting} {value!r} must read a colon and a number, e.g. ':99'")
+            raise ValueError(f"{setting} must read a colon and a number, e.g. ':99'")
     if bool(novnc_display) != bool(automatic_display):
         missing, present = (
             (AUTOMATIC_BROWSER_DISPLAY_SETTING, NOVNC_DISPLAY_SETTING)
@@ -54,6 +54,6 @@ def check_display_pair(novnc_display: str, automatic_display: str, *, allow_unse
         raise ValueError(f"{missing} is empty while {present} is set: set both screens or neither")
     if novnc_display and novnc_display == automatic_display:
         raise ValueError(
-            f"{NOVNC_DISPLAY_SETTING} and {AUTOMATIC_BROWSER_DISPLAY_SETTING} both name {novnc_display!r}: "
+            f"{NOVNC_DISPLAY_SETTING} and {AUTOMATIC_BROWSER_DISPLAY_SETTING} both name one screen: "
             "automatic browsers would draw on the screen the human sees"
         )

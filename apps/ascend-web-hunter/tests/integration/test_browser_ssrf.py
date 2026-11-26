@@ -907,6 +907,7 @@ async def test_https_redirect_to_a_private_address_is_a_connect_403_that_ends_as
                 error_type=_ENGINE_ERRORS[engine],
                 producer="tls",
                 profile=None,
+                family=family,
             )
         await context.close()
 
@@ -1003,6 +1004,7 @@ async def test_a_chained_proxy_read_reaches_the_site_through_the_customer_proxy(
             error_type=_ENGINE_ERRORS[engine],
             producer="tls",
             profile=None,
+            family=family,
         )
         await context.close()
 

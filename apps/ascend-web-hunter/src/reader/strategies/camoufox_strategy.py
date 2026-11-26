@@ -73,6 +73,7 @@ class CamoufoxStrategy(BaseStrategy):
                     tier=_CAMOUFOX_TIER,
                     error_type=PlaywrightError,
                     producer=PRODUCED_BY_CAMOUFOX,
+                    family=BrowserFamily.FIREFOX,
                     profile=self.profile,
                 )
             finally:

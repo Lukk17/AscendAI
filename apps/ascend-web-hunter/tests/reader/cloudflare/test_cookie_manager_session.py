@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_IMPORT,
     PRODUCED_BY_LOGIN_SEED,
@@ -527,7 +528,7 @@ async def test_get_user_agent_returns_none_when_no_auth_entry() -> None:
     m._memory_store[f"{domain}:default"] = {}  # no auth, no waf keys
 
     # when
-    result = await m.get_user_agent("https://example.com")
+    result = await m.get_user_agent("https://example.com", family=BrowserFamily.CHROMIUM)
 
     # then
     assert result is None
@@ -1019,7 +1020,7 @@ async def test_inside_the_block_of_another_tenant_nothing_is_loaded_saved_or_cle
         seen = (
             await m.get_stored_cookies("https://example.com"),
             await m.get_storage_state("https://example.com"),
-            await m.get_user_agent("https://example.com"),
+            await m.get_user_agent("https://example.com", family=BrowserFamily.CHROMIUM),
             await m.has_auth_state("https://example.com"),
             await m.clear_session("https://example.com"),
         )

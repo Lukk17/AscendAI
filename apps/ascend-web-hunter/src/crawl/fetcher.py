@@ -20,7 +20,7 @@ from src.fetch.pinned_fetch import (
 )
 from src.observability.safe_address import address_without_query, exception_text_without_queries
 from src.proxy.proxy_provider import proxy_provider
-from src.reader.browser_guard import web_hunter_fetch_policy
+from src.reader.browser_guard import BrowserFamily, web_hunter_fetch_policy
 from src.reader.cloudflare.cookie_manager import cookie_manager
 
 logger = logging.getLogger(__name__)
@@ -104,7 +104,7 @@ async def _probe_headers(
     url: str, profile: str | None, etag: str | None, last_modified: str | None
 ) -> dict[str, str]:
     headers: dict[str, str] = {}
-    stored_ua = await cookie_manager.get_user_agent(url, profile)
+    stored_ua = await cookie_manager.get_user_agent(url, profile, family=BrowserFamily.CHROMIUM)
     if stored_ua is not None:
         headers["User-Agent"] = stored_ua
     if etag is not None:
@@ -129,7 +129,7 @@ async def fetch_robots_txt(url: str, profile: str | None) -> RobotsFetch:
     policy = web_hunter_fetch_policy()
     first = await check_fetch_uri(url, policy)
     cookies = await cookie_manager.get_stored_cookies(url, profile)
-    stored_ua = await cookie_manager.get_user_agent(url, profile)
+    stored_ua = await cookie_manager.get_user_agent(url, profile, family=BrowserFamily.CHROMIUM)
     headers = {"User-Agent": stored_ua or CRAWL_USER_AGENT, **NO_COMPRESSION_HEADERS}
     extra = _hop_extra(stream=True)
     try:

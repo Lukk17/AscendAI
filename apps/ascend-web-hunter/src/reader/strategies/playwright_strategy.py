@@ -67,6 +67,7 @@ class PlaywrightStrategy(BaseStrategy):
                 tier=_PLAYWRIGHT_TIER,
                 error_type=PlaywrightError,
                 producer=PRODUCED_BY_PLAYWRIGHT,
+                family=BrowserFamily.CHROMIUM,
                 profile=self.profile,
             )
         finally:
@@ -75,7 +76,7 @@ class PlaywrightStrategy(BaseStrategy):
     async def _create_stealth_context(self, browser: Browser, url: str) -> BrowserContext:
         fp = self.fingerprint
         stored_state = await cookie_manager.get_storage_state(url, self.profile)
-        stored_ua = await cookie_manager.get_user_agent(url, self.profile)
+        stored_ua = await cookie_manager.get_user_agent(url, self.profile, family=BrowserFamily.CHROMIUM)
         user_agent = stored_ua or fp.user_agent
 
         kwargs: dict[str, Any] = {

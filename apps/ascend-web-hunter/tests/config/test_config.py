@@ -167,9 +167,9 @@ def test_novnc_display_size_rejects_display_narrower_than_window_width() -> None
             Settings()
 
     # then
-    message = str(exc.value)
+    message = _messages(exc.value)
     assert "NOVNC_DISPLAY_SIZE" in message
-    assert "640x1080" in message
+    assert "640x1080" not in message
     assert "NOVNC_WINDOW_WIDTH_PX" in message
 
 
@@ -181,13 +181,17 @@ def test_novnc_display_size_rejects_display_shorter_than_window_height() -> None
             Settings()
 
     # then
-    message = str(exc.value)
+    message = _messages(exc.value)
     assert "NOVNC_DISPLAY_SIZE" in message
-    assert "1920x400" in message
+    assert "1920x400" not in message
     assert "NOVNC_WINDOW_HEIGHT_PX" in message
 
 
 _SCREEN_SETTINGS = ("NOVNC_DISPLAY", "AUTOMATIC_BROWSER_DISPLAY", "AUTOMATIC_BROWSER_DISPLAY_SIZE")
+
+
+def _messages(refusal: ValidationError) -> str:
+    return " ".join(error["msg"] for error in refusal.errors(include_input=False))
 
 
 def _settings_with_screens(**screens: str) -> Settings:
@@ -241,7 +245,7 @@ def test_a_screen_name_that_is_not_a_colon_and_a_number_is_refused(
     setting: str, other_setting: str, other_value: str, value: str
 ) -> None:
     # when / then
-    with pytest.raises(ValidationError, match=f"{setting} .* must read a colon and a number"):
+    with pytest.raises(ValidationError, match=f"{setting} must read a colon and a number"):
         _settings_with_screens(**{setting: value, other_setting: other_value})
 
 
@@ -257,8 +261,13 @@ def test_only_one_screen_name_set_is_refused_naming_the_missing_one(present: str
 
 def test_the_same_screen_named_twice_is_refused_naming_both_settings() -> None:
     # when / then
-    with pytest.raises(ValidationError, match="NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name ':99'"):
+    with pytest.raises(
+        ValidationError, match="NOVNC_DISPLAY and AUTOMATIC_BROWSER_DISPLAY both name one screen"
+    ) as refusal:
         _settings_with_screens(NOVNC_DISPLAY=":99", AUTOMATIC_BROWSER_DISPLAY=":99")
+
+    # then
+    assert ":99" not in _messages(refusal.value)
 
 
 @pytest.mark.parametrize(
@@ -266,7 +275,7 @@ def test_the_same_screen_named_twice_is_refused_naming_both_settings() -> None:
 )
 def test_an_automatic_browser_display_size_not_reading_width_by_height_is_refused(value: str) -> None:
     # given
-    refusal = r"AUTOMATIC_BROWSER_DISPLAY_SIZE .* must read <width>x<height>"
+    refusal = r"AUTOMATIC_BROWSER_DISPLAY_SIZE must read <width>x<height>"
 
     # when / then
     with pytest.raises(ValidationError, match=refusal):

@@ -5,6 +5,7 @@ A pass cookie such as Cloudflare's `cf_clearance` is valid only with the user ag
 """
 
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,7 +13,9 @@ import pytest
 
 from src.config.config import settings
 from src.download import browser_download
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, cookie_manager
+from src.reader.browser_guard import BrowserFamily
+from src.reader.cloudflare.cookie_manager import PRODUCED_BY_CAMOUFOX, PRODUCED_BY_NOVNC, cookie_manager
+from src.reader.fingerprint import get_default_fingerprint
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies.camoufox_strategy import CamoufoxStrategy
@@ -24,6 +27,7 @@ from tests.reader.crawlee_test_support import final_statistics
 
 _URL = "https://app.example.com/dashboard"
 _STORED_AGENT = "Mozilla/5.0 (X11; Linux x86_64) Chrome/148.0.0.0 Stored/1"
+_FIREFOX_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:135.0) Gecko/20100101 Firefox/135.0"
 _CRAWLER_FACTORY = (
     "src.reader.strategies.crawlee_strategy.AdaptivePlaywrightCrawler.with_beautifulsoup_static_parser"
 )
@@ -278,3 +282,102 @@ async def test_the_fast_tiers_send_the_stored_agent_with_the_stored_cookies(stor
     headers, cookies = make_send_hop.call_args.args[1], make_send_hop.call_args.args[2]
     assert headers["User-Agent"] == (_STORED_AGENT if stored else "Drawn/1")
     assert bool(cookies) is stored
+
+
+async def _store_firefox_clearance() -> None:
+    await cookie_manager.save_storage_state(
+        _URL,
+        {
+            "cookies": [{"name": "cf_clearance", "value": "c", "domain": ".example.com", "path": "/"}],
+            "origins": [],
+        },
+        _FIREFOX_AGENT,
+        None,
+        PRODUCED_BY_CAMOUFOX,
+        browser_family=BrowserFamily.FIREFOX,
+    )
+
+
+async def _playwright_agent() -> str | None:
+    browser = _recording_browser()
+    with patch("src.reader.strategies.playwright_strategy.proxy_provider.for_playwright", return_value=None):
+        await PlaywrightStrategy(lambda: "Drawn/1", _validator())._create_stealth_context(browser, _URL)
+
+    agent: str | None = browser.new_context.call_args.kwargs.get("user_agent")
+
+    return agent
+
+
+async def _patchright_agent() -> str | None:
+    browser = _recording_browser()
+    with patch("src.reader.strategies.patchright_strategy.proxy_provider.for_playwright", return_value=None):
+        await PatchrightStrategy(lambda: "Drawn/1", _validator())._create_context(browser, _URL)
+
+    agent: str | None = browser.new_context.call_args.kwargs.get("user_agent")
+
+    return agent
+
+
+async def _browser_download_agent() -> str | None:
+    browser = _recording_browser()
+    with patch("src.download.browser_download.browser_tunnel.download_proxy", return_value=None):
+        await browser_download._download_context(browser, _URL, None)
+
+    agent: str | None = browser.new_context.call_args.kwargs.get("user_agent")
+
+    return agent
+
+
+async def _crawlee_agent() -> str | None:
+    options = await _crawlee_options(stored=False)
+
+    agent: str | None = options["browser_new_context_options"].get("user_agent")
+
+    return agent
+
+
+async def _novnc_agent() -> str | None:
+    return (await _novnc_context_options()).get("user_agent")
+
+
+async def _fast_tier_agent() -> str | None:
+    from src.reader.strategies import curl_cffi_fetcher
+
+    session = MagicMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=False)
+    with (
+        patch.object(curl_cffi_fetcher, "check_fetch_uri", new=AsyncMock(return_value=MagicMock())),
+        patch("src.reader.strategies.curl_cffi_fetcher.requests.AsyncSession", return_value=session),
+        patch.object(curl_cffi_fetcher, "make_send_hop", side_effect=MagicMock()) as make_send_hop,
+        patch.object(curl_cffi_fetcher, "_read_capped", new=AsyncMock(return_value="<html></html>")),
+    ):
+        await curl_cffi_fetcher.fetch_with_curl_cffi(_URL, lambda: "Drawn/1", "test", profile=None)
+
+    headers: dict[str, str] = make_send_hop.call_args.args[1]
+
+    return headers.get("User-Agent")
+
+
+@pytest.mark.parametrize(
+    ("sent_agent", "own_agent"),
+    [
+        pytest.param(_playwright_agent, get_default_fingerprint().user_agent, id="4-playwright_stealth"),
+        pytest.param(_patchright_agent, None, id="4a-patchright"),
+        pytest.param(_crawlee_agent, None, id="5-crawlee_adaptive"),
+        pytest.param(_browser_download_agent, get_default_fingerprint().user_agent, id="browser-download"),
+        pytest.param(_novnc_agent, None, id="6-novnc"),
+        pytest.param(_fast_tier_agent, "Drawn/1", id="fast-tiers"),
+    ],
+)
+async def test_a_chromium_tier_never_sends_the_agent_of_a_clearance_a_firefox_browser_earned(
+    sent_agent: Callable[[], Awaitable[str | None]], own_agent: str | None
+) -> None:
+    # given
+    await _store_firefox_clearance()
+
+    # when
+    agent = await sent_agent()
+
+    # then
+    assert agent == own_agent

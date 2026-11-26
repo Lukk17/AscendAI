@@ -1,6 +1,8 @@
 import json
 import logging
 import time
+from collections.abc import Iterator
+from itertools import chain
 from typing import Any, TypeGuard
 from urllib.parse import urlparse
 
@@ -8,6 +10,7 @@ import redis.asyncio as redis
 
 from src.config.config import settings
 from src.observability.metrics import REDIS_OPS_TOTAL
+from src.reader.browser_guard import BrowserFamily
 from src.session.site import registrable_site
 from src.session.stored_cookies import StoredCookies
 from src.session.tenant_sessions import stored_sessions_allowed
@@ -24,6 +27,17 @@ PRODUCED_BY_IMPORT = "import"
 _LOGIN_PRODUCERS = frozenset({PRODUCED_BY_IMPORT, PRODUCED_BY_LOGIN_SEED})
 
 SiteEntry = tuple[str, str, str, str]
+
+_FIREFOX_PRODUCT = "Firefox/"
+_CHROME_PRODUCT = "Chrome/"
+
+
+def browser_family_of(user_agent: str) -> BrowserFamily:
+    """The browser family a user agent string names: Firefox when it names Firefox and not Chrome."""
+    if _FIREFOX_PRODUCT in user_agent and _CHROME_PRODUCT not in user_agent:
+        return BrowserFamily.FIREFOX
+
+    return BrowserFamily.CHROMIUM
 
 
 def is_waf_cookie(name: str) -> bool:
@@ -87,9 +101,7 @@ def is_login_state_database(name: str) -> bool:
     return name not in NON_LOGIN_INDEXED_DB_NAMES and not name.startswith(NON_LOGIN_INDEXED_DB_NAME_PREFIXES)
 
 
-def site_local_storage_entries(storage_state: dict[str, Any], site: str) -> set[SiteEntry]:
-    """The localStorage entries the site set on its own origins, minus known analytics or consent keys."""
-    entries: set[SiteEntry] = set()
+def _local_storage_entries(storage_state: dict[str, Any], site: str) -> Iterator[SiteEntry]:
     for origin in storage_state.get("origins", []):
         address = str(origin.get("origin", ""))
         if not belongs_to_site(address, site):
@@ -97,9 +109,12 @@ def site_local_storage_entries(storage_state: dict[str, Any], site: str) -> set[
         for item in origin.get("localStorage", []):
             name = str(item.get("name", ""))
             if is_login_state_name(name):
-                entries.add(("localStorage", address, name, str(item.get("value", ""))))
+                yield ("localStorage", address, name, str(item.get("value", "")))
 
-    return entries
+
+def site_local_storage_entries(storage_state: dict[str, Any], site: str) -> set[SiteEntry]:
+    """The localStorage entries the site set on its own origins, minus known analytics or consent keys."""
+    return set(_local_storage_entries(storage_state, site))
 
 
 def _key_path_value(value: Any, key_path: str) -> Any:
@@ -126,10 +141,7 @@ def _indexed_db_record_key(record: dict[str, Any], store: dict[str, Any]) -> Any
     return _key_path_value(value, key_path) if key_path else None
 
 
-def site_indexed_db_entries(storage_state: dict[str, Any], site: str) -> set[SiteEntry]:
-    """The IndexedDB records the site stored on its own origins, each named by database, store and key,
-    minus the databases the Firebase SDK keeps that hold no login."""
-    entries: set[SiteEntry] = set()
+def _indexed_db_entries(storage_state: dict[str, Any], site: str) -> Iterator[SiteEntry]:
     for origin in storage_state.get("origins", []):
         address = str(origin.get("origin", ""))
         if not belongs_to_site(address, site):
@@ -142,9 +154,13 @@ def site_indexed_db_entries(storage_state: dict[str, Any], site: str) -> set[Sit
                     key = _indexed_db_record_key(record, store)
                     name = json.dumps([database.get("name"), store.get("name"), key], sort_keys=True)
                     value = json.dumps(record.get("value", record.get("valueEncoded")), sort_keys=True)
-                    entries.add(("indexedDB", address, name, value))
+                    yield ("indexedDB", address, name, value)
 
-    return entries
+
+def site_indexed_db_entries(storage_state: dict[str, Any], site: str) -> set[SiteEntry]:
+    """The IndexedDB records the site stored on its own origins, each named by database, store and key,
+    minus the databases the Firebase SDK keeps that hold no login."""
+    return set(_indexed_db_entries(storage_state, site))
 
 
 def site_storage_entries(storage_state: dict[str, Any], site: str) -> set[SiteEntry]:
@@ -153,8 +169,14 @@ def site_storage_entries(storage_state: dict[str, Any], site: str) -> set[SiteEn
 
 
 def holds_login_state(storage_state: dict[str, Any], site: str) -> bool:
-    """True when *storage_state* carries a cookie, or a localStorage entry or IndexedDB record of the site."""
-    return bool(storage_state.get("cookies")) or bool(site_storage_entries(storage_state, site))
+    """True when *storage_state* carries a cookie, or a localStorage entry or IndexedDB record of the site.
+
+    Stops at the first one found.
+    """
+    if storage_state.get("cookies"):
+        return True
+
+    return any(chain(_local_storage_entries(storage_state, site), _indexed_db_entries(storage_state, site)))
 
 
 def _split_storage_state(
@@ -314,6 +336,21 @@ class CookieManager:
         return f"{domain}:{profile}"
 
     @staticmethod
+    def _agent_of_family(entry: dict[str, Any] | None, family: BrowserFamily) -> str | None:
+        """The user agent of *entry* when a browser of *family* saved it.
+
+        An entry saved before the family was stored is classified by its agent string.
+        """
+        if not entry:
+            return None
+        user_agent = entry.get("user_agent")
+        if not isinstance(user_agent, str) or not user_agent:
+            return None
+        saved_family = entry.get("browser_family") or browser_family_of(user_agent)
+
+        return user_agent if saved_family == family else None
+
+    @staticmethod
     def _waf_entry_is_valid(waf_entry: dict[str, Any] | None) -> TypeGuard[dict[str, Any]]:
         if not waf_entry:
             return False
@@ -366,20 +403,25 @@ class CookieManager:
         self,
         url: str,
         profile: str | None = None,
+        *,
+        family: BrowserFamily,
     ) -> str | None:
-        """Return stored user-agent for this domain/profile, or None."""
+        """Return the stored user agent a browser of *family* saved for this domain/profile, or None.
+
+        The agent of a valid WAF entry wins over the agent of the auth entry.
+        """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
         record = await self._load_record(domain, effective_profile)
         if record is None:
             return None
-        auth_entry = record.get("auth") or record.get("waf")
-        if auth_entry:
-            user_agent = auth_entry.get("user_agent")
+        waf_entry = record.get("waf")
+        if self._waf_entry_is_valid(waf_entry):
+            clearance_agent = self._agent_of_family(waf_entry, family)
+            if clearance_agent is not None:
+                return clearance_agent
 
-            return user_agent if isinstance(user_agent, str) else None
-
-        return None
+        return self._agent_of_family(record.get("auth"), family)
 
     async def save_storage_state(
         self,
@@ -390,12 +432,14 @@ class CookieManager:
         produced_by: str | None = None,
         *,
         replaces_login: bool = False,
+        browser_family: BrowserFamily | None = None,
     ) -> None:
         """Persist a full Playwright storage_state, split into auth/WAF sub-records.
 
         `produced_by` names the tier that captured *storage_state* (see the
-        `PRODUCED_BY_*` constants). An import or login-seed producer marks the
-        auth entry a login. A capture that
+        `PRODUCED_BY_*` constants). `browser_family` names the browser that ran
+        with *user_agent*, and without it the agent string is classified. An
+        import or login-seed producer marks the auth entry a login. A capture that
         drops an auth cookie of a valid stored login keeps that login, unless
         `replaces_login` says a new login was completed. The saved auth entry is
         a login when `replaces_login` is set or it carries a valid stored login forward.
@@ -403,6 +447,7 @@ class CookieManager:
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
         auth_state, waf_state = _split_storage_state(storage_state)
+        family = browser_family or browser_family_of(user_agent)
         now = time.time()
 
         record: dict[str, Any] = {}
@@ -415,6 +460,7 @@ class CookieManager:
             record["auth"] = {
                 "storage_state": auth_state,
                 "user_agent": user_agent,
+                "browser_family": family,
                 "saved_at": now,
                 "produced_by": produced_by,
                 "is_login": replaces_login or self._is_valid_login_entry(stored_auth, domain),
@@ -430,6 +476,7 @@ class CookieManager:
             record["waf"] = {
                 "storage_state": waf_state,
                 "user_agent": user_agent,
+                "browser_family": family,
                 "saved_at": now,
                 "produced_by": produced_by,
             }
