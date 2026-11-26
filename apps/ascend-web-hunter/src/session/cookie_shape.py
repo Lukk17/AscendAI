@@ -2,11 +2,19 @@
 
 Each rule refuses what makes Chromium or Camoufox fail the whole context, measured in both browsers on
 2026-11-26. A cookie the browsers restore stays allowed, a space, a comma, a quote or text that is not
-ASCII included. The domain rule is the one decided shape: a host name, optionally after one leading dot.
+ASCII included. A domain passes the Unicode domain mapping both browsers apply, and a code point Python's
+own Unicode tables do not know is refused.
 """
 
+import codecs
+import ipaddress
+import unicodedata
 from collections.abc import Iterable, Mapping
 from typing import Final
+
+import idna
+
+from src.session.site import is_public_suffix
 
 COOKIE_MAX_NAME_AND_VALUE_BYTES: Final[int] = 4096
 SESSION_COOKIE_EXPIRES: Final[float] = -1
@@ -22,7 +30,36 @@ _PATH_START: Final[str] = "/"
 _PATH_REFUSED: Final[frozenset[str]] = frozenset("\x00\n\r;")
 _PATH_REFUSED_AT_THE_END: Final[tuple[str, ...]] = (" ", "\t")
 _DOMAIN_LEADING_DOT: Final[str] = "."
-_DOMAIN_LABEL_CHARACTERS: Final[frozenset[str]] = frozenset("-_")
+_LABEL_SEPARATOR: Final[str] = "."
+_DOMAIN_REFUSED: Final[frozenset[str]] = frozenset(" #%/:<>?@[\\]^|")
+_DOMAIN_REFUSED_AFTER_A_LEADING_DOT: Final[str] = ";"
+_PORT_SEPARATOR: Final[str] = ":"
+_ADDRESS_OPEN: Final[str] = "["
+_ADDRESS_CLOSE: Final[str] = "]"
+_ADDRESS_ZONE: Final[str] = "%"
+_HIGHEST_PORT: Final[int] = 65_535
+_PORT_MAX_DIGITS: Final[int] = 5
+_DECIMAL_DIGITS: Final[frozenset[str]] = frozenset("0123456789")
+_OCTAL_DIGITS: Final[frozenset[str]] = frozenset("01234567")
+_HEX_DIGITS: Final[frozenset[str]] = frozenset("0123456789abcdef")
+_HEX_PREFIX: Final[str] = "0x"
+_OCTAL_PREFIX: Final[str] = "0"
+_ZERO: Final[str] = "0"
+_DECIMAL: Final[int] = 10
+_OCTAL: Final[int] = 8
+_HEX: Final[int] = 16
+_IPV4_MAX_PARTS: Final[int] = 4
+_IPV4_PART_MAX: Final[int] = 255
+_IPV4_PART_RANGE: Final[int] = 256
+_IPV4_MAX_SIGNIFICANT_DIGITS: Final[int] = 11
+_ACE_PREFIX: Final[str] = "xn--"
+_RIGHT_TO_LEFT: Final[frozenset[str]] = frozenset({"R", "AL", "AN"})
+_JOINERS: Final[frozenset[str]] = frozenset("\u200c\u200d")
+_COMBINING_MARK: Final[str] = "M"
+_UNASSIGNED: Final[str] = "Cn"
+_NORMAL_FORM: Final = "NFC"
+_PUNYCODE: Final[str] = "punycode"
+_ASCII: Final[str] = "ascii"
 _SECURE_PREFIX: Final[str] = "__secure-"
 _HOST_PREFIX: Final[str] = "__host-"
 _HTTP_PREFIX: Final[str] = "__http-"
@@ -57,13 +94,184 @@ def is_cookie_value(value: str) -> bool:
 
 
 def is_cookie_domain(domain: str) -> bool:
-    """True when *domain* is a host name, optionally after one leading dot, with no port and no space."""
-    host = domain.removeprefix(_DOMAIN_LEADING_DOT)
+    """True when both browsers restore a cookie of *domain*, a host or an address with an optional port."""
+    return _stored_host(domain) is not None
 
-    return all(
-        label and all(char.isalnum() or char in _DOMAIN_LABEL_CHARACTERS for char in label)
-        for label in host.split(".")
+
+def stored_cookie_host(domain: str) -> str:
+    """The host the browsers store a cookie of *domain* under, with no dot at either end, no port, in ASCII.
+
+    Text that is no cookie domain, such as an address with a scheme, comes back in lower case without its
+    leading dots.
+    """
+    return _stored_host(domain) or domain.lstrip(_DOMAIN_LEADING_DOT).lower()
+
+
+def _stored_host(domain: str) -> str | None:
+    after_a_leading_dot = domain.startswith(_DOMAIN_LEADING_DOT)
+    host_and_port = _split_port(domain.removeprefix(_DOMAIN_LEADING_DOT))
+    if host_and_port is None:
+        return None
+    host, has_port = host_and_port
+    if after_a_leading_dot and has_port:
+        return None
+    if host.startswith(_ADDRESS_OPEN):
+        return None if after_a_leading_dot else _address_host(host)
+
+    return _name_host(host, after_a_leading_dot=after_a_leading_dot)
+
+
+def _split_port(text: str) -> tuple[str, bool] | None:
+    if text.startswith(_ADDRESS_OPEN):
+        address, close, tail = text.partition(_ADDRESS_CLOSE)
+        host = address + close
+    else:
+        host, separator, port = text.partition(_PORT_SEPARATOR)
+        tail = separator + port
+    if not tail:
+        return host, False
+    port = tail.removeprefix(_PORT_SEPARATOR)
+
+    return (host, True) if port != tail and _is_port(port) else None
+
+
+def _is_port(port: str) -> bool:
+    significant = port.lstrip(_ZERO)
+
+    return (
+        _DECIMAL_DIGITS.issuperset(port)
+        and len(significant) <= _PORT_MAX_DIGITS
+        and int(significant or _ZERO) <= _HIGHEST_PORT
     )
+
+
+def _address_host(host: str) -> str | None:
+    address = host.removeprefix(_ADDRESS_OPEN).removesuffix(_ADDRESS_CLOSE)
+    if not host.endswith(_ADDRESS_CLOSE) or _ADDRESS_ZONE in address:
+        return None
+    try:
+        ipaddress.IPv6Address(address)
+    except ValueError:
+        return None
+
+    return host.lower()
+
+
+def _name_host(host: str, *, after_a_leading_dot: bool) -> str | None:
+    labels = _mapped_labels(host, after_a_leading_dot=after_a_leading_dot)
+    if labels is None:
+        return None
+    unicode_labels = [_unicode_label(label) for label in labels]
+    if not all(unicode_labels) or not _is_bidi_name([label for label in unicode_labels if label]):
+        return None
+    if _ends_in_a_number(labels):
+        return _LABEL_SEPARATOR.join(labels) if not after_a_leading_dot and _is_ipv4(labels) else None
+    name = _LABEL_SEPARATOR.join(labels)
+    if after_a_leading_dot and (len(labels) == 1 or is_public_suffix(name)):
+        return None
+
+    return name
+
+
+def _mapped_labels(host: str, *, after_a_leading_dot: bool) -> list[str] | None:
+    mapped = _mapped_host(host)
+    if mapped is None or _holds_a_control_character(mapped) or not _DOMAIN_REFUSED.isdisjoint(mapped):
+        return None
+    if after_a_leading_dot and _DOMAIN_REFUSED_AFTER_A_LEADING_DOT in mapped:
+        return None
+    labels = mapped.split(_LABEL_SEPARATOR)
+    if len(labels) > 1 and not labels[-1]:
+        labels.pop()
+
+    return None if "" in labels else [_ascii_label(label) for label in labels]
+
+
+def _mapped_host(host: str) -> str | None:
+    if any(not char.isascii() and unicodedata.category(char) == _UNASSIGNED for char in host):
+        return None
+    try:
+        return _LABEL_SEPARATOR.join(
+            label.lower() if label.isascii() else idna.uts46_remap(label, std3_rules=False)
+            for label in host.split(_LABEL_SEPARATOR)
+        )
+    except idna.IDNAError:
+        return None
+
+
+def _ascii_label(label: str) -> str:
+    if label.isascii():
+        return label
+
+    return _ACE_PREFIX + label.encode(_PUNYCODE).decode(_ASCII)
+
+
+def _unicode_label(label: str) -> str | None:
+    if not label.startswith(_ACE_PREFIX):
+        return label
+    decoded = _decoded_punycode(label.removeprefix(_ACE_PREFIX))
+    if decoded is None or decoded.isascii() or _mapped_host(decoded) != decoded:
+        return None
+
+    return decoded if _is_valid_unicode_label(decoded) else None
+
+
+def _decoded_punycode(encoded: str) -> str | None:
+    try:
+        return codecs.decode(encoded.encode(_ASCII), _PUNYCODE)
+    except (UnicodeError, ValueError, OverflowError):
+        return None
+
+
+def _is_valid_unicode_label(label: str) -> bool:
+    return (
+        unicodedata.normalize(_NORMAL_FORM, label) == label
+        and not unicodedata.category(label[0]).startswith(_COMBINING_MARK)
+        and all(
+            idna.valid_contextj(label, position) for position, char in enumerate(label) if char in _JOINERS
+        )
+    )
+
+
+def _is_bidi_name(labels: list[str]) -> bool:
+    if all(unicodedata.bidirectional(char) not in _RIGHT_TO_LEFT for label in labels for char in label):
+        return True
+    try:
+        return all(idna.check_bidi(label, check_ltr=True) for label in labels)
+    except idna.IDNABidiError:
+        return False
+
+
+def _ends_in_a_number(labels: list[str]) -> bool:
+    last = labels[-1]
+
+    return _DECIMAL_DIGITS.issuperset(last) or (
+        last.startswith(_HEX_PREFIX) and _HEX_DIGITS.issuperset(last.removeprefix(_HEX_PREFIX))
+    )
+
+
+def _is_ipv4(labels: list[str]) -> bool:
+    numbers = [_ipv4_number(label) for label in labels]
+    if len(numbers) > _IPV4_MAX_PARTS or None in numbers:
+        return False
+    *leading, last = [number for number in numbers if number is not None]
+
+    return all(number <= _IPV4_PART_MAX for number in leading) and last < _IPV4_PART_RANGE ** (
+        _IPV4_MAX_PARTS + 1 - len(numbers)
+    )
+
+
+def _ipv4_number(part: str) -> int | None:
+    if part.startswith(_HEX_PREFIX):
+        digits, base, allowed = part.removeprefix(_HEX_PREFIX), _HEX, _HEX_DIGITS
+    elif len(part) > 1 and part.startswith(_OCTAL_PREFIX):
+        digits, base, allowed = part.removeprefix(_OCTAL_PREFIX), _OCTAL, _OCTAL_DIGITS
+    else:
+        digits, base, allowed = part, _DECIMAL, _DECIMAL_DIGITS
+    significant = digits.lstrip(_ZERO)
+    if not allowed.issuperset(digits) or len(significant) > _IPV4_MAX_SIGNIFICANT_DIGITS:
+        return None
+
+    return int(significant or _ZERO, base)
 
 
 def is_cookie_path(path: str) -> bool:

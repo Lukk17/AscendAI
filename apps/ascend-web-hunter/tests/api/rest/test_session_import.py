@@ -609,6 +609,38 @@ async def test_import_under_a_private_suffix_keeps_only_the_cookies_of_its_own_o
     mock_purge.assert_called_once_with("alice.github.io")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "domain", "site"),
+    [
+        pytest.param(
+            "https://app.example.com/", "app.example.com:443", "example.com", id="domain-with-a-port"
+        ),
+        pytest.param("https://example.com/", "example.com.", "example.com", id="domain-with-a-trailing-dot"),
+        pytest.param(
+            "https://\u00e9.com/", "\u00e9.com", "xn--9ca.com", id="unicode-domain-of-a-punycode-site"
+        ),
+    ],
+)
+async def test_import_keeps_a_cookie_whose_stored_host_is_on_the_site(
+    client: AsyncClient, url: str, domain: str, site: str
+) -> None:
+    # given
+    cookie = {"name": "sessionid", "value": "login", "domain": domain, "path": "/"}
+    payload = _payload(url=url, storage_state={"cookies": [cookie], "origins": []})
+
+    # when
+    with (
+        patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save,
+        patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0),
+    ):
+        resp = await client.post("/api/v2/web/session/import", json=payload)
+
+    # then
+    assert (resp.status_code, resp.json()["domain"], resp.json()["dropped_cookies"]) == (200, site, 0)
+    assert [item["domain"] for item in mock_save.call_args.args[1]["cookies"]] == [domain]
+
+
 def test_endpoints_use_the_one_shared_fetch_policy() -> None:
     # given
     from src.api.mcp import mcp_server
@@ -1518,8 +1550,17 @@ _REFUSED_COOKIES: list[Any] = [
     pytest.param({"name": "a\x7fb"}, "name", id="name-with-a-delete-character"),
     pytest.param({"name": " ab"}, "name", id="name-starting-with-a-space"),
     pytest.param({"name": "ab "}, "name", id="name-ending-with-a-space"),
-    pytest.param({"domain": "www.example.net:443"}, "domain", id="domain-with-a-port"),
+    pytest.param({"domain": "www.example.net:65536"}, "domain", id="domain-with-a-port-above-65535"),
+    pytest.param({"domain": ".example.net:443"}, "domain", id="domain-with-a-leading-dot-and-a-port"),
     pytest.param({"domain": "www example.net"}, "domain", id="domain-with-a-space"),
+    pytest.param({"domain": "www..example.net"}, "domain", id="domain-with-an-empty-label"),
+    pytest.param({"domain": "xn--a.example.net"}, "domain", id="domain-with-punycode-that-does-not-decode"),
+    pytest.param(
+        {"domain": "w\u00a0w.example.net"}, "domain", id="domain-with-a-character-that-maps-to-a-space"
+    ),
+    pytest.param(
+        {"domain": "a\u05c8b.example.net"}, "domain", id="domain-with-a-code-point-python-3-12-does-not-know"
+    ),
     pytest.param({"domain": "..example.net"}, "domain", id="domain-with-two-leading-dots"),
     pytest.param({"domain": ""}, "domain", id="empty-domain"),
     pytest.param({"path": "account"}, "path", id="path-without-a-leading-slash"),
@@ -1601,6 +1642,14 @@ _ACCEPTED_COOKIES: list[Any] = [
     pytest.param({"name": "x__Host-y"}, id="prefix-text-inside-a-name"),
     pytest.param({"domain": "www.example.net"}, id="domain-without-a-leading-dot"),
     pytest.param({"domain": "a_b.example.net"}, id="domain-with-an-underscore"),
+    pytest.param({"domain": "www.example.net:443"}, id="domain-with-a-port"),
+    pytest.param({"domain": "www.example.net."}, id="domain-with-a-trailing-dot"),
+    pytest.param({"domain": ".example.net."}, id="domain-with-a-leading-and-a-trailing-dot"),
+    pytest.param({"domain": "*.example.net"}, id="domain-with-a-wildcard-label"),
+    pytest.param({"domain": "WWW.EXAMPLE.NET"}, id="domain-in-capitals"),
+    pytest.param({"domain": "\u017c\u00f3\u0142w.example.net"}, id="domain-not-ascii"),
+    pytest.param({"domain": "xn--9ca.example.net"}, id="domain-in-punycode"),
+    pytest.param({"domain": "a" * 4988 + ".example.net"}, id="domain-of-5000-characters"),
     pytest.param({"path": "/a b"}, id="path-with-a-space"),
     pytest.param({"path": "/a\tb"}, id="path-with-a-tab-inside"),
     pytest.param({"path": "/a\x01\x7fb"}, id="path-with-other-control-characters-inside"),

@@ -48,6 +48,7 @@ from src.session.cookie_shape import (
     is_cookie_path,
     is_cookie_value,
     local_storage_units,
+    stored_cookie_host,
 )
 from src.session.indexed_db_shape import (
     MAX_INDEXED_DB_VERSION,
@@ -135,7 +136,10 @@ def _require_cookie_value(value: str) -> str:
 
 def _require_cookie_domain(domain: str) -> str:
     if not is_cookie_domain(domain):
-        raise ValueError("must be a host name, optionally after one leading dot, with no port and no space")
+        raise ValueError(
+            "must be a host or address Chromium and Camoufox both restore, "
+            "with a port only when it has no leading dot"
+        )
 
     return domain
 
@@ -441,8 +445,8 @@ class SessionImportRequest(BaseModel):
 
 
 def _belongs_to_domain(host: str, domain: str) -> bool:
-    """True when *host* is *domain* or one of its subdomains."""
-    normalised = host.lstrip(".").lower()
+    """True when the host the browsers store for *host* is *domain* or one of its subdomains."""
+    normalised = stored_cookie_host(host)
 
     return normalised == domain or normalised.endswith(f".{domain}")
 

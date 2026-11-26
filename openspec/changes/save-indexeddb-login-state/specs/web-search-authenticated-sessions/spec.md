@@ -240,7 +240,7 @@ An imported storage state SHALL NOT hold `NaN`, `Infinity` or `-Infinity` anywhe
 
 ### Requirement: The import refuses a cookie or localStorage the browsers cannot restore
 
-A cookie domain SHALL be a host name with an optional leading dot. Its path SHALL start with `/`, hold no NUL, line break or `;`, and end in no space or tab, and `expires` SHALL be `-1` or 0 to 253402300799. An origin SHALL hold at most 5000000 UTF-16 code units of localStorage. A break SHALL answer `400 validation`.
+A cookie domain SHALL be one both browsers restore. Its path SHALL start with `/`, hold no NUL, line break or `;`, and end in no space or tab, and `expires` SHALL be `-1` or 0 to 253402300799. An origin SHALL hold at most 5000000 UTF-16 code units of localStorage. A break SHALL answer `400 validation`.
 
 #### Scenario: An origin over the localStorage limit
 

@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.config.config import settings
-from src.reader.cloudflare.cookie_manager import CookieManager
+from src.reader.cloudflare.cookie_manager import CookieManager, belongs_to_site
 
 
 def _cookie_values(state: dict[str, Any]) -> dict[str, str]:
@@ -413,3 +413,30 @@ async def test_a_session_address_whose_user_info_looks_like_a_port_is_keyed_by_i
 def test_registrable_domain_reads_the_host_of_full_and_bare_addresses(address: str, domain: str) -> None:
     # when / then
     assert CookieManager.registrable_domain(address) == domain
+
+
+@pytest.mark.parametrize(
+    ("address", "site"),
+    [
+        pytest.param("app.example.com:443", "example.com", id="cookie-domain-with-a-port"),
+        pytest.param("example.com.", "example.com", id="cookie-domain-with-a-trailing-dot"),
+        pytest.param("\u00e9.com", "xn--9ca.com", id="unicode-cookie-domain-of-a-punycode-site"),
+        pytest.param(".www.example.com", "example.com", id="cookie-domain-with-a-leading-dot"),
+        pytest.param("https://www.example.com/a", "example.com", id="origin-address"),
+    ],
+)
+def test_an_address_whose_stored_host_is_on_the_site_belongs_to_it(address: str, site: str) -> None:
+    # when / then
+    assert belongs_to_site(address, site) is True
+
+
+@pytest.mark.parametrize(
+    ("address", "site"),
+    [
+        pytest.param("app.example.org:443", "example.com", id="other-site-with-a-port"),
+        pytest.param("example.com", "", id="no-site"),
+    ],
+)
+def test_an_address_of_another_site_does_not_belong_to_it(address: str, site: str) -> None:
+    # when / then
+    assert belongs_to_site(address, site) is False

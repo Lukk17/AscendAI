@@ -275,10 +275,12 @@ after the last of them. The later three add their own lines.
 - `POST /api/v2/web/session/import` refuses with `validation` a cookie Chromium or Camoufox cannot restore, which
   failed every browser tier: a name or value with a control character, a `;` or a space at either end, a name with
   `=`, a `__Secure-`, `__Http-` or `__Host-` name without the attributes its prefix needs, a nameless cookie with an
-  empty or prefixed value, a name and value above 4096 bytes, a domain with a port or a space, a path without a
+  empty or prefixed value, a name and value above 4096 bytes, a domain one of the browsers fails on, a path without a
   leading `/` or with a NUL, a line break or `;`, and an `expires` outside `-1` or 0 to 253402300799. A space, a
   comma, a quote, a backslash and text outside ASCII inside a name or value are accepted, as both browsers restore
-  them. It also refuses an origin with more than 5000000 UTF-16 code units of localStorage, under the 5242880 both
+  them, and so are a domain with a port up to 65535, a trailing dot, `*`, an IP address or text outside ASCII. A
+  cookie belongs to the imported site by the host the browsers store, with no port, no trailing dot and in ASCII
+  form. It also refuses an origin with more than 5000000 UTF-16 code units of localStorage, under the 5242880 both
   browsers allow. ADR-022 D12 records it.
 - Every saved session leaves out a cookie Chromium or Camoufox cannot restore, by the import rules, and logs one
   warning with the site, the profile and the count. Before, a Camoufox capture with a tab inside a cookie value was

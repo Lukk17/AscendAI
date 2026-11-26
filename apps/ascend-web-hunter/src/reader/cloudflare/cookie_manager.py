@@ -12,7 +12,7 @@ import redis.asyncio as redis
 from src.config.config import settings
 from src.observability.metrics import REDIS_OPS_TOTAL
 from src.reader.browser_guard import BrowserFamily
-from src.session.cookie_shape import is_restorable_cookie
+from src.session.cookie_shape import is_restorable_cookie, stored_cookie_host
 from src.session.indexed_db_shape import restorable_storage_state
 from src.session.site import registrable_site
 from src.session.stored_cookies import StoredCookies
@@ -116,7 +116,7 @@ def is_tracking_entry(name: str) -> bool:
 
 def belongs_to_site(address: str, site: str) -> bool:
     """True when *address*, a host, cookie domain or origin, sits on the registrable domain *site*."""
-    return bool(site) and CookieManager.registrable_domain(address.lstrip(".")) == site
+    return bool(site) and CookieManager.registrable_domain(stored_cookie_host(address)) == site
 
 
 def is_login_state_name(name: str) -> bool:

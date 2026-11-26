@@ -10,7 +10,9 @@ and a replay that goes on without an IndexedDB Playwright cannot restore (D10). 
 after a security review of commit `20cea5e`: keys read from encoded values and exact dates in D2, the removal of an
 IndexedDB that failed in D10, the localStorage budget and the origin cap of D1, no number that is not finite (D11), and
 the cookie and localStorage rules of the import (D12). Amended a fourth time the same day after the review of commit
-`6914161`: the cookie rules of D12 follow what the browsers fail on, and every save applies them.
+`6914161`: the cookie rules of D12 follow what the browsers fail on, and every save applies them. Amended a fifth time
+the same day after the review of commit `bfeb363`: the cookie domain rule of D12 follows what the browsers fail on,
+and one stored host decides which site a cookie belongs to.
 
 ## Context
 
@@ -312,8 +314,19 @@ with `NS_ERROR` only for a domain it cannot read, a space among them, and drops 
 empty name, a name holding a character above U+00FF, a path holding a tab, a cookie that expires more than 400 days
 ahead, and the cookies Chromium fails on. Playwright fails both for an `expires` other than `-1` or 0 to 253402300799.
 
-`src/session/cookie_shape.py` refuses what at least one browser fails on, and by the decision of the owner a domain is
-a host name with at most one leading dot and no port. Both browsers allow 5242880 UTF-16 code units of localStorage
+`src/session/cookie_shape.py` refuses what at least one browser fails on. The same holds for a domain, measured on
+3362 domains in both browsers. A domain may hold a port of digits up to 65535, one trailing dot, `*`, an IPv4 address
+Chromium can read or an IPv6 address in brackets. Chromium fails a larger port, a port after a leading dot, a `:`
+anywhere else, an invalid address in brackets, a last label that is a number but no valid IPv4 address, and a `;`
+after a leading dot. Camoufox fails a space, a control character, `# % / ? @ \`, an empty label inside the name, a
+leading dot before an address, a single label or a public suffix, and an `xn--` label that does not decode to valid
+text outside ASCII. Both fail `< > [ ] ^ |`, two trailing dots, and text outside ASCII that the Unicode domain mapping
+(Unicode Technical Standard 46) refuses, that breaks the bidirectional rule or a joiner context, or that leaves an
+empty label. The rule checks text outside ASCII with the declared package `idna` 3.20, already installed for `httpx`
+and `tldextract`, and refuses a code point Python's own Unicode 15.0 tables do not know, because the normal form,
+category and direction checks read those tables. `stored_cookie_host` gives the host the browsers store, with no dot
+at either end, no port and in ASCII form, and both the site filter of the import and `belongs_to_site` compare it, so
+`app.example.com:443`, `example.com.` and `é.com` belong to their sites. Both browsers allow 5242880 UTF-16 code units of localStorage
 names and values per origin, counted over all its items, and fail the context with a quota error above it, separately
 for each origin of one site. `LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN` is 5000000.
 `tests/integration/test_storage_state_limits_in_browsers.py` restores every accepted cookie and an origin at that
@@ -354,7 +367,11 @@ and restores once saved.
   restored as `undefined`, because Playwright's capture never wrote it.
 - A replay that falls back to D10 reads without any of its stored IndexedDB and removes it from the stored login, so a
   login kept only there is lost and the site asks for a new login, and the failure is paid once.
-- The import refuses a cookie domain with a port, which both browsers restore. No browser capture holds one.
+- A cookie domain holding a code point added to Unicode after version 15.0 is refused, even where the browsers already
+  know it. A browser capture stores a name outside ASCII as `xn--`, so a capture of such a site loses that cookie at
+  the save.
+- A label outside ASCII of more than 1024 characters is refused, the input limit of `idna`, which was not measured
+  against the browsers.
 - A capture that loses a cookie to the rules of D12 reads without it in every tier, `4b-camoufox` included, which
   restores a cookie with a tab inside its value.
 - An origin past the cap of 16 origins in one NoVNC poll, or whose localStorage passes the live budget, is judged as

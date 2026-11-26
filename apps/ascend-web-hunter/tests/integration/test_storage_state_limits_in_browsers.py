@@ -1,10 +1,11 @@
 """Every cookie the import accepts restores in a real Chromium and a real Camoufox, and every cookie it
-refuses fails at least one of them, except the domain with a port, which the decided domain shape refuses.
+refuses fails at least one of them. The same holds for every cookie domain the domain rule accepts or refuses.
 
 The localStorage quota of both browsers is 5242880 UTF-16 code units of names and values per origin,
 measured on 2026-11-26, and LOCAL_STORAGE_MAX_UNITS_PER_ORIGIN stays below it. Camoufox drops a cookie
 without failing the context when it expires more than 400 days ahead, when its name is empty or holds a
-character above U+00FF, or when its path holds a tab, and Chromium keeps each of them.
+character above U+00FF, when its path holds a tab, or when its domain is about 2000 characters or longer,
+and Chromium keeps each of them.
 Not part of the unit gate: excluded through `--ignore=tests/integration` in
 `pyproject.toml`, run alone as `python -m pytest tests/integration -q --no-cov`.
 """
@@ -25,22 +26,38 @@ from tests.api.rest.test_session_import import (
     _REFUSED_COOKIES,
     _STORAGE,
 )
+from tests.session.test_cookie_shape import (
+    _ACCEPTED_DOMAINS,
+    _DOMAINS_FAILING_IN_BOTH,
+    _DOMAINS_FAILING_ONLY_IN_CAMOUFOX,
+    _DOMAINS_FAILING_ONLY_IN_CHROMIUM,
+    _REFUSED_DOMAINS,
+)
 
 _ORIGIN = "https://www.example.net"
 _MEASURED_QUOTA_UNITS = 5_242_880
 _FIREFOX_MAX_COOKIE_SECONDS = 400 * 24 * 60 * 60
-_REFUSED_BY_DECISION = frozenset({"domain-with-a-port"})
-_FAILS_ONLY_IN_CAMOUFOX = frozenset({"domain-with-a-space"})
+_FAILS_ONLY_IN_CAMOUFOX = frozenset(
+    {
+        "domain-with-a-space",
+        "domain-with-an-empty-label",
+        "domain-with-punycode-that-does-not-decode",
+        "domain-with-a-character-that-maps-to-a-space",
+    }
+)
 _FAILS_IN_BOTH = frozenset(
     {
         "domain-with-two-leading-dots",
         "empty-domain",
+        "domain-with-a-code-point-python-3-12-does-not-know",
         "empty-path",
         "expires-below-minus-one",
         "expires-after-the-year-9999",
     }
 )
-_DROPPED_BY_CAMOUFOX = frozenset({"empty-name", "name-beyond-latin-1", "path-with-a-tab-inside"})
+_DROPPED_BY_CAMOUFOX = frozenset(
+    {"empty-name", "name-beyond-latin-1", "path-with-a-tab-inside", "domain-of-5000-characters"}
+)
 _REFUSED = [(case.id, case.values[0]) for case in _REFUSED_COOKIES] + [
     (case.id, case.values[0]) for case in _REFUSED_COOKIE_COMBINATIONS
 ]
@@ -126,7 +143,7 @@ async def test_every_cookie_the_import_refuses_fails_the_browsers_measured(
     expected = (
         _FAILS_ONLY_IN_CAMOUFOX | _FAILS_IN_BOTH
         if browser_name == "camoufox"
-        else every_refusal - _FAILS_ONLY_IN_CAMOUFOX - _REFUSED_BY_DECISION
+        else every_refusal - _FAILS_ONLY_IN_CAMOUFOX
     )
 
     # when
@@ -138,6 +155,44 @@ async def test_every_cookie_the_import_refuses_fails_the_browsers_measured(
 
     # then
     assert failing == expected
+
+
+def _ids(cases: list[Any]) -> set[str]:
+    return {case.id for case in cases}
+
+
+async def test_every_domain_the_domain_rule_accepts_restores(new_context: NewContext) -> None:
+    # given
+    accepted = [(case.id, _imported({"domain": case.values[0]})) for case in _ACCEPTED_DOMAINS]
+
+    # when
+    restored = {case_id: await _restored_cookies(new_context, cookie) for case_id, cookie in accepted}
+
+    # then
+    assert {
+        case_id
+        for case_id, cookies in restored.items()
+        if [(item["name"], item["value"]) for item in cookies or []] != [("sessionid", "canary-auth-1")]
+    } == set()
+
+
+async def test_every_domain_the_domain_rule_refuses_fails_the_browsers_measured(
+    new_context: NewContext, browser_name: str
+) -> None:
+    # given
+    only_here = (
+        _DOMAINS_FAILING_ONLY_IN_CAMOUFOX if browser_name == "camoufox" else _DOMAINS_FAILING_ONLY_IN_CHROMIUM
+    )
+
+    # when
+    failing = {
+        case.id
+        for case in _REFUSED_DOMAINS
+        if await _restored_cookies(new_context, _imported({"domain": case.values[0]})) is None
+    }
+
+    # then
+    assert failing == _ids(only_here) | _ids(_DOMAINS_FAILING_IN_BOTH)
 
 
 async def test_an_origin_at_the_local_storage_limit_restores(new_context: NewContext) -> None:
