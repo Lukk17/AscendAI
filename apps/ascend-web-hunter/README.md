@@ -159,8 +159,10 @@ browser rationale in
   counters), `X-Request-ID` middleware on every response.
 - **Remote CAPTCHA solving via Ngrok.** Solve from a phone, no SSH required. See
   [ADR-003](docs/architecture/decisions/ADR-003-novnc-ngrok-captcha-intervention.md).
-- **Saved logins and windows you can close.** A saved login counts while it holds a cookie or a localStorage
-  entry the site set on its own origin, and the browser tiers restore both. `GET /api/v2/session/interventions`
+- **Saved logins and windows you can close.** A saved login counts while it holds a cookie, a localStorage
+  entry or an IndexedDB record the site set on its own origin, and the browser tiers restore all three. The
+  Firebase databases that hold no login, its heartbeat database for example, do not count.
+  `GET /api/v2/session/interventions`
   lists the open NoVNC windows, `DELETE /api/v2/session/interventions/{flow_id}` (MCP
   `session_cancel_intervention`) closes one and frees its slot, and the session status names how the last window
   ended in `last_window`. See [docs/api-examples.md](docs/api-examples.md).

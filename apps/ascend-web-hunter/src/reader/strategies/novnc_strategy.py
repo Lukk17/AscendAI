@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+from patchright.async_api import Error as PatchrightError
 from patchright.async_api import async_playwright
 
 from src.api.exceptions import HumanInterventionRequiredException
@@ -35,13 +36,15 @@ from src.reader.cloudflare.challenge_signals import (
     record_window_verdict,
 )
 from src.reader.cloudflare.cookie_manager import (
+    NON_LOGIN_INDEXED_DB_NAME_PREFIXES,
+    NON_LOGIN_INDEXED_DB_NAMES,
     PRODUCED_BY_NOVNC,
     CookieManager,
     SiteEntry,
     belongs_to_site,
     cookie_manager,
     is_login_state_name,
-    site_local_storage_entries,
+    site_storage_entries,
 )
 from src.reader.fingerprint import get_default_fingerprint
 from src.reader.novnc.flow_registry import (
@@ -74,22 +77,122 @@ _VISIBLE_CREDENTIAL_INPUT = "input[type=password]:visible"
 
 _WEB_SCHEMES = frozenset({"http", "https"})
 
-_READ_FRAME_LOCAL_STORAGE = """() => {
+_LIVE_INDEXED_DB_MAX_RECORDS = 500
+
+_LIVE_INDEXED_DB_MAX_CHARS = 262_144
+
+_READ_FRAME_STORAGE = """async (options) => {
+  let items;
   try {
     const storage = window.localStorage;
-    const items = [];
+    items = [];
     for (let index = 0; index < storage.length; index += 1) {
       const name = storage.key(index);
       items.push({name: name, value: storage.getItem(name)});
     }
-    return {origin: location.origin, localStorage: items};
   } catch (error) {
     if (error.name === "SecurityError") {
       return null;
     }
     throw error;
   }
+  const state = {origin: location.origin, localStorage: items};
+  if (!options.readIndexedDb || !window.indexedDB || typeof indexedDB.databases !== "function") {
+    return state;
+  }
+  const settle = (request) => new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const isPlain = (value) => {
+    if (value === null || ["string", "number", "boolean"].includes(typeof value)) {
+      return true;
+    }
+    if (Array.isArray(value)) {
+      return value.every(isPlain);
+    }
+    return typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype
+      && Object.values(value).every(isPlain);
+  };
+  const plain = (value) => {
+    try {
+      return isPlain(value);
+    } catch (error) {
+      return false;
+    }
+  };
+  const readDatabase = async (info) => {
+    const database = await settle(indexedDB.open(info.name));
+    database.onversionchange = () => database.close();
+    try {
+      const names = [...database.objectStoreNames];
+      if (names.length === 0) {
+        return {name: info.name, version: info.version, stores: []};
+      }
+      const transaction = database.transaction(names, "readonly");
+      const counts = await Promise.all(names.map((name) => settle(transaction.objectStore(name).count())));
+      if (counts.reduce((total, count) => total + count, 0) > options.maxRecords) {
+        return {name: info.name, truncated: true};
+      }
+      const reads = await Promise.all(names.map((name) => {
+        const store = transaction.objectStore(name);
+        return Promise.all([settle(store.getAllKeys()), settle(store.getAll())]);
+      }));
+      let chars = 0;
+      const stores = names.map((name, index) => {
+        const store = transaction.objectStore(name);
+        const [keys, values] = reads[index];
+        const records = keys.map((key, position) => {
+          const record = {};
+          if (store.keyPath === null) {
+            if (plain(key)) {
+              record.key = key;
+              chars += JSON.stringify(key).length;
+            } else {
+              record.keyEncoded = true;
+            }
+          }
+          if (plain(values[position])) {
+            record.value = values[position];
+            chars += JSON.stringify(values[position]).length;
+          } else {
+            record.valueEncoded = true;
+          }
+          return record;
+        });
+        return {
+          name: name,
+          autoIncrement: store.autoIncrement,
+          keyPath: typeof store.keyPath === "string" ? store.keyPath : undefined,
+          keyPathArray: Array.isArray(store.keyPath) ? store.keyPath : undefined,
+          records: records,
+          indexes: [],
+        };
+      });
+      if (chars > options.maxChars) {
+        return {name: info.name, truncated: true};
+      }
+      return {name: info.name, version: info.version, stores: stores};
+    } finally {
+      database.close();
+    }
+  };
+  try {
+    const databases = (await indexedDB.databases()).filter((info) => info.name
+      && !options.excludedNames.includes(info.name)
+      && !options.excludedPrefixes.some((prefix) => info.name.startsWith(prefix)));
+    return {...state, indexedDB: await Promise.all(databases.map(readDatabase))};
+  } catch (error) {
+    return state;
+  }
 }"""
+
+_READ_FRAME_STORAGE_OPTIONS = {
+    "excludedNames": sorted(NON_LOGIN_INDEXED_DB_NAMES),
+    "excludedPrefixes": list(NON_LOGIN_INDEXED_DB_NAME_PREFIXES),
+    "maxRecords": _LIVE_INDEXED_DB_MAX_RECORDS,
+    "maxChars": _LIVE_INDEXED_DB_MAX_CHARS,
+}
 
 
 def _timeout_outcome(intervention_type: str, last_page_blocked: bool) -> str:
@@ -151,8 +254,11 @@ class _FlowProgress:
     `login_addresses` holds the origin and path of every login address the
     window saw as a login wall. `last_verdict` is the verdict of the latest
     page check, counted once when the window ends. `site_storage` holds the
-    localStorage of the site's own origins as last read, by origin, and
-    `last_poll_address` the main-frame address of the poll that last read them whole.
+    localStorage of the site's own origins as last read, by origin,
+    `site_indexed_db` their IndexedDB as last read, by origin, with every encoded
+    key or value replaced by True so a whole read and a live frame read compare
+    alike, and `last_poll_address` the main-frame address of the poll that last
+    read them whole.
     `refused_navigations` holds the refused navigations of the window's main frame.
     """
 
@@ -163,6 +269,7 @@ class _FlowProgress:
     login_addresses: set[str] = field(default_factory=set)
     last_verdict: ChallengeVerdict | None = None
     site_storage: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    site_indexed_db: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     last_poll_address: str | None = None
     refused_navigations: list[str] = field(default_factory=list)
 
@@ -179,11 +286,9 @@ def _site_cookie_entries(storage_state: dict[str, Any], site: str) -> set[SiteEn
 
 
 def _site_login_entries(storage_state: dict[str, Any], site: str) -> frozenset[SiteEntry]:
-    """The cookies and localStorage entries the site set on its own registrable
-    domain, minus WAF clearance and known analytics or consent entries."""
-    return frozenset(
-        _site_cookie_entries(storage_state, site) | site_local_storage_entries(storage_state, site)
-    )
+    """The cookies, localStorage entries and IndexedDB records the site set on its own
+    registrable domain, minus WAF clearance and known analytics or consent entries."""
+    return frozenset(_site_cookie_entries(storage_state, site) | site_storage_entries(storage_state, site))
 
 
 def _on_site_storage(storage_state: dict[str, Any], site: str) -> dict[str, list[dict[str, Any]]]:
@@ -194,9 +299,68 @@ def _on_site_storage(storage_state: dict[str, Any], site: str) -> dict[str, list
     }
 
 
-async def _read_frame_storage(frame: Any, flow: NoVNCFlow) -> dict[str, Any] | None:
+def _comparable_record(record: dict[str, Any]) -> dict[str, Any]:
+    return {name: True if name in {"keyEncoded", "valueEncoded"} else value for name, value in record.items()}
+
+
+def _comparable_databases(databases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            **database,
+            "stores": [
+                {**store, "records": [_comparable_record(record) for record in store.get("records", [])]}
+                for store in database.get("stores", [])
+            ],
+        }
+        for database in databases
+    ]
+
+
+def _on_site_indexed_db(storage_state: dict[str, Any], site: str) -> dict[str, list[dict[str, Any]]]:
+    return {
+        str(origin.get("origin", "")): _comparable_databases(origin["indexedDB"])
+        for origin in storage_state.get("origins", [])
+        if origin.get("indexedDB") and belongs_to_site(str(origin.get("origin", "")), site)
+    }
+
+
+def _merged_live_databases(
+    live: list[dict[str, Any]], previous: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The databases of a live frame read, each one the read left out for its size kept as last read."""
+    previous_by_name = {database.get("name"): database for database in previous}
+
+    return [
+        previous_by_name[database.get("name")] if database.get("truncated") else database
+        for database in live
+        if not database.get("truncated") or database.get("name") in previous_by_name
+    ]
+
+
+async def _whole_storage_state(context: Any, flow: NoVNCFlow) -> dict[str, Any]:
+    """The cookies, localStorage and IndexedDB of the window, without IndexedDB when it cannot be read."""
     try:
-        stored: dict[str, Any] | None = await frame.evaluate(_READ_FRAME_LOCAL_STORAGE)
+        state: dict[str, Any] = await context.storage_state(indexed_db=True)
+    except PatchrightError as e:
+        if looks_like_browser_gone(e):
+            raise
+        logger.warning(
+            "NoVNC Strategy: the IndexedDB of flow_id=%s slot=%s could not be read, "
+            "keeping cookies and localStorage only: %s",
+            flow.flow_id,
+            flow.window.slot,
+            type(e).__name__,
+        )
+        state = await context.storage_state()
+
+    return state
+
+
+async def _read_frame_storage(frame: Any, flow: NoVNCFlow, *, read_indexed_db: bool) -> dict[str, Any] | None:
+    try:
+        stored: dict[str, Any] | None = await frame.evaluate(
+            _READ_FRAME_STORAGE, {**_READ_FRAME_STORAGE_OPTIONS, "readIndexedDb": read_indexed_db}
+        )
     except Exception as e:
         logger.debug(
             "NoVNC Strategy: a frame could not be read for flow_id=%s slot=%s: %s",
@@ -210,14 +374,30 @@ async def _read_frame_storage(frame: Any, flow: NoVNCFlow) -> dict[str, Any] | N
     return stored
 
 
-async def _live_site_storage(context: Any, flow: NoVNCFlow, site: str) -> list[dict[str, Any]]:
-    """The localStorage of every live frame on *site*, in every page of the window, popups included."""
-    site_frames = [
-        frame for page in context.pages for frame in page.frames if belongs_to_site(frame.url, site)
-    ]
-    read = [await _read_frame_storage(frame, flow) for frame in site_frames]
+def _frame_origin(address: str) -> str:
+    parts = urlsplit(address)
 
-    return [stored for stored in read if stored is not None]
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+async def _live_site_storage(context: Any, flow: NoVNCFlow, site: str) -> list[dict[str, Any]]:
+    """The localStorage of every live frame on *site*, in every page of the window, popups included,
+    and the IndexedDB of the first readable frame of each origin."""
+    read: list[dict[str, Any]] = []
+    indexed_db_origins: set[str] = set()
+    for page in context.pages:
+        for frame in page.frames:
+            if not belongs_to_site(frame.url, site):
+                continue
+            origin = _frame_origin(frame.url)
+            stored = await _read_frame_storage(frame, flow, read_indexed_db=origin not in indexed_db_origins)
+            if stored is None:
+                continue
+            if "indexedDB" in stored:
+                indexed_db_origins.add(origin)
+            read.append(stored)
+
+    return read
 
 
 async def _captcha_poll_state(context: Any) -> dict[str, Any]:
@@ -231,22 +411,36 @@ async def _login_poll_state(
 
     The whole state is read once per main-frame address, so a token written on
     one origin just before a redirect to another is still seen. Live frames are
-    laid over it on every poll.
+    laid over it on every poll, their localStorage and their IndexedDB both.
     """
     cookies = await context.cookies()
     address = page.url or ""
     if address != progress.last_poll_address:
-        progress.site_storage = _on_site_storage(await context.storage_state(), progress.site)
+        whole_state = await _whole_storage_state(context, flow)
+        progress.site_storage = _on_site_storage(whole_state, progress.site)
+        progress.site_indexed_db = _on_site_indexed_db(whole_state, progress.site)
         progress.last_poll_address = address
     for stored in await _live_site_storage(context, flow, progress.site):
-        progress.site_storage[str(stored["origin"])] = stored["localStorage"]
+        origin = str(stored["origin"])
+        progress.site_storage[origin] = stored["localStorage"]
+        if "indexedDB" in stored:
+            progress.site_indexed_db[origin] = _merged_live_databases(
+                stored["indexedDB"], progress.site_indexed_db.get(origin, [])
+            )
+    site_origins = [
+        *progress.site_storage,
+        *(origin for origin in progress.site_indexed_db if origin not in progress.site_storage),
+    ]
 
-    return {
-        "cookies": cookies,
-        "origins": [
-            {"origin": origin, "localStorage": items} for origin, items in progress.site_storage.items()
-        ],
-    }
+    return {"cookies": cookies, "origins": [_poll_origin(origin, progress) for origin in site_origins]}
+
+
+def _poll_origin(origin: str, progress: _FlowProgress) -> dict[str, Any]:
+    state: dict[str, Any] = {"origin": origin, "localStorage": progress.site_storage.get(origin, [])}
+    if origin in progress.site_indexed_db:
+        state["indexedDB"] = progress.site_indexed_db[origin]
+
+    return state
 
 
 def _cookie_names(storage_state: dict[str, Any]) -> list[str]:
@@ -304,7 +498,7 @@ async def _poll_captcha(
         return False, verdict.wall
 
     user_agent = await page.evaluate("navigator.userAgent")
-    full_state = await context.storage_state()
+    full_state = await _whole_storage_state(context, flow)
     await cookie_manager.save_storage_state(flow.url, full_state, user_agent, flow.profile, PRODUCED_BY_NOVNC)
     logger.info(
         "NoVNC Strategy: captcha solved for %s flow_id=%s slot=%s, captured session and stopping",
@@ -406,7 +600,7 @@ async def _poll_login(
         return None
 
     user_agent = await page.evaluate("navigator.userAgent")
-    full_state = await context.storage_state()
+    full_state = await _whole_storage_state(context, flow)
     await cookie_manager.save_storage_state(
         flow.url, full_state, user_agent, flow.profile, PRODUCED_BY_NOVNC, replaces_login=True
     )
@@ -612,6 +806,9 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
     stored_state = await cookie_manager.get_storage_state(flow.url, flow.profile)
     if stored_state is not None:
         context_kwargs["storage_state"] = stored_state
+    stored_agent = await cookie_manager.get_user_agent(flow.url, flow.profile)
+    if stored_agent:
+        context_kwargs["user_agent"] = stored_agent
     opened.progress = progress = _FlowProgress(
         site=CookieManager.registrable_domain(flow.url),
         starts_logged_in=await cookie_manager.has_valid_login(flow.url, flow.profile),

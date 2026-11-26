@@ -186,7 +186,7 @@ These optional variables also belong to sibling containers of the scrapper stack
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `REDIS_URL` | `redis://127.0.0.1:6379/0` | Redis for clearance-cookie persistence. Shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-web-hunter` |
-| `SESSION_AUTH_TTL_SECONDS` | `1209600` | Sliding TTL for a saved login (long-lived, 14 days), whether it holds cookies or only localStorage entries the site set on its own origin. Also the lifetime of the last window result the session status shows as `last_window` |
+| `SESSION_AUTH_TTL_SECONDS` | `1209600` | Sliding TTL for a saved login (long-lived, 14 days), whether it holds cookies or only localStorage entries or IndexedDB records the site set on its own origin. Also the lifetime of the last window result the session status shows as `last_window` |
 | `SESSION_WAF_TTL_SECONDS` | `1800` | TTL for WAF-clearance cookies (short-lived, 30 minutes) |
 | `SESSION_DEFAULT_PROFILE` | `default` | Profile label used when no profile is specified per-request |
 | `TIER_MEMORY_TTL_SECONDS` | `86400` | TTL in seconds for the per-domain tier memory. Added by `enhance-web-search-tier-ladder`. |

@@ -66,6 +66,27 @@ def is_login_state_name(name: str) -> bool:
     return bool(name) and not is_waf_cookie(name) and not is_tracking_entry(name)
 
 
+NON_LOGIN_INDEXED_DB_NAMES = frozenset(
+    {
+        "firebase-heartbeat-database",
+        "firebase-installations-database",
+        "firebase-messaging-database",
+        "fcm_token_details_db",
+        "fcm_vapid_details_db",
+        "firebase-app-check-database",
+        "firebase_remote_config",
+        "validate-browser-context-for-indexeddb-analytics-module",
+    }
+)
+
+NON_LOGIN_INDEXED_DB_NAME_PREFIXES = ("firestore/",)
+
+
+def is_login_state_database(name: str) -> bool:
+    """Return False for an IndexedDB database the Firebase SDK keeps that holds no login."""
+    return name not in NON_LOGIN_INDEXED_DB_NAMES and not name.startswith(NON_LOGIN_INDEXED_DB_NAME_PREFIXES)
+
+
 def site_local_storage_entries(storage_state: dict[str, Any], site: str) -> set[SiteEntry]:
     """The localStorage entries the site set on its own origins, minus known analytics or consent keys."""
     entries: set[SiteEntry] = set()
@@ -81,9 +102,59 @@ def site_local_storage_entries(storage_state: dict[str, Any], site: str) -> set[
     return entries
 
 
+def _key_path_value(value: Any, key_path: str) -> Any:
+    for part in key_path.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+
+    return value
+
+
+def _indexed_db_record_key(record: dict[str, Any], store: dict[str, Any]) -> Any:
+    """The key of one IndexedDB record, read from the value when the store keeps its keys in line."""
+    if "key" in record:
+        return record["key"]
+    if "keyEncoded" in record:
+        return record["keyEncoded"]
+    value = record.get("value")
+    key_path_array = store.get("keyPathArray")
+    if key_path_array:
+        return [_key_path_value(value, path) for path in key_path_array]
+    key_path = store.get("keyPath")
+
+    return _key_path_value(value, key_path) if key_path else None
+
+
+def site_indexed_db_entries(storage_state: dict[str, Any], site: str) -> set[SiteEntry]:
+    """The IndexedDB records the site stored on its own origins, each named by database, store and key,
+    minus the databases the Firebase SDK keeps that hold no login."""
+    entries: set[SiteEntry] = set()
+    for origin in storage_state.get("origins", []):
+        address = str(origin.get("origin", ""))
+        if not belongs_to_site(address, site):
+            continue
+        for database in origin.get("indexedDB") or []:
+            if not is_login_state_database(str(database.get("name", ""))):
+                continue
+            for store in database.get("stores", []):
+                for record in store.get("records", []):
+                    key = _indexed_db_record_key(record, store)
+                    name = json.dumps([database.get("name"), store.get("name"), key], sort_keys=True)
+                    value = json.dumps(record.get("value", record.get("valueEncoded")), sort_keys=True)
+                    entries.add(("indexedDB", address, name, value))
+
+    return entries
+
+
+def site_storage_entries(storage_state: dict[str, Any], site: str) -> set[SiteEntry]:
+    """The localStorage entries and IndexedDB records the site set on its own origins."""
+    return site_local_storage_entries(storage_state, site) | site_indexed_db_entries(storage_state, site)
+
+
 def holds_login_state(storage_state: dict[str, Any], site: str) -> bool:
-    """True when *storage_state* carries a cookie or a localStorage entry the site set itself."""
-    return bool(storage_state.get("cookies")) or bool(site_local_storage_entries(storage_state, site))
+    """True when *storage_state* carries a cookie, or a localStorage entry or IndexedDB record of the site."""
+    return bool(storage_state.get("cookies")) or bool(site_storage_entries(storage_state, site))
 
 
 def _split_storage_state(
@@ -212,11 +283,11 @@ class CookieManager:
         opposite failure this fix exists to close: reporting a dead session
         as active.
 
-        An entry holding only localStorage the site set on its own origins (a
-        site that keeps its login in browser storage and sets no cookie) has no
-        hard expiry either and also falls back to the ceiling alone.
+        An entry holding only localStorage or IndexedDB the site set on its own
+        origins (a site that keeps its login in browser storage and sets no
+        cookie) has no hard expiry either and also falls back to the ceiling alone.
 
-        An entry with neither a cookie nor such a localStorage entry reports 0
+        An entry with neither a cookie nor such a browser storage entry reports 0
         regardless of the ceiling: the ceiling is a trust boundary for login
         state that exists, not a reason to treat an empty jar as an
         authenticated session on its own.
@@ -351,7 +422,7 @@ class CookieManager:
         else:
             logger.info(
                 "[CookieManager] Kept the stored login for %s (profile=%s): "
-                "the capture lacks its auth cookies or its localStorage login",
+                "the capture lacks its auth cookies or its browser storage login",
                 domain,
                 effective_profile,
             )
@@ -392,7 +463,7 @@ class CookieManager:
         cls, auth_entry: dict[str, Any] | None, auth_state: dict[str, Any], site: str
     ) -> bool:
         """True when *auth_entry* is a valid login and *auth_state* lacks one
-        of its live auth cookies or one of the site's own localStorage keys."""
+        of its live auth cookies or one of the site's own localStorage keys or IndexedDB records."""
         if not auth_entry or cls._auth_ttl_remaining_from_entry(auth_entry, site) <= 0:
             return False
         now = time.time()
@@ -405,8 +476,8 @@ class CookieManager:
             or cookie["expires"] > now
         }
         captured = {_cookie_identity(cookie) for cookie in auth_state.get("cookies", [])}
-        required_keys = {entry[:3] for entry in site_local_storage_entries(stored_state, site)}
-        captured_keys = {entry[:3] for entry in site_local_storage_entries(auth_state, site)}
+        required_keys = {entry[:3] for entry in site_storage_entries(stored_state, site)}
+        captured_keys = {entry[:3] for entry in site_storage_entries(auth_state, site)}
 
         return not (required <= captured and required_keys <= captured_keys)
 
@@ -435,9 +506,9 @@ class CookieManager:
         Deliberately ignores the TTL: this answers "is there a session to
         validate", which is the question the read path asks before it decides
         whether an expired session is worth reporting. The auth entry counts
-        when it holds a cookie or a localStorage entry the site set on its own
-        origins. A record holding only WAF clearance answers False, because
-        nobody logged in to expire.
+        when it holds a cookie, or a localStorage entry or IndexedDB record the
+        site set on its own origins. A record holding only WAF clearance answers
+        False, because nobody logged in to expire.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE

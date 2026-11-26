@@ -11,9 +11,9 @@ purposes.
 
 ## [0.0.16] - <release date>
 
-This entry is shared by `add-file-download`, `scale-web-hunter-across-containers` and
-`separate-automatic-browsers-from-novnc-display`, which ship together as 0.0.16 after the last of them. The later
-two add their own lines.
+This entry is shared by `add-file-download`, `scale-web-hunter-across-containers`,
+`separate-automatic-browsers-from-novnc-display` and `save-indexeddb-login-state`, which ship together as 0.0.16
+after the last of them. The later three add their own lines.
 
 ### Added
 - File downloads, on while `ASCEND_MODULES` holds `web-download`, recorded as ADR-020. The REST routes
@@ -109,6 +109,11 @@ two add their own lines.
   and a warning when that screen is not `AUTOMATIC_BROWSER_DISPLAY`. The `NoVNC display` line keeps its format.
 - The development dependency `python-xlib` pinned to `0.33` (LGPL 2 or later, tests only, not in the image) for
   the integration test `tests/integration/test_automatic_browser_display.py`.
+- A saved login keeps the site's IndexedDB (a Firebase Authentication login lives there): a NoVNC window and a
+  session import save it, every browser tier restores it, a record the site stored on its own origin counts as login
+  state except in the Firebase databases that hold no login, a NoVNC login window sees such a login on every poll
+  without a new address, and the NoVNC window and the `5-crawlee_adaptive` tier now send the stored user agent,
+  recorded as ADR-022.
 
 ### Changed
 - The `ascend-web-hunter` service of both compose files has no fixed container name, no fixed host name and no

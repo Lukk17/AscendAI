@@ -678,6 +678,111 @@ async def test_import_without_cookie_or_site_local_storage_answers_no_cookies_fo
     # then
     assert resp.status_code == 400
     _assert_problem(resp.json(), "no_cookies_for_domain")
-    assert resp.json()["detail"] == "no cookie and no localStorage entry of the site belongs to example.net"
+    assert resp.json()["detail"] == (
+        "no cookie, no localStorage entry and no IndexedDB record of the site belongs to example.net"
+    )
     mock_save.assert_not_awaited()
     mock_purge.assert_not_called()
+
+
+def _firebase_origin(address: str) -> dict[str, Any]:
+    return {
+        "origin": address,
+        "localStorage": [],
+        "indexedDB": [
+            {
+                "name": "firebaseLocalStorageDb",
+                "version": 1,
+                "stores": [
+                    {
+                        "name": "firebaseLocalStorage",
+                        "autoIncrement": False,
+                        "keyPath": "fbase_key",
+                        "records": [
+                            {"value": {"fbase_key": "firebase:authUser:k", "value": {"uid": "u", "n": None}}}
+                        ],
+                        "indexes": [
+                            {"name": "by_uid", "keyPath": "uid", "multiEntry": False, "unique": True}
+                        ],
+                    },
+                    {
+                        "name": "blobs",
+                        "autoIncrement": True,
+                        "keyPathArray": ["a", "b"],
+                        "records": [{"keyEncoded": {"d": 1}, "valueEncoded": {"v": [1, 2]}}],
+                        "indexes": [],
+                    },
+                ],
+            }
+        ],
+    }
+
+
+@pytest.mark.asyncio
+async def test_import_accepts_and_stores_a_login_held_only_in_indexed_db_of_the_site(
+    client: AsyncClient,
+) -> None:
+    # given
+    from src.reader.cloudflare.cookie_manager import cookie_manager
+
+    origin = _firebase_origin("https://www.example.net")
+    state = {"cookies": [], "origins": [origin, _firebase_origin("https://example.org")]}
+
+    # when
+    with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):
+        resp = await client.post("/api/v2/web/session/import", json=_payload(storage_state=state))
+        status = await client.post("/api/v2/web/session/status", json={"url": _URL, "profile": "e2e"})
+
+    # then
+    assert resp.status_code == 200
+    assert await cookie_manager.get_storage_state(_URL, "e2e") == {"cookies": [], "origins": [origin]}
+    assert await cookie_manager.has_valid_login(_URL, "e2e") is True
+    assert status.json()["status"] == "active"
+
+
+@pytest.mark.asyncio
+async def test_import_without_indexed_db_stores_no_indexed_db_field(client: AsyncClient) -> None:
+    # given
+    state = {
+        "cookies": [],
+        "origins": [{"origin": "https://www.example.net", "localStorage": [{"name": "t", "value": "v"}]}],
+    }
+
+    # when
+    with (
+        patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save,
+        patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0),
+    ):
+        resp = await client.post("/api/v2/web/session/import", json=_payload(storage_state=state))
+
+    # then
+    assert resp.status_code == 200
+    assert mock_save.call_args.args[1]["origins"] == state["origins"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "database",
+    [
+        {"name": "d", "version": 1},
+        {"name": "d", "version": 1, "stores": [{"name": "s", "records": [], "indexes": []}]},
+        {"name": "d", "version": 1, "stores": [{"name": "s", "autoIncrement": False, "records": []}]},
+        {"name": "d", "version": 1, "stores": [], "extra": 1},
+    ],
+    ids=["no-stores", "no-auto-increment", "no-indexes", "unknown-field"],
+)
+async def test_import_refuses_an_indexed_db_that_playwright_could_not_restore(
+    client: AsyncClient, database: dict[str, Any]
+) -> None:
+    # given
+    origin = {"origin": "https://www.example.net", "localStorage": [], "indexedDB": [database]}
+    state = {"cookies": _STORAGE["cookies"], "origins": [origin]}
+
+    # when
+    with patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save:
+        resp = await client.post("/api/v2/web/session/import", json=_payload(storage_state=state))
+
+    # then
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "validation"
+    mock_save.assert_not_awaited()

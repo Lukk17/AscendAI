@@ -494,7 +494,7 @@ Made in that change, checked on 2026-10-03 (its erasure table, its retention mat
 
 1. The earlier changes of build group 2 are archived and their code is in place (task 1.1).
 2. Land the web-hunter part. The two buckets and the lifecycle rule of the download bucket are set at startup when the module is on. There is no data to move.
-3. The shared 0.0.16 release follows `separate-automatic-browsers-from-novnc-display`, the last change of the group (D17). The homelab update of that release brings the bundle's `floci` service with it (D18).
+3. The shared 0.0.16 release follows `save-indexeddb-login-state`, the last change of the group since 2026-11-26, which ships in it beside `separate-automatic-browsers-from-novnc-display` (D17). The homelab update of that release brings the bundle's `floci` service with it (D18).
 4. The agent part lands later with `add-download-ingestion` (build group 4).
 5. Rollback: deploy the previous images. Objects in `web-hunter-downloads` and `web-hunter-files` stay and can be removed with the buckets. On the bundle, the `flocidata` volume stays until `docker compose down -v`.
 

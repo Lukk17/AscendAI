@@ -135,10 +135,13 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
   `DELETE /api/v2/session/interventions/{flow_id}` (answers `204`, MCP `session_cancel_intervention`), which frees
   the slot at once, saves nothing and ends the flow with the outcome `cancelled`. A window of another container is
   closed by its owner within one `NOVNC_COOKIE_SYNC_POLL_SECONDS`
-- A saved login counts while it holds a cookie or a localStorage entry the site set on its own origin (analytics
-  and consent keys excluded), and the browser tiers restore both. The session status answer carries `last_window`
-  (`flow_id`, `intervention_type`, `outcome`, `finished_at`, or `null`), how the last window for the site and
-  profile ended
+- A saved login counts while it holds a cookie, a localStorage entry or an IndexedDB record the site set on its own
+  origin (analytics and consent cookie and localStorage keys, and the Firebase databases that hold no login, such as
+  `firebase-heartbeat-database`, excluded), and the browser tiers restore all three. A NoVNC login window reads the
+  IndexedDB of the live site frames on every poll, so a login kept only there resolves it without a new address, see
+  [ADR-022](docs/architecture/decisions/ADR-022-save-indexeddb-login-state.md). The session status answer carries
+  `last_window` (`flow_id`, `intervention_type`, `outcome`, `finished_at`, or `null`), how the last window for the
+  site and profile ended
 - Session persistence in Redis
 - Ad/annoyance blocklist filtering
 - Every browser tier request passes the SSRF guard (`src/reader/browser_guard.py`) and the browser then makes its

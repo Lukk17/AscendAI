@@ -1,0 +1,213 @@
+## ADDED Requirements
+
+### Requirement: A replayed session carries the stored user agent
+
+Every tier that replays a stored session SHALL send the user agent the session was saved with, because a pass cookie such as `cf_clearance` is valid only with the user agent that earned it. `4b-camoufox` is the one exception and keeps its drawn Firefox identity. For a read with a stored user agent the Crawlee tier SHALL NOT draw a fingerprint of its own.
+
+#### Scenario: The stored user agent travels with the session
+
+- **WHEN** a session saved with a user agent exists and a read reaches the fast tiers, `4-playwright_stealth`, `4a-patchright`, `5-crawlee_adaptive`, the browser download step or the NoVNC window
+- **THEN** that tier sends the stored user agent
+
+#### Scenario: Camoufox keeps its own user agent
+
+- **WHEN** a session saved with a user agent exists and a read reaches `4b-camoufox`
+- **THEN** the tier restores the stored cookies, localStorage and IndexedDB and sends its own drawn user agent
+
+### Requirement: An unreadable IndexedDB never loses a captured login
+
+When the NoVNC monitor saves a window and the browser cannot serialize its IndexedDB, the monitor SHALL save the cookies and the localStorage of the window and log a warning. A browser that is gone SHALL end the window as before.
+
+#### Scenario: An IndexedDB the browser cannot serialize
+
+- **WHEN** the window is saved and the browser fails to serialize its IndexedDB
+- **THEN** the stored session holds the cookies and the localStorage of the window
+
+## MODIFIED Requirements
+
+### Requirement: Captured session includes full browser storage state
+
+When a session is captured by the NoVNC login monitor, the service SHALL persist the full Playwright `storage_state`, meaning cookies including httpOnly cookies, per-origin localStorage AND per-origin IndexedDB, not only `context.cookies()`. The persisted blob SHALL be sufficient to reconstruct an authenticated browser context. The Playwright, Patchright and Camoufox tiers replay a stored session. When a read of one of them was judged a wall, ends on an accepted verdict and holds a `cf_clearance` cookie of the site, that tier SHALL save only the WAF cookies, with the user agent of its page, and SHALL NOT write login state. A stored login stays.
+
+While a NoVNC login window waits, every poll SHALL read the localStorage and the IndexedDB of each live frame on the site, the IndexedDB once per origin. A database of more than 500 records, or whose read records pass 262144 characters of JSON, SHALL be left out of that poll and judged as last read whole. The whole state SHALL still be read only once per main-frame address, so a poll opens no extra tab.
+
+A database the Firebase JavaScript SDK keeps that holds no login SHALL NOT count as login state: `firebase-heartbeat-database`, `firebase-installations-database`, `firebase-messaging-database`, `fcm_token_details_db`, `fcm_vapid_details_db`, `firebase-app-check-database`, `firebase_remote_config`, `validate-browser-context-for-indexeddb-analytics-module`, and every database whose name starts with `firestore/`. These databases are still saved and restored. `firebaseLocalStorageDb`, where Firebase Authentication keeps its login, counts.
+
+#### Scenario: Human logs in to a site via NoVNC
+
+- **WHEN** a user completes a login for `linkedin.com` in the NoVNC browser
+- **THEN** the stored session for that domain contains the httpOnly auth cookies (e.g. `li_at`)
+- **AND** it contains the page's localStorage entries and IndexedDB databases captured via `context.storage_state(indexed_db=True)`
+
+#### Scenario: A login kept only in IndexedDB resolves the window
+
+- **WHEN** a user logs in to a site that keeps its login only in IndexedDB, as Firebase Authentication does, and the window then shows a page of that site that is not a login wall
+- **THEN** the window resolves and the stored session holds that IndexedDB record
+
+#### Scenario: An IndexedDB login on the same address resolves the window
+
+- **WHEN** a NoVNC login window saw a login wall at `https://app.example.com/home`, the person signs in inside a frame of `https://auth.example.com` that writes only to `firebaseLocalStorageDb`, and the page at the same address then shows content
+- **THEN** the next poll reads that record from the live frame and the window resolves without a new address and without an extra tab
+
+#### Scenario: Only Firebase's own non-login databases are no login
+
+- **WHEN** a captured or imported state of a site holds only `firebase-heartbeat-database` and `firebase-installations-database` records and no cookie
+- **THEN** it holds no login state and no session is stored for the site
+
+#### Scenario: A browser tier saves the clearance it earned
+
+- **WHEN** a read of `4a-patchright` was judged a Cloudflare wall, ends on an accepted verdict and the context holds `cf_clearance`
+- **THEN** the tier saves `cf_clearance` as WAF state with the user agent of its page
+- **AND** no site cookie, localStorage entry or IndexedDB record is written as login state
+
+### Requirement: Stored session is replayed into every fetch tier
+
+Every fetch tier that can carry a session SHALL load the stored session for the target domain/profile and inject it before fetching: curl_cffi via request cookies, Playwright, Patchright, Camoufox, Crawlee and the NoVNC window via `new_context(storage_state=...)`, which restores the cookies, the localStorage and the IndexedDB. A tier MUST NOT start an anonymous context when a session exists for the target.
+
+#### Scenario: Authenticated headless read after login
+
+- **WHEN** a session exists for `linkedin.com` and a read for a `linkedin.com` URL escalates to the Playwright tier
+- **THEN** the Playwright context is created with the stored `storage_state`
+- **AND** the response is the authenticated page, not the logged-out/anonymous version
+
+#### Scenario: Authenticated read on a patched-browser tier
+
+- **WHEN** a session exists for `linkedin.com` and a read for a `linkedin.com` URL reaches `4a-patchright` or `4b-camoufox`
+- **THEN** that tier's context is created with the stored `storage_state`
+
+#### Scenario: No session present
+
+- **WHEN** no session exists for the target domain/profile
+- **THEN** each tier fetches anonymously exactly as before
+- **AND** no error is raised for the missing session
+
+### Requirement: Session validation slides the auth TTL
+
+The service SHALL expose a validation operation that reports whether a stored session for a domain and profile is
+still usable. Validation SHALL check that the auth TTL has not lapsed and that the stored record still carries
+login state, meaning a cookie, a localStorage entry or an IndexedDB record the site set on its own origin. A
+localStorage entry or IndexedDB record of another site's origin, or a known analytics or consent cookie or
+localStorage key, SHALL NOT count as login state. On success validation SHALL slide the auth TTL so an actively used
+login does not expire under a caller. A login held only in localStorage or IndexedDB has no hard expiry and lives for
+the auth TTL alone. Validation is a store-side check, not a network probe against the target site.
+
+The read path SHALL invoke validation before it runs any tier, and only for a target whose stored record carries
+auth login state, meaning a login was captured for it at some point. A target with no stored record, or one whose
+record only ever carried WAF-clearance cookies, SHALL NOT be gated on validation and SHALL read exactly as an
+unauthenticated target does. Every browser tier SHALL restore the cookies, the localStorage and the IndexedDB of a
+valid stored login.
+
+#### Scenario: Valid session is validated
+
+- **WHEN** validation runs for a domain and profile whose stored record is within the auth TTL and carries cookies
+- **THEN** validation succeeds
+- **AND** the auth TTL for that record is slid forward
+
+#### Scenario: A login kept only in localStorage is valid
+
+- **WHEN** validation runs for a domain and profile whose stored record is within the auth TTL, carries no cookie and
+  carries a localStorage entry of the site's own origin
+- **THEN** validation succeeds, the status operation reports `active`
+- **AND** a later read in a browser tier starts from that localStorage entry
+
+#### Scenario: A login kept only in IndexedDB is valid
+
+- **WHEN** validation runs for a domain and profile whose stored record is within the auth TTL, carries no cookie and
+  no localStorage entry, and carries an IndexedDB record of the site's own origin
+- **THEN** validation succeeds, the status operation reports `active`
+- **AND** a later read in a browser tier starts from that IndexedDB record
+
+#### Scenario: Lapsed or empty session is validated
+
+- **WHEN** validation runs for a domain and profile whose auth TTL has lapsed, or whose stored record carries no
+  cookie, no localStorage entry and no IndexedDB record of the site's own origin
+- **THEN** validation fails
+- **AND** the auth TTL is not slid
+
+#### Scenario: A read of a target with a live login
+
+- **WHEN** a read targets a domain and profile whose stored record carries auth cookies within the auth TTL
+- **THEN** validation runs before the tier chain, succeeds, and slides the auth TTL
+- **AND** the tier chain runs as it otherwise would
+
+#### Scenario: A read of a target with no stored session
+
+- **WHEN** a read targets a domain and profile with no stored record, or one whose record carries only WAF
+  cookies
+- **THEN** no validation gate applies
+- **AND** the tier chain runs as it otherwise would
+
+### Requirement: Import a captured browser storage state through the REST API
+
+ascend-web-hunter SHALL expose `POST /api/v2/web/session/import` accepting `url`, an optional `profile`, a Playwright `storage_state` (`cookies` and `origins`, each origin with its `localStorage` and an optional `indexedDB` in Playwright's own shape) and an optional `user_agent`. Before storing anything it SHALL refuse, with no address lookup because the import makes no request to the URL, a URL whose host has no registrable domain (an IP address literal or a name with no public suffix) with `400 unsafe_uri`, a profile outside `^[A-Za-z0-9_-]{1,64}$` with `400 invalid_profile`, an `indexedDB` that lacks a field Playwright needs to restore it or carries an unknown field with `400 validation`, and a storage state that holds neither a cookie for the URL's registrable domain nor a localStorage entry or IndexedDB record the site set on its own origin with `400 no_cookies_for_domain`, by the same rule that decides whether a saved login is valid. On success it SHALL drop cookies and origins of other domains, store the rest under the URL's registrable domain and the effective profile with provenance `import` in the same record shape a NoVNC capture produces, clear the read cache for that domain on every running ascend-web-hunter instance through the same purge a session clear runs, and answer `200` with the domain, the profile and the counts of stored and dropped cookies. The endpoint SHALL NOT refuse a storage state for its size or for its number of cookies. Every later request that uses the imported session SHALL still pass the `check_fetch_uri` guard of the `ascend-python-common` library when it is made.
+
+#### Scenario: The read cache of every instance is cleared
+
+- **WHEN** two ascend-web-hunter instances hold a cached anonymous read of `https://www.example.net/` and a caller imports a session for that URL through the first instance
+- **THEN** the import triggers the same domain purge a session clear triggers
+- **AND** a following read of that URL on the second instance is not answered from its cache
+
+#### Scenario: Imported session is replayed on the next read
+
+- **WHEN** a caller imports a storage state holding a valid `saucedemo.com` login cookie for `https://www.saucedemo.com/inventory.html` with profile `e2e`
+- **THEN** the answer is `200` with `domain` `saucedemo.com` and `profile` `e2e`
+- **AND** a following read of `https://www.saucedemo.com/inventory.html` with `profile=e2e` returns the logged-in page instead of the login wall
+
+#### Scenario: Private address is refused
+
+- **WHEN** a caller imports a storage state for `http://127.0.0.1/admin`
+- **THEN** the answer is `400` with code `unsafe_uri`
+- **AND** nothing is written to the session store
+- **AND** no address lookup is made
+
+#### Scenario: Every refusal is a problem body
+
+- **WHEN** an import is refused with `unsafe_uri`, `invalid_profile` or `no_cookies_for_domain`
+- **THEN** the answer has media type `application/problem+json`, `type` `https://ascend.ai/errors/` followed by the code with every `_` replaced by `-`, the `code` and a `traceId` of 32 lower case hex characters
+
+#### Scenario: Imported session is reported active
+
+- **WHEN** a caller imports a storage state for `https://www.example.net/` with profile `e2e-import` and then asks `POST /api/v2/web/session/status` for that URL and profile
+- **THEN** the status answer is `active`
+- **AND** the stored record names `import` as its provenance
+
+#### Scenario: Large storage state is accepted
+
+- **WHEN** a caller imports a storage state holding 1000 cookies for the URL's registrable domain
+- **THEN** the answer is `200`
+- **AND** all 1000 cookies are stored
+
+#### Scenario: A login held only in localStorage is accepted
+
+- **WHEN** the storage state holds no cookie and one localStorage entry on the origin `https://www.saucedemo.com` and the URL is on `saucedemo.com`
+- **THEN** the answer is `200`
+- **AND** the localStorage entry is stored for that site
+
+#### Scenario: A login held only in IndexedDB is accepted
+
+- **WHEN** the storage state holds no cookie, no localStorage entry and one IndexedDB record on the origin `https://www.example.net` and the URL is on `example.net`
+- **THEN** the answer is `200` and the status answer is `active`
+- **AND** the IndexedDB of that origin is stored as it was sent, and the IndexedDB of another site's origin is dropped
+
+#### Scenario: A malformed IndexedDB is refused
+
+- **WHEN** an `indexedDB` database in the storage state lacks its `stores`, or a store lacks `autoIncrement` or `indexes`, or a database carries an unknown field
+- **THEN** the answer is `400` with code `validation`
+- **AND** nothing is written to the session store
+
+#### Scenario: Cookies for another site only
+
+- **WHEN** every cookie in the storage state belongs to `example.org` and the URL is on `saucedemo.com`
+- **THEN** the answer is `400` with code `no_cookies_for_domain`
+- **AND** nothing is written to the session store
+
+#### Scenario: Foreign cookies are dropped
+
+- **WHEN** the storage state holds two `saucedemo.com` cookies and one `example.org` cookie
+- **THEN** the answer is `200` with `dropped_cookies` equal to `1`
+- **AND** the stored record holds no `example.org` cookie
+
+#### Scenario: Invalid profile is refused
+
+- **WHEN** a caller imports with profile `../work`
+- **THEN** the answer is `400` with code `invalid_profile`

@@ -1,0 +1,159 @@
+"""A NoVNC login poll reads the IndexedDB of a live site frame in a real Chromium.
+
+Not part of the unit gate: excluded through `--ignore=tests/integration` in
+`pyproject.toml`, run alone as `python -m pytest tests/integration -q --no-cov`.
+"""
+
+import asyncio
+import time
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+from patchright.async_api import async_playwright
+
+from src.config.config import settings
+from src.reader.cloudflare.cookie_manager import site_indexed_db_entries
+from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
+from src.reader.novnc.window_layout import rect_for_slot
+from src.reader.strategies.main_frame_response import MainFrameResponses
+from src.reader.strategies.novnc_strategy import (
+    _LIVE_INDEXED_DB_MAX_RECORDS,
+    _FlowProgress,
+    _live_site_storage,
+    _on_site_indexed_db,
+    _poll_once,
+)
+
+_SITE = "shop-site.com"
+_MAIN_URL = "https://www.shop-site.com/account"
+_AUTH_ORIGIN = "https://auth.shop-site.com"
+_EVENT_SETTLE_SECONDS = 0.2
+_LOGIN_PAGE = (
+    "<html><head><title>Shop</title></head><body><form action='/session' method='post'>"
+    "<input type='text' name='user'><input type='password' name='password'>"
+    f"<button type='submit'>Go</button></form><iframe src='{_AUTH_ORIGIN}/widget'></iframe></body></html>"
+)
+_WRITE_DATABASE = """async ([name, keyPath, records]) => {
+  const open = indexedDB.open(name, 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("store", keyPath ? {keyPath} : {});
+  const database = await new Promise((resolve, reject) => {
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  const transaction = database.transaction("store", "readwrite");
+  for (const [key, value] of records) {
+    const stored = value === "date" ? new Date(0) : value;
+    const store = transaction.objectStore("store");
+    keyPath ? store.put(stored) : store.put(stored, key);
+  }
+  await new Promise((resolve) => { transaction.oncomplete = resolve; });
+  database.close();
+}"""
+
+
+def _flow() -> NoVNCFlow:
+    window = rect_for_slot(
+        0,
+        settings.NOVNC_DISPLAY_SIZE,
+        (settings.NOVNC_WINDOW_WIDTH_PX, settings.NOVNC_WINDOW_HEIGHT_PX),
+        settings.NOVNC_WINDOW_CASCADE_OFFSET_PX,
+    )
+
+    return NoVNCFlow(
+        flow_id="a7b8c9d0e1f2",
+        key=flow_key_for(_MAIN_URL, "default"),
+        url=_MAIN_URL,
+        profile="default",
+        intervention_type="login",
+        window=window,
+        vnc_url="http://vnc/vnc.html?autoconnect=true",
+        started_at=time.time(),
+        request_id="test-request",
+        lease_started=time.monotonic(),
+    )
+
+
+async def _fulfil(route: Any) -> None:
+    body = _LOGIN_PAGE if route.request.url == _MAIN_URL else "<html><body>widget</body></html>"
+    await route.fulfill(status=200, content_type="text/html", body=body)
+
+
+@pytest.fixture
+async def window() -> AsyncIterator[tuple[Any, Any, Any]]:
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        try:
+            context = await browser.new_context()
+            await context.route("**/*", _fulfil)
+            page = await context.new_page()
+            await page.goto(_MAIN_URL, wait_until="load")
+            auth_frame = next(frame for frame in page.frames if frame.url == f"{_AUTH_ORIGIN}/widget")
+            yield page, context, auth_frame
+        finally:
+            await browser.close()
+
+
+async def _write(frame: Any, name: str, key_path: str | None, records: list[tuple[Any, Any]]) -> None:
+    await frame.evaluate(_WRITE_DATABASE, [name, key_path, records])
+
+
+async def test_a_live_frame_read_matches_the_whole_read_and_skips_the_firebase_non_login_databases(
+    window: tuple[Any, Any, Any],
+) -> None:
+    # given
+    page, context, auth_frame = window
+    login = {"fbase_key": "firebase:authUser:key:[DEFAULT]", "value": {"uid": "u1"}}
+    await _write(auth_frame, "firebaseLocalStorageDb", "fbase_key", [(None, login)])
+    await _write(auth_frame, "firebase-heartbeat-database", None, [("app", {"heartbeats": []})])
+    await _write(auth_frame, "dates", None, [("when", "date")])
+    many = [(index, "x") for index in range(_LIVE_INDEXED_DB_MAX_RECORDS + 1)]
+    await _write(auth_frame, "big-cache", None, many)
+
+    # when
+    live = await _live_site_storage(context, _flow(), _SITE)
+    whole = await context.storage_state(indexed_db=True)
+
+    # then
+    live_auth = next(stored for stored in live if stored["origin"] == _AUTH_ORIGIN)
+    names = sorted(database["name"] for database in live_auth["indexedDB"])
+    assert names == ["big-cache", "dates", "firebaseLocalStorageDb"]
+    assert next(db for db in live_auth["indexedDB"] if db["name"] == "big-cache") == {
+        "name": "big-cache",
+        "truncated": True,
+    }
+    comparable_whole = {
+        "origins": [
+            {"origin": _AUTH_ORIGIN, "indexedDB": databases}
+            for origin, databases in _on_site_indexed_db(whole, _SITE).items()
+            if origin == _AUTH_ORIGIN
+        ]
+    }
+    kept = [db for db in live_auth["indexedDB"] if not db.get("truncated")]
+    live_state = {"origins": [{"origin": _AUTH_ORIGIN, "indexedDB": kept}]}
+    expected = {e for e in site_indexed_db_entries(comparable_whole, _SITE) if '"big-cache"' not in e[2]}
+    assert site_indexed_db_entries(live_state, _SITE) == expected
+    assert len(expected) == 2
+    assert page.url == _MAIN_URL
+
+
+async def test_an_indexed_db_login_in_a_live_frame_is_seen_without_a_new_address(
+    window: tuple[Any, Any, Any],
+) -> None:
+    # given
+    page, context, auth_frame = window
+    flow = _flow()
+    progress = _FlowProgress(site=_SITE)
+    responses = MainFrameResponses(page)
+    await _poll_once(page, responses, context, flow, progress)
+
+    # when
+    login = {"fbase_key": "firebase:authUser:key:[DEFAULT]", "value": {"uid": "u1"}}
+    await _write(auth_frame, "firebaseLocalStorageDb", "fbase_key", [(None, login)])
+    await _poll_once(page, responses, context, flow, progress)
+    await asyncio.sleep(_EVENT_SETTLE_SECONDS)
+
+    # then
+    records = progress.site_indexed_db[_AUTH_ORIGIN][0]["stores"][0]["records"]
+    assert records == [{"value": login}]
+    assert progress.last_poll_address == _MAIN_URL

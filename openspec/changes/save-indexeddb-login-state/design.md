@@ -1,0 +1,46 @@
+## Context
+
+The store is `apps/ascend-web-hunter/src/reader/cloudflare/cookie_manager.py`. It splits a captured `storage_state` into an auth entry (cookies that are not WAF clearance, plus every `origins` entry) and a WAF entry (clearance cookies only), and decides login state with `holds_login_state`: a cookie, or a localStorage entry the site set on its own origin that is not a known analytics or consent key. The NoVNC window (`src/reader/strategies/novnc_strategy.py`) saved `context.storage_state()` and judged a login by the site's cookies and localStorage. The import (`src/api/rest/rest_endpoints.py`) modelled `origins[]` with `origin` and `localStorage` and ignored other fields.
+
+Facts read in the installed pinned packages on 2026-11-26: `playwright==1.60.0` and `patchright==1.60.0` take `storage_state(indexed_db=True)` and restore `origins[].indexedDB` on `new_context(storage_state=...)`. `camoufox==0.5.8` and `crawlee==1.3.1` both end in Playwright's `new_context`. Crawlee's default fingerprint generator replaces the user agent and the `User-Agent` header of every context it makes. ADR-022 quotes the Playwright documentation and names the files.
+
+## Goals / Non-Goals
+
+Goals: a login kept in IndexedDB is captured, imported, counted and restored, and every tier that replays a stored session sends the stored user agent, with the one recorded exception of `4b-camoufox`.
+
+Non-goals: session storage (Playwright has no API to persist it), the origin private file system, passkeys, a size bound on stored state, and a change to the Camoufox identity.
+
+## Decisions
+
+### D1: The capture
+
+Both saves of a NoVNC window and the whole state read of a login window call one helper, `_whole_storage_state`, which reads `storage_state(indexed_db=True)` and, on a Patchright error that is not a browser gone error, reads `storage_state()` again with a warning. The poll keeps the IndexedDB of the site's origins beside the localStorage it reads from live frames, and the login check counts both.
+
+Every poll reads the IndexedDB of the live site frames in the same script that reads their localStorage, `_READ_FRAME_STORAGE`, so a login that writes only IndexedDB on the same address is seen at the next poll. The whole read stays once per main-frame address, because it opens a helper tab and the spec allows none while a window waits. The cost is bounded by one frame per origin per poll, by skipping the Firebase databases of D3 that hold no login, by not reading a database of more than `_LIVE_INDEXED_DB_MAX_RECORDS` (500) records, counted first with `count()`, and by dropping a database whose records pass `_LIVE_INDEXED_DB_MAX_CHARS` (262144) characters of JSON. A database dropped for its size is judged as the last whole read left it (`_merged_live_databases`). The live read marks a key or value that is not plain JSON as `true` under `keyEncoded` or `valueEncoded`, and `_comparable_databases` marks a whole read the same way, so both reads of one record compare equal. A real Chromium checks the script in `tests/integration/test_novnc_live_indexed_db.py`.
+
+### D2: The import
+
+New Pydantic models mirror the protocol shape: database `name`, `version`, `stores`, store `name`, `autoIncrement`, `records`, `indexes` and the optional `keyPath` and `keyPathArray`, record `key`, `keyEncoded`, `value` and `valueEncoded`, index `name`, `multiEntry`, `unique` and the optional key paths. Every model forbids unknown fields. An origin is stored through `PlaywrightOrigin.to_storage_state`, which writes the IndexedDB fields the import carried and no others.
+
+### D3: The login state rule
+
+`site_indexed_db_entries` names each record of a site origin by its database, store and key, the key read from the value by the store's key path when the store keeps keys in line. `site_storage_entries` joins it to `site_local_storage_entries`, and `holds_login_state` and `_drops_valid_login` read that join. `is_login_state_database` leaves out the databases the Firebase JavaScript SDK keeps that hold no login, each name read in the SDK source and quoted in ADR-022: `firebase-heartbeat-database`, `firebase-installations-database`, `firebase-messaging-database`, `fcm_token_details_db`, `fcm_vapid_details_db`, `firebase-app-check-database`, `firebase_remote_config`, `validate-browser-context-for-indexeddb-analytics-module` and every name starting with `firestore/`. They are still saved and restored. The analytics and consent list of cookies and localStorage keys is not applied to IndexedDB.
+
+### D4: The user agent
+
+The NoVNC window sets `user_agent` from `cookie_manager.get_user_agent` when one is stored. The Crawlee tier does the same and, for such a read, sets `fingerprint_generator=None` and `extra_http_headers={}`, so neither Crawlee's injector nor its header generator replaces the header.
+
+## Risks / Trade-offs
+
+- A change only inside a database above the live bounds is seen at the next address change.
+- No size bound, by the existing import requirement. A large IndexedDB makes a large Redis record.
+- A Chromium clearance still fails in `4b-camoufox`, by ADR-015 D1.
+
+## Migration Plan
+
+None. Records saved before the change hold no IndexedDB and stay valid. The change ships in the shared ascend-web-hunter `0.0.16` entry.
+
+## Open Questions
+
+1. Answered on 2026-11-26: this change is build group 2 (ascend-web-hunter), position 13, and ships in the shared `0.0.16` release with `add-file-download`, `scale-web-hunter-across-containers` and `separate-automatic-browsers-from-novnc-display`.
+2. Answered on 2026-11-26: `4b-camoufox` keeps its drawn Firefox identity as ADR-015 D1 decides. A pass cookie earned in Chromium is bound to Chromium's user agent and connection fingerprint, so forcing that agent onto a Firefox fingerprint would break the coherence Camoufox exists for and still not make the pass valid. The tier still restores the stored cookies, localStorage and IndexedDB, checked in a real Camoufox by `apps/ascend-web-hunter/tests/integration/test_camoufox_stored_session_restore.py` and in the unit suite by `tests/reader/strategies/test_stored_session_replay.py`.

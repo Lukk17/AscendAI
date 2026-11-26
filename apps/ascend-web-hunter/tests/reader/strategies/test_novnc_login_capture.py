@@ -130,7 +130,7 @@ class _ScriptedBrowser:
 
         return list(step.cookies)
 
-    async def _storage_state(self) -> dict[str, Any]:
+    async def _storage_state(self, *, indexed_db: bool = False) -> dict[str, Any]:
         step = self.polled or self._current()
 
         return {"cookies": list(step.cookies), "origins": list(step.origins)}

@@ -222,8 +222,12 @@ Response:
 ### Session status (REST)
 
 `POST /api/v2/web/session/status`. Reports whether a saved login exists for a `url` + optional `profile`. A saved
-login counts while it holds a cookie, or a localStorage entry the site set on its own origin (a site that keeps its
-login only in browser storage sets no cookie). Analytics and consent keys and other sites' origins do not count.
+login counts while it holds a cookie, or a localStorage entry or IndexedDB record the site set on its own origin (a
+site that keeps its login only in browser storage sets no cookie, and Firebase Authentication keeps it in IndexedDB).
+Analytics and consent cookie and localStorage keys, the Firebase databases that hold no login (`firebase-heartbeat-database`,
+`firebase-installations-database`, `firebase-messaging-database`, `fcm_token_details_db`, `fcm_vapid_details_db`,
+`firebase-app-check-database`, `firebase_remote_config`, `validate-browser-context-for-indexeddb-analytics-module` and
+every database whose name starts with `firestore/`), and other sites' origins do not count.
 `last_window` tells how the last intervention window for that site and profile ended, or is `null` when none ended
 within `SESSION_AUTH_TTL_SECONDS`. Its `outcome` is one of `resolved`, `already_authenticated`, `timeout`,
 `rejected`, `browser_closed`, `cancelled` or `unsafe_uri`.

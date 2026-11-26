@@ -41,6 +41,9 @@ docs/
 | [ADR-017](architecture/decisions/ADR-017-schema-extraction-recipes-and-safety.md) | Schema-guided extraction through a configurable model endpoint with self-healing per-domain selector recipes and model-input safety. |
 | [ADR-018](architecture/decisions/ADR-018-flaresolverr-tier-removed.md) | The FlareSolverr tier, its settings, its container and its references are removed; the value `3-flaresolverr` is refused and never reused. |
 | [ADR-019](architecture/decisions/ADR-019-crawl-jobs.md) | Polling crawl jobs over a shared Redis frontier: Lua-claimed URLs, per-domain politeness, Floci results with incremental recrawl, several instances sharing one crawl. |
+| [ADR-020](architecture/decisions/ADR-020-file-downloads.md) | File downloads through the read path's pinned fetch, browser tiers and human help, stored per tenant by content hash with presigned links, a 24 hour retention with a lifecycle safety rule, kept files in their own bucket, and a malware scan that stays off. |
+| [ADR-021](architecture/decisions/ADR-021-several-containers-behind-an-edge-proxy.md) | Several copies of the service from `WEB_HUNTER_REPLICAS` behind one Caddy edge proxy that spreads requests, keeps the caller address and routes `/novnc/<host name>/` to the desktop of that copy, with the Ngrok tunnel on its NoVNC listener only. |
+| [ADR-022](architecture/decisions/ADR-022-save-indexeddb-login-state.md) | A saved login keeps the IndexedDB of the site: NoVNC windows and imports save it, every browser tier restores it, a NoVNC login window reads it on every poll, a record the site stored on its own origin counts as login state except in the Firebase databases that hold no login, and every tier that replays a session but `4b-camoufox` sends the stored user agent. |
 
 The [architecture/decisions/README.md](architecture/decisions/README.md) lists the same set with status flags.
 

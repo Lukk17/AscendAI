@@ -88,14 +88,9 @@ class CrawleeStrategy(BaseStrategy):
 
         return extracted or ""
 
-    async def get_html(self, url: str) -> str:
-        safe_url = address_without_query(url)
-        await check_fetch_uri(url, web_hunter_fetch_policy())
-        result_container: dict[str, Any] = {"html": "", "status": DEFAULT_STATUS, "headers": {}}
-
-        storage_state = await cookie_manager.get_storage_state(url, self.profile)
+    async def _playwright_kwargs(self, url: str, storage_state: dict[str, Any] | None) -> Any:
+        """The browser options of one read, with the stored session and the user agent it was saved with."""
         fp = self.fingerprint
-
         browser_new_context_options: dict[str, Any] = {
             "locale": fp.locale,
             "timezone_id": fp.timezone_id,
@@ -111,12 +106,27 @@ class CrawleeStrategy(BaseStrategy):
         if proxy is not None:
             browser_new_context_options["proxy"] = browser_tunnel.chained_proxy(proxy)
 
-        playwright_kwargs: Any = {
+        playwright_kwargs: dict[str, Any] = {
             "headless": settings.PLAYWRIGHT_HEADLESS,
             "browser_launch_options": {"chromium_sandbox": False, "args": list(chromium_guard_args())},
             "browser_new_context_options": browser_new_context_options,
             "use_incognito_pages": True,
         }
+        stored_agent = await cookie_manager.get_user_agent(url, self.profile)
+        if stored_agent:
+            browser_new_context_options["user_agent"] = stored_agent
+            browser_new_context_options["extra_http_headers"] = {}
+            playwright_kwargs["fingerprint_generator"] = None
+
+        return playwright_kwargs
+
+    async def get_html(self, url: str) -> str:
+        safe_url = address_without_query(url)
+        await check_fetch_uri(url, web_hunter_fetch_policy())
+        result_container: dict[str, Any] = {"html": "", "status": DEFAULT_STATUS, "headers": {}}
+
+        storage_state = await cookie_manager.get_storage_state(url, self.profile)
+        playwright_kwargs = await self._playwright_kwargs(url, storage_state)
 
         if settings.CRAWLEE_MEMORY_MBYTES is not None:
             os.environ["CRAWLEE_MEMORY_MBYTES"] = str(settings.CRAWLEE_MEMORY_MBYTES)

@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 
 from ascend_python_common.uri_guard import UnsafeUriError, check_fetch_uri
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, JsonValue
 
 from src.api.exceptions import (
     FormatCombinationError,
@@ -101,11 +101,60 @@ class PlaywrightLocalStorageItem(BaseModel):
     value: str
 
 
+class PlaywrightIndexedDbRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    key: JsonValue = None
+    key_encoded: JsonValue = Field(default=None, alias="keyEncoded")
+    value: JsonValue = None
+    value_encoded: JsonValue = Field(default=None, alias="valueEncoded")
+
+
+class PlaywrightIndexedDbIndex(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    name: str
+    key_path: str | None = Field(default=None, alias="keyPath")
+    key_path_array: list[str] | None = Field(default=None, alias="keyPathArray")
+    multi_entry: bool = Field(alias="multiEntry")
+    unique: bool
+
+
+class PlaywrightIndexedDbStore(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    name: str
+    auto_increment: bool = Field(alias="autoIncrement")
+    key_path: str | None = Field(default=None, alias="keyPath")
+    key_path_array: list[str] | None = Field(default=None, alias="keyPathArray")
+    records: list[PlaywrightIndexedDbRecord]
+    indexes: list[PlaywrightIndexedDbIndex]
+
+
+class PlaywrightIndexedDb(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    version: int
+    stores: list[PlaywrightIndexedDbStore]
+
+
 class PlaywrightOrigin(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     origin: str
     local_storage: list[PlaywrightLocalStorageItem] = Field(default_factory=list, alias="localStorage")
+    indexed_db: list[PlaywrightIndexedDb] | None = Field(default=None, alias="indexedDB")
+
+    def to_storage_state(self) -> dict[str, Any]:
+        """The origin as Playwright restores it, each IndexedDB field only when the import carried it."""
+        state = self.model_dump(by_alias=True, exclude={"indexed_db"})
+        if self.indexed_db is not None:
+            state["indexedDB"] = [
+                database.model_dump(by_alias=True, exclude_unset=True) for database in self.indexed_db
+            ]
+
+        return state
 
 
 class PlaywrightStorageState(BaseModel):
@@ -344,9 +393,10 @@ async def import_session(request: SessionImportRequest) -> dict[str, Any]:
 
     Validates with no address lookup: the URL host must have a registrable
     domain, the profile must match the identifier pattern, and at least one
-    cookie, or one localStorage entry the site set on its own origin, must
-    belong to the domain. Drops other-domain cookies and origins, saves with
-    the import provenance, and purges the domain read cache like a clear.
+    cookie, or one localStorage entry or IndexedDB record the site set on its
+    own origin, must belong to the domain. Drops other-domain cookies and
+    origins, saves with the import provenance, and purges the domain read
+    cache like a clear.
     """
     url_str = str(request.url)
     parsed_host = urlparse(url_str).hostname or ""
@@ -361,13 +411,15 @@ async def import_session(request: SessionImportRequest) -> dict[str, Any]:
     filtered_state = {
         "cookies": [cookie.model_dump(by_alias=True) for cookie in kept],
         "origins": [
-            origin.model_dump(by_alias=True)
+            origin.to_storage_state()
             for origin in request.storage_state.origins
             if _belongs_to_domain(urlparse(origin.origin).hostname or "", domain)
         ],
     }
     if not holds_login_state(filtered_state, domain):
-        raise NoCookiesForDomainError(f"no cookie and no localStorage entry of the site belongs to {domain}")
+        raise NoCookiesForDomainError(
+            f"no cookie, no localStorage entry and no IndexedDB record of the site belongs to {domain}"
+        )
 
     user_agent = request.user_agent or random.choice(web_reader.user_agents)
     await cookie_manager.save_storage_state(

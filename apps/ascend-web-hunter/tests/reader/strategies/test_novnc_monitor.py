@@ -146,7 +146,7 @@ def _script_login(context: Any, page: Any, *, first_state_error: bool = False) -
         return state["cookies"]
 
     context.cookies = AsyncMock(side_effect=_next_cookies)
-    context.storage_state = AsyncMock(side_effect=lambda: polled[-1])
+    context.storage_state = AsyncMock(side_effect=lambda **_options: polled[-1])
 
 
 @pytest.mark.asyncio
