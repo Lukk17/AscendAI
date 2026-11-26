@@ -22,22 +22,21 @@ Each of the four Python services SHALL declare the shared library `ascend-python
 
 ### Requirement: Every REST error is an RFC 7807 problem body
 
-Every Python 4xx/5xx SHALL use `application/problem+json` with `type`, `title`, `status`, `detail`, `instance`, `code`, `traceId`. `type` SHALL be `https://ascend.ai/errors/` plus lower-case code with `-` for `_`. `title` SHALL be the reason phrase and `instance` the path. `traceId` SHALL be the 32 hex trace id, omitted only with no trace, never empty or invented. Only the internal code SHALL use a fixed detail; other 5xx (502, 503, 504, named upstream like `DOWNLOAD_FAILED`) SHALL keep their detail. No `detail` SHALL name hosts, paths, classes, tracebacks, or URI user info. Extra fields SHALL stay top-level. Platform codes SHALL be `validation`, `bad_request`, `unauthorized` (401), `not_found`, `method_not_allowed`, `not_acceptable`, `content_too_large`, `unsupported_media_type`, `rate_limited`, `http_error`, `internal`.
+Every Python 4xx/5xx SHALL use `application/problem+json` with `type`, `title`, `status`, `detail`, `instance`, `code`, `traceId`. `type` SHALL be `https://ascend.ai/errors/` plus lower-case code with `-` for `_`. `title` SHALL be the reason phrase and `instance` the path. `traceId` SHALL be the 32 hex trace id, omitted only with no trace, never empty or invented.
 
 #### Scenario: A service's own refusal
 
 - **WHEN** ascend-ocr refuses a status read for an unknown job identifier over REST
 - **THEN** the answer is HTTP 404 with `Content-Type: application/problem+json`, `code` `JOB_NOT_FOUND`, `type` `https://ascend.ai/errors/job-not-found`, `instance` equal to the request path and a `traceId` equal to the trace id of that request
 
-#### Scenario: An unknown path
+#### Scenario: A request that started a trace elsewhere
 
-- **WHEN** any Python service receives a request for a path no route maps
-- **THEN** the answer is HTTP 404 with `Content-Type: application/problem+json` and `code` `not_found`
+- **WHEN** a request arrives with a valid `traceparent` header and is refused
+- **THEN** the `traceId` of the problem body is the trace id that header carries
 
-#### Scenario: A method the path does not support
+### Requirement: Only the internal code has a fixed detail, and no detail leaks internals
 
-- **WHEN** any Python service receives `DELETE /health`
-- **THEN** the answer is HTTP 405 with `Content-Type: application/problem+json`, `code` `method_not_allowed` and an `Allow` header
+Only the internal code SHALL use a fixed detail; other 5xx (502, 503, 504, named upstream like `DOWNLOAD_FAILED`) SHALL keep their detail. No `detail` SHALL name hosts, paths, classes, tracebacks, or URI user info. Extra fields SHALL stay top-level.
 
 #### Scenario: An unexpected exception
 
@@ -62,10 +61,19 @@ Every Python 4xx/5xx SHALL use `application/problem+json` with `type`, `title`, 
 - **WHEN** an ascend-web-hunter REST read needs human help while every intervention window is in use
 - **THEN** the answer is HTTP 409 with `Content-Type: application/problem+json`, `code` `novnc_busy`, the extension members `holder_url` and `holder_profile`, and a `Retry-After` header
 
-#### Scenario: A request that started a trace elsewhere
+### Requirement: The platform error codes are a fixed list
 
-- **WHEN** a request arrives with a valid `traceparent` header and is refused
-- **THEN** the `traceId` of the problem body is the trace id that header carries
+Platform codes SHALL be `validation`, `bad_request`, `unauthorized` (401), `not_found`, `method_not_allowed`, `not_acceptable`, `content_too_large`, `unsupported_media_type`, `rate_limited`, `http_error`, `internal`.
+
+#### Scenario: An unknown path
+
+- **WHEN** any Python service receives a request for a path no route maps
+- **THEN** the answer is HTTP 404 with `Content-Type: application/problem+json` and `code` `not_found`
+
+#### Scenario: A method the path does not support
+
+- **WHEN** any Python service receives `DELETE /health`
+- **THEN** the answer is HTTP 405 with `Content-Type: application/problem+json`, `code` `method_not_allowed` and an `Allow` header
 
 ### Requirement: A request validation failure answers 400 with the rejected fields
 
@@ -113,18 +121,7 @@ A refused MCP tool call SHALL fail as a tool error whose text is `<code>: <detai
 
 ### Requirement: Every service reads the same base settings
 
-Every service SHALL read `API_HOST`, `API_PORT` (1 to 65535), `LOG_LEVEL` (one of `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`, any case), `LOG_FORMAT` (`json` or `color`, default `json`), `OTEL_EXPORTER_OTLP_ENDPOINT` (unset default, set must be absolute http or https URL) and `RATE_LIMIT_DEFAULT` (like `60/minute`) alike, with no custom trace switch. It SHALL also read `READINESS_PROBE_TIMEOUT_SECONDS` (over 0, default `3`), `STARTUP_PROBE_TIMEOUT_SECONDS` (over 0, default `2`) and `SECURITY_HSTS_MAX_AGE_SECONDS` (0 or more, default `63072000`), passed as `${VAR:-default}`. Fetchers SHALL read `ALLOWED_PRIVATE_HOSTS`, `MCP_FILE_URI_ROOT`, `MCP_DOWNLOAD_TIMEOUT_SECONDS`, followers `FETCH_MAX_REDIRECT_HOPS` (0 or more). No service SHALL read `MCP_ALLOWED_HOSTS` and SHALL refuse start with it present, naming it and `ALLOWED_PRIVATE_HOSTS`, exiting non-zero. Bad values SHALL stop start-up naming the setting.
-
-#### Scenario: A leftover old allow list name stops start-up
-
-- **WHEN** any Python service starts with `MCP_ALLOWED_HOSTS=internal.example` in its environment
-- **THEN** start-up stops with an error that names `MCP_ALLOWED_HOSTS` and `ALLOWED_PRIVATE_HOSTS`
-- **AND** the process exits non-zero before its port accepts a connection
-
-#### Scenario: An invalid log level
-
-- **WHEN** any Python service starts with `LOG_LEVEL=VERBOSE`
-- **THEN** start-up stops with an error that names `LOG_LEVEL`
+Every service SHALL read `API_HOST`, `API_PORT` (1 to 65535), `LOG_LEVEL` (one of `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`, any case), `LOG_FORMAT` (`json` or `color`, default `json`), `OTEL_EXPORTER_OTLP_ENDPOINT` (unset default, set must be absolute http or https URL) and `RATE_LIMIT_DEFAULT` (like `60/minute`) alike, with no custom trace switch.
 
 #### Scenario: A lower case log level
 
@@ -136,10 +133,29 @@ Every service SHALL read `API_HOST`, `API_PORT` (1 to 65535), `LOG_LEVEL` (one o
 - **WHEN** ascend-audio-scribe starts with `API_PORT=7117`
 - **THEN** it listens on port 7117
 
+### Requirement: Every service reads the probe timeouts, the HSTS lifetime and the fetch settings
+
+Every service SHALL also read `READINESS_PROBE_TIMEOUT_SECONDS` (over 0, default `3`), `STARTUP_PROBE_TIMEOUT_SECONDS` (over 0, default `2`) and `SECURITY_HSTS_MAX_AGE_SECONDS` (0 or more, default `63072000`), passed as `${VAR:-default}`. Fetchers SHALL read `ALLOWED_PRIVATE_HOSTS`, `MCP_FILE_URI_ROOT`, `MCP_DOWNLOAD_TIMEOUT_SECONDS`, followers `FETCH_MAX_REDIRECT_HOPS` (0 or more).
+
 #### Scenario: The HSTS lifetime is a setting
 
 - **WHEN** any Python service starts with `SECURITY_HSTS_MAX_AGE_SECONDS=60`
 - **THEN** every response carries `strict-transport-security: max-age=60; includeSubDomains; preload`
+
+### Requirement: A leftover or invalid setting stops start-up
+
+No service SHALL read `MCP_ALLOWED_HOSTS` and SHALL refuse start with it present, naming it and `ALLOWED_PRIVATE_HOSTS`, exiting non-zero. Bad values SHALL stop start-up naming the setting.
+
+#### Scenario: A leftover old allow list name stops start-up
+
+- **WHEN** any Python service starts with `MCP_ALLOWED_HOSTS=internal.example` in its environment
+- **THEN** start-up stops with an error that names `MCP_ALLOWED_HOSTS` and `ALLOWED_PRIVATE_HOSTS`
+- **AND** the process exits non-zero before its port accepts a connection
+
+#### Scenario: An invalid log level
+
+- **WHEN** any Python service starts with `LOG_LEVEL=VERBOSE`
+- **THEN** start-up stops with an error that names `LOG_LEVEL`
 
 ### Requirement: Logging honours the configured level and format
 
@@ -258,17 +274,12 @@ SHALL limit per address on REST/MCP as flood protection via RATE_LIMIT_DEFAULT p
 
 ### Requirement: Caller-supplied URIs pass one fetch guard
 
-Fetchers of caller URIs SHALL check each URI with the one guard before any fetch. The guard SHALL accept only `http`, `https`, `file`. It SHALL refuse unparsable URIs, bad ports, HTTP user info or missing host, and hosts off `ALLOWED_PRIVATE_HOSTS` whose lookup fails, answers none, or answers private, loopback, link-local, multicast, reserved, or unspecified. Connections SHALL use only checked addresses. Redirects SHALL resolve against the hop URL, pass the same guard, never target `file://`, and stop after `FETCH_MAX_REDIRECT_HOPS` (default 10 in ascend-audio-scribe and ascend-web-hunter, 0 in ascend-ocr). `file://` SHALL need `MCP_FILE_URI_ROOT` set and a real path inside it. Refusal details SHALL name neither root nor user info. ascend-web-hunter SHALL keep `ALLOWED_PRIVATE_HOSTS` empty by default with no file root.
+Fetchers of caller URIs SHALL check each URI with the one guard before any fetch. The guard SHALL accept only `http`, `https`, `file`. It SHALL refuse unparsable URIs, bad ports, HTTP user info or missing host, and hosts off `ALLOWED_PRIVATE_HOSTS` whose lookup fails, answers none, or answers private, loopback, link-local, multicast, reserved, or unspecified. Connections SHALL use only checked addresses.
 
 #### Scenario: A host that resolves to a private address
 
 - **WHEN** an MCP caller asks ascend-ocr to read `http://internal.example/file.pdf` and that host resolves to `10.0.0.5` and is not on `ALLOWED_PRIVATE_HOSTS`
 - **THEN** the tool fails with a text that starts with `UNSAFE_URI: ` and nothing is fetched
-
-#### Scenario: A link that leaves the file root
-
-- **WHEN** `MCP_FILE_URI_ROOT` is set and an MCP caller asks ascend-audio-scribe to read a `file://` path inside the root that is a symbolic link to a file outside it
-- **THEN** the tool fails with a text that starts with `validation: ` and the file is not read
 
 #### Scenario: User info in an HTTP URI
 
@@ -276,17 +287,30 @@ Fetchers of caller URIs SHALL check each URI with the one guard before any fetch
 - **THEN** the tool fails with a text that starts with `validation: `
 - **AND** neither the tool error nor any log line holds `secret`
 
+#### Scenario: A name that answers a private address to a second lookup
+
+- **WHEN** an MCP caller asks ascend-ocr to read `https://files.example/a.pdf`, whose first lookup answers `93.184.216.34` and every later lookup answers `127.0.0.1`
+- **THEN** the download connects to `93.184.216.34` only
+- **AND** no connection is opened to `127.0.0.1`
+
+### Requirement: Redirects and `file://` URIs pass the same guard, and refusals hide the root
+
+Redirects SHALL resolve against the hop URL, pass the same guard, never target `file://`, and stop after `FETCH_MAX_REDIRECT_HOPS` (default 10 in ascend-audio-scribe and ascend-web-hunter, 0 in ascend-ocr). `file://` SHALL need `MCP_FILE_URI_ROOT` set and a real path inside it. Refusal details SHALL name neither root nor user info.
+
+#### Scenario: A link that leaves the file root
+
+- **WHEN** `MCP_FILE_URI_ROOT` is set and an MCP caller asks ascend-audio-scribe to read a `file://` path inside the root that is a symbolic link to a file outside it
+- **THEN** the tool fails with a text that starts with `validation: ` and the file is not read
+
 #### Scenario: A public URL that redirects to a private address
 
 - **WHEN** `ALLOWED_PRIVATE_HOSTS` is empty and an MCP caller asks ascend-audio-scribe to transcribe `https://files.example/a.mp3`, whose host resolves to a public address and answers 302 with `Location: http://10.0.0.5/a.mp3`
 - **THEN** the tool fails with a text that starts with `validation: `
 - **AND** no request is sent to `10.0.0.5`
 
-#### Scenario: A name that answers a private address to a second lookup
+### Requirement: ascend-web-hunter allows no private host and no file root by default
 
-- **WHEN** an MCP caller asks ascend-ocr to read `https://files.example/a.pdf`, whose first lookup answers `93.184.216.34` and every later lookup answers `127.0.0.1`
-- **THEN** the download connects to `93.184.216.34` only
-- **AND** no connection is opened to `127.0.0.1`
+ascend-web-hunter SHALL keep `ALLOWED_PRIVATE_HOSTS` empty by default with no file root.
 
 #### Scenario: ascend-web-hunter allows only the hosts its setting names
 

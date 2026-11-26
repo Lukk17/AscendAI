@@ -27,14 +27,16 @@ The CI workflow builds, lints, type checks and tests every service whose source 
 
 ### Requirement: Path-filtered dynamic matrix per service
 
-`ci.yaml` SHALL run a build-and-test matrix entry for a service only when files under that service's directory have changed in the triggering push or pull request, OR when `.github/workflows/` has changed. The `changes` job SHALL use `dorny/paths-filter@v3` with one filter per service (`ascend-agent` for `apps/ascend-agent/`, `ascend-weather-mcp` for `apps/ascend-weather-mcp/`, `ascend-audio-scribe` for `apps/ascend-audio-scribe/`, `ascend-web-hunter` for `apps/ascend-web-hunter/`, `ascend-memory` for `apps/ascend-memory/`, `ascend-ocr` for `apps/ascend-ocr/**`), plus a `workflows` filter, and SHALL emit a JSON matrix holding only the selected services. The `build` job SHALL be skipped when that matrix is empty.
+`ci.yaml` SHALL run a build-and-test matrix entry for a service only when files under that service's directory have changed in the triggering push or pull request, OR when `.github/workflows/` has changed.
 
-#### Scenario: Docs-only PR runs zero matrix entries
+#### Scenario: Workflow-file change forces full matrix
 
-- **WHEN** a pull request changes only `README.md` and no service directory
-- **THEN** the `changes` job emits an empty matrix
-- **AND** the `build` job is skipped
-- **AND** `verify-changelog`, `integration-test` and both contract jobs are skipped
+- **WHEN** a pull request changes `.github/workflows/ci.yaml`
+- **THEN** the matrix holds all six services regardless of whether their directories changed
+
+### Requirement: The `changes` job emits a matrix of the selected services
+
+The `changes` job SHALL use `dorny/paths-filter@v3` with one filter per service (`ascend-agent` for `apps/ascend-agent/`, `ascend-weather-mcp` for `apps/ascend-weather-mcp/`, `ascend-audio-scribe` for `apps/ascend-audio-scribe/`, `ascend-web-hunter` for `apps/ascend-web-hunter/`, `ascend-memory` for `apps/ascend-memory/`, `ascend-ocr` for `apps/ascend-ocr/**`), plus a `workflows` filter, and SHALL emit a JSON matrix holding only the selected services.
 
 #### Scenario: Single-service PR runs only that service
 
@@ -42,10 +44,16 @@ The CI workflow builds, lints, type checks and tests every service whose source 
 - **THEN** the matrix holds only the `ascend-agent` entry
 - **AND** that entry runs `./gradlew --no-daemon build test` from `apps/ascend-agent/`
 
-#### Scenario: Workflow-file change forces full matrix
+### Requirement: The `build` job is skipped for an empty matrix
 
-- **WHEN** a pull request changes `.github/workflows/ci.yaml`
-- **THEN** the matrix holds all six services regardless of whether their directories changed
+The `build` job SHALL be skipped when that matrix is empty.
+
+#### Scenario: Docs-only PR runs zero matrix entries
+
+- **WHEN** a pull request changes only `README.md` and no service directory
+- **THEN** the `changes` job emits an empty matrix
+- **AND** the `build` job is skipped
+- **AND** `verify-changelog`, `integration-test` and both contract jobs are skipped
 
 ### Requirement: Java services build with Gradle and Temurin 21, with the agent's coverage floor
 
@@ -70,7 +78,7 @@ For each Java service in the matrix, the workflow SHALL set up Eclipse Temurin J
 
 ### Requirement: Python services lint, type check and test with a 100 percent branch coverage floor
 
-For each Python service in the matrix, the workflow SHALL set up the per-service Python interpreter via `actions/setup-python@v5` with `cache: pip` and a `cache-dependency-path` of that service's own `pyproject.toml` and any `*requirements*.txt` beside it, install the service with `pip install -e .[dev]`, then run `ruff check .`, the Mypy check, and the tests, all from the service's subdirectory. The Mypy check SHALL be `mypy src` for `ascend-audio-scribe`, `ascend-web-hunter` and `ascend-memory`, and `mypy src tests` for `ascend-ocr`. `ascend-audio-scribe` SHALL run plain `pytest`, whose configured options enforce `--cov-fail-under=100` with branch coverage. `ascend-ocr` SHALL run `pytest -m "not contract"`, whose configured options enforce the same floor, and SHALL leave the contract test to the `contract-provider` job. `ascend-web-hunter` and `ascend-memory` SHALL run plain `pytest`, whose configured options enforce the same floor. No step SHALL repeat a coverage option on the command line that a service's pytest options already set. Per-service Python versions: `ascend-audio-scribe`, `ascend-memory` and `ascend-ocr` use `3.11`, and `ascend-web-hunter` uses `3.12`.
+For each Python service in the matrix, the workflow SHALL set up the per-service Python interpreter via `actions/setup-python@v5` with `cache: pip` and a `cache-dependency-path` of that service's own `pyproject.toml` and any `*requirements*.txt` beside it, install the service with `pip install -e .[dev]`, then run `ruff check .`, the Mypy check, and the tests, all from the service's subdirectory.
 
 #### Scenario: A Python entry runs every gate
 
@@ -78,25 +86,47 @@ For each Python service in the matrix, the workflow SHALL set up the per-service
 - **THEN** `actions/setup-python@v5` installs Python 3.11 with a pip cache keyed on `apps/ascend-memory/pyproject.toml`
 - **AND** `pip install -e .[dev]`, `ruff check .`, `mypy src` and the coverage-gated `pytest` run in that order from `apps/ascend-memory/`
 
+### Requirement: The Mypy check covers the tests in `ascend-ocr` only
+
+The Mypy check SHALL be `mypy src` for `ascend-audio-scribe`, `ascend-web-hunter` and `ascend-memory`, and `mypy src tests` for `ascend-ocr`.
+
 #### Scenario: ascend-ocr type checks its tests and skips the contract test
 
 - **WHEN** the `ascend-ocr` matrix entry executes
 - **THEN** the Mypy step runs `mypy src tests`
 - **AND** the test step runs `pytest -m "not contract"` from `apps/ascend-ocr/`
 
-#### Scenario: ascend-web-hunter uses Python 3.12
+### Requirement: Every Python test command enforces the 100 percent branch coverage floor
 
-- **WHEN** the `ascend-web-hunter` matrix entry executes
-- **THEN** the setup-python step is configured with `python-version: '3.12'`
+`ascend-audio-scribe` SHALL run plain `pytest`, whose configured options enforce `--cov-fail-under=100` with branch coverage. `ascend-ocr` SHALL run `pytest -m "not contract"`, whose configured options enforce the same floor, and SHALL leave the contract test to the `contract-provider` job. `ascend-web-hunter` and `ascend-memory` SHALL run plain `pytest`, whose configured options enforce the same floor.
 
 #### Scenario: Coverage below 100 percent fails the entry
 
 - **WHEN** a Python service's tests pass but branch coverage is below 100 percent
 - **THEN** its `pytest` step fails the entry
 
+### Requirement: Coverage options are not repeated, and each service has its Python version
+
+No step SHALL repeat a coverage option on the command line that a service's pytest options already set. Per-service Python versions: `ascend-audio-scribe`, `ascend-memory` and `ascend-ocr` use `3.11`, and `ascend-web-hunter` uses `3.12`.
+
+#### Scenario: ascend-web-hunter uses Python 3.12
+
+- **WHEN** the `ascend-web-hunter` matrix entry executes
+- **THEN** the setup-python step is configured with `python-version: '3.12'`
+
 ### Requirement: Every changed app carries a changelog version bump on pull requests
 
-`ci.yaml` SHALL run a `verify-changelog` job on `pull_request` and `workflow_dispatch`, never on `push`, when at least one app directory changed. For each changed app it SHALL compare the top `## [x.y.z]` entry of `apps/<app>/CHANGELOG.md` at HEAD against the same file at the PR base ref, or `master` for a dispatch, and SHALL fail when the file or entry is missing at HEAD, when the entry is missing at the base ref while the file exists there, when the HEAD version is not strictly greater by `sort -V`, or when the top entry has no content. A file absent at the base ref SHALL be treated as a new module. The `build`, `integration-test` and `contract-consumer` jobs SHALL run only when `verify-changelog` did not fail, and SHALL still run when it was skipped.
+`ci.yaml` SHALL run a `verify-changelog` job on `pull_request` and `workflow_dispatch`, never on `push`, when at least one app directory changed.
+
+#### Scenario: Push to master skips the check without blocking
+
+- **WHEN** a PR is merged to `master`
+- **THEN** `verify-changelog` is skipped
+- **AND** the `build` job still runs for the changed services
+
+### Requirement: The changelog check compares the top entry with the base ref
+
+For each changed app `verify-changelog` SHALL compare the top `## [x.y.z]` entry of `apps/<app>/CHANGELOG.md` at HEAD against the same file at the PR base ref, or `master` for a dispatch, and SHALL fail when the file or entry is missing at HEAD, when the entry is missing at the base ref while the file exists there, when the HEAD version is not strictly greater by `sort -V`, or when the top entry has no content. A file absent at the base ref SHALL be treated as a new module.
 
 #### Scenario: Unbumped app fails the PR
 
@@ -104,11 +134,14 @@ For each Python service in the matrix, the workflow SHALL set up the per-service
 - **THEN** `verify-changelog` fails naming `ascend-ocr`
 - **AND** `build`, `integration-test` and `contract-consumer` do not run
 
-#### Scenario: Push to master skips the check without blocking
+### Requirement: Dependent jobs wait for the changelog check
 
-- **WHEN** a PR is merged to `master`
-- **THEN** `verify-changelog` is skipped
-- **AND** the `build` job still runs for the changed services
+The `build`, `integration-test` and `contract-consumer` jobs SHALL run only when `verify-changelog` did not fail, and SHALL still run when it was skipped.
+
+#### Scenario: A failed changelog check stops the dependent jobs
+
+- **WHEN** `verify-changelog` fails
+- **THEN** the `build`, `integration-test` and `contract-consumer` jobs do not run
 
 ### Requirement: The agent's integration tests run in their own job
 
@@ -142,7 +175,7 @@ For each Python service in the matrix, the workflow SHALL set up the per-service
 
 ### Requirement: Agent to OCR contract verification runs when either side changes
 
-`ci.yaml` SHALL verify the Pact contract between `ascend-agent` (consumer) and `ascend-ocr` (provider) in two ordered jobs whenever `apps/ascend-agent/`, `apps/ascend-ocr/`, `contracts/` or `.github/workflows/` changed. The `changes` job SHALL expose this as a `contract` output. The job `contract-consumer` SHALL run `./gradlew --no-daemon test --tests "com.lukk.ascend.ai.agent.service.ingestion.client.AscendOcrClientPactTest"` in `apps/ascend-agent`, SHALL fail when `git status --porcelain -- contracts/pacts` is not empty afterwards, and SHALL upload `contracts/pacts` as artifact `pact-ascend-agent-ascend-ocr` on every run. The job `contract-provider` SHALL run only after `contract-consumer` succeeded, and SHALL run `pytest tests/contract --no-cov` in `apps/ascend-ocr` after `pip install -e .[dev]` on Python 3.11. Neither job SHALL use a repository secret or a Pact Broker.
+`ci.yaml` SHALL verify the Pact contract between `ascend-agent` (consumer) and `ascend-ocr` (provider) in two ordered jobs whenever `apps/ascend-agent/`, `apps/ascend-ocr/`, `contracts/` or `.github/workflows/` changed. The `changes` job SHALL expose this as a `contract` output.
 
 #### Scenario: Agent-only change runs both contract jobs
 
@@ -162,12 +195,20 @@ For each Python service in the matrix, the workflow SHALL set up the per-service
 - **THEN** the `changes` job emits `contract: false`
 - **AND** both `contract-consumer` and `contract-provider` are skipped
 
+### Requirement: The `contract-consumer` job regenerates and uploads the pact
+
+The job `contract-consumer` SHALL run `./gradlew --no-daemon test --tests "com.lukk.ascend.ai.agent.service.ingestion.client.AscendOcrClientPactTest"` in `apps/ascend-agent`, SHALL fail when `git status --porcelain -- contracts/pacts` is not empty afterwards, and SHALL upload `contracts/pacts` as artifact `pact-ascend-agent-ascend-ocr` on every run.
+
 #### Scenario: A stale committed pact fails the consumer job and stops the provider job
 
 - **WHEN** the consumer test produces a pact that differs from the committed `contracts/pacts/ascend-agent-ascend-ocr.json`
 - **THEN** `contract-consumer` prints the diff, emits an `::error::` annotation saying the committed pact is out of date and must be regenerated and committed, and fails
 - **AND** `contract-provider` does not run
 - **AND** the pact artifact is still uploaded
+
+### Requirement: The `contract-provider` job verifies the pact after the consumer, without secrets
+
+The job `contract-provider` SHALL run only after `contract-consumer` succeeded, and SHALL run `pytest tests/contract --no-cov` in `apps/ascend-ocr` after `pip install -e .[dev]` on Python 3.11. Neither job SHALL use a repository secret or a Pact Broker.
 
 #### Scenario: A provider failure fails the workflow
 

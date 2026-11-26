@@ -23,12 +23,6 @@ title, author, publication date, and site name, plus the embedded structured dat
 text. When `output_format` is absent or `text`, the response shape SHALL be the flat content field, unchanged from
 before. `output_format` SHALL be one of `text`, `structured`, `schema`, `tables` and `screenshot`.
 
-The REST and MCP read operations SHALL accept `output_format` and SHALL default it to `text`, so a caller that
-omits it receives the flat shape it receives today. Because the annotated-links response carries the flat content
-plus a link map and cannot carry any other shape, `include_links` SHALL be accepted only with `output_format`
-`text`, and every other format combined with `include_links` SHALL be rejected at the API boundary rather than
-accepted and ignored.
-
 #### Scenario: Structured output requested from the orchestrator
 
 - **WHEN** a read runs with `output_format=structured` for an article page
@@ -38,6 +32,13 @@ accepted and ignored.
 
 - **WHEN** a read runs without `output_format`
 - **THEN** the response shape is the flat content response
+
+### Requirement: The read operations accept `output_format`, and links come only with text
+
+The REST and MCP read operations SHALL accept `output_format` and SHALL default it to `text`, so a caller that omits it
+receives the flat shape it receives today. Because the annotated-links response carries the flat content plus a link map
+and cannot carry any other shape, `include_links` SHALL be accepted only with `output_format` `text`, and every other
+format combined with `include_links` SHALL be rejected at the API boundary rather than accepted and ignored.
 
 #### Scenario: Structured output requested over the API
 

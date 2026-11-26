@@ -1,7 +1,10 @@
 # service-metrics Specification
 
 ## Purpose
-TBD - created by archiving change add-observability. Update Purpose after archive.
+Defines the telemetry every AscendAI service emits: a Prometheus metrics endpoint, OpenTelemetry spans, common
+identification tags, Spring AI's generative AI metrics, and the domain metrics of semantic memory, RAG retrieval, MCP
+tool calls, the prompt cache and the Python services. It also sets the rules on tag cardinality and on where the agent
+exposes its actuator endpoints.
 
 ## Requirements
 
@@ -24,7 +27,7 @@ Every long-running AscendAI service (ascend-agent, ascend-weather-mcp, ascend-me
 
 ### Requirement: Every AscendAI service emits OpenTelemetry spans
 
-Every long-running AscendAI service SHALL be configured to emit OpenTelemetry spans via OTLP to the OTel collector. A service SHALL export its spans whenever its OTLP endpoint is configured (`management.otlp.tracing.endpoint` for the JVM services, `OTEL_EXPORTER_OTLP_ENDPOINT` for the Python services), and `compose.yaml` SHALL configure it for every service. A Python service SHALL be switched off only by OpenTelemetry's standard `OTEL_SDK_DISABLED=true`, which tests use. No service SHALL read a custom `OTEL_ENABLED` setting or a deployment module setting to decide whether to export (owner answer 89.14 of 2026-10-08). JVM services rely on Spring AI's bundled OTel auto-instrumentation and export over OTLP HTTP to `http://otel-collector:4318/v1/traces` through `management.otlp.tracing.endpoint` (the Spring Boot 3.5.14 name, which `upgrade-spring-boot-4` later renames in its D12). Python services rely on the OpenTelemetry FastAPI instrumentation each service wires at startup and export OTLP gRPC to `http://otel-collector:4317` from `OTEL_EXPORTER_OTLP_ENDPOINT`.
+Every long-running AscendAI service SHALL be configured to emit OpenTelemetry spans via OTLP to the OTel collector. A service SHALL export its spans whenever its OTLP endpoint is configured (`management.otlp.tracing.endpoint` for the JVM services, `OTEL_EXPORTER_OTLP_ENDPOINT` for the Python services), and `compose.yaml` SHALL configure it for every service.
 
 #### Scenario: ascend-agent emits a trace per chat turn
 
@@ -33,11 +36,19 @@ Every long-running AscendAI service SHALL be configured to emit OpenTelemetry sp
 - **THEN** at least one trace exists for that request
 - **AND** the trace contains at least one span tagged `gen_ai.operation.name=chat` (Spring AI's auto-emitted LLM-call span)
 
+### Requirement: Only the OpenTelemetry standard switch turns span export off
+
+A Python service SHALL be switched off only by OpenTelemetry's standard `OTEL_SDK_DISABLED=true`, which tests use. No service SHALL read a custom `OTEL_ENABLED` setting or a deployment module setting to decide whether to export (owner answer 89.14 of 2026-10-08).
+
 #### Scenario: The standard switch turns a Python service's export off
 
 - **WHEN** a Python service starts with `OTEL_EXPORTER_OTLP_ENDPOINT` set and `OTEL_SDK_DISABLED=true`
 - **THEN** it exports no span
 - **AND** it reads no `OTEL_ENABLED` setting
+
+### Requirement: JVM and Python services export through their own instrumentation
+
+JVM services SHALL rely on Spring AI's bundled OTel auto-instrumentation and SHALL export over OTLP HTTP to `http://otel-collector:4318/v1/traces` through `management.otlp.tracing.endpoint` (the Spring Boot 3.5.14 name, which `upgrade-spring-boot-4` later renames in its D12). Python services SHALL rely on the OpenTelemetry FastAPI instrumentation each service wires at startup and SHALL export OTLP gRPC to `http://otel-collector:4317` from `OTEL_EXPORTER_OTLP_ENDPOINT`.
 
 #### Scenario: Python service emits a trace per HTTP request
 
@@ -47,12 +58,16 @@ Every long-running AscendAI service SHALL be configured to emit OpenTelemetry sp
 
 ### Requirement: Common identification tags on every metric, log label, and span attribute
 
-Every metric emitted by any AscendAI service SHALL carry the tags `service` and `version`. In ascend-agent they SHALL be set once, by `management.metrics.tags` in `application.yaml`, and by no Java bean. The `service` tag value SHALL match the service's logical name (`ascend-agent`, `ascend-audio-scribe`, etc.). The `version` tag SHALL be derived from build metadata. The same `service` and `version` SHALL appear as Loki log labels and OTel span resource attributes (`service.name`, `service.version`).
+Every metric emitted by any AscendAI service SHALL carry the tags `service` and `version`. In ascend-agent they SHALL be set once, by `management.metrics.tags` in `application.yaml`, and by no Java bean. The `service` tag value SHALL match the service's logical name (`ascend-agent`, `ascend-audio-scribe`, etc.).
 
 #### Scenario: Tag presence on a custom counter
 
 - **WHEN** a custom counter (e.g., `memory_extraction_parse_failed_total`) is scraped from ascend-agent
 - **THEN** every emitted sample carries `service="ascend-agent"` and a non-empty `version="..."` tag
+
+### Requirement: The version tag comes from build metadata, and logs and spans carry the same tags
+
+The `version` tag SHALL be derived from build metadata. The same `service` and `version` SHALL appear as Loki log labels and OTel span resource attributes (`service.name`, `service.version`).
 
 #### Scenario: Log labels match metric tags
 
@@ -122,12 +137,7 @@ ascend-agent SHALL record a timer for every MCP tool invocation.
 
 ### Requirement: Domain custom metrics - prompt cache (powers L3 dashboard)
 
-ascend-agent SHALL emit prompt-cache token counters from each provider strategy's `recordOutcome(...)` so the L3 Cache Hit Rate dashboard can chart cache effectiveness over time. The denominator of the hit rate SHALL be the `input` series of `gen_ai.client.token.usage`, which counts the same prompt tokens in the same call, so no separate total counter SHALL exist (owner answer 93 of 2026-10-08).
-
-| Metric | Type | Required tags |
-|---|---|---|
-| `prompt_cache.tokens.read` | counter | `provider` |
-| `prompt_cache.tokens.creation` | counter | `provider` (Anthropic only; OpenAI/Gemini implicit) |
+ascend-agent SHALL emit prompt-cache token counters from each provider strategy's `recordOutcome(...)` so the L3 Cache Hit Rate dashboard can chart cache effectiveness over time.
 
 #### Scenario: Anthropic cache hit increments the cache counters and the input tokens
 
@@ -137,6 +147,15 @@ ascend-agent SHALL emit prompt-cache token counters from each provider strategy'
 - **AND** `prompt_cache_tokens_creation_total{provider="anthropic"}` increments by 0
 - **AND** `gen_ai_client_token_usage_total{gen_ai_system="anthropic",gen_ai_token_type="input"}` increments by 612
 - **AND** no `prompt_cache_tokens_total` series exists
+
+### Requirement: The cache counters and the denominator of the hit rate
+
+The denominator of the hit rate SHALL be the `input` series of `gen_ai.client.token.usage`, which counts the same prompt tokens in the same call, so no separate total counter SHALL exist (owner answer 93 of 2026-10-08).
+
+| Metric | Type | Required tags |
+|---|---|---|
+| `prompt_cache.tokens.read` | counter | `provider` |
+| `prompt_cache.tokens.creation` | counter | `provider` (Anthropic only; OpenAI/Gemini implicit) |
 
 #### Scenario: OpenAI cache hit increments read and the input tokens
 
@@ -160,8 +179,6 @@ ascend-agent SHALL expose `gen_ai_client_token_usage_total` at `/actuator/promet
 
 No metric tag value SHALL be a free-form unbounded string (URL, prompt content, error message). The `outcome` tag SHALL be one of: `ok`, `error`, `timeout`, `rate_limited`, `not_found`. No metric SHALL carry a `user_id` tag, with no exception, and no metric SHALL carry a tenant id tag. Tenant level detail SHALL go to log lines instead.
 
-A new metric of a JVM service SHALL be named in lowercase, dot separated, with the singular name of its domain as the first segment (as `memory.`, `rag.`, `mcp.` and `chat.` are), and that first segment SHALL be one word without an underscore. The existing `prompt_cache.` names and Spring AI's `gen_ai.` names keep their names.
-
 #### Scenario: Outcome tag uses closed set
 
 - **WHEN** any metric with an `outcome` tag is emitted
@@ -177,6 +194,10 @@ A new metric of a JVM service SHALL be named in lowercase, dot separated, with t
 
 - **WHEN** `/actuator/prometheus` of ascend-agent is scraped after requests of two tenants
 - **THEN** no sample carries a tag whose value is a tenant id
+
+### Requirement: New JVM metric names start with one domain word
+
+A new metric of a JVM service SHALL be named in lowercase, dot separated, with the singular name of its domain as the first segment (as `memory.`, `rag.`, `mcp.` and `chat.` are), and that first segment SHALL be one word without an underscore. The existing `prompt_cache.` names and Spring AI's `gen_ai.` names keep their names.
 
 #### Scenario: New metric names start with one domain word
 
@@ -194,7 +215,7 @@ JVM services SHALL expose only `health`, `info`, and `prometheus` endpoints from
 
 ### Requirement: The agent serves actuator only on the internal management port
 
-ascend-agent SHALL serve every actuator endpoint on the management port `9918` (`management.server.port: 9918`) and none on the application port `9917` (owner decision 65.6 of 2026-10-04). `compose.yaml` SHALL NOT publish `9918` on the host. Prometheus SHALL scrape `/actuator/prometheus` on port `9918` of every ascend-agent container over the compose network, found through DNS service discovery on the compose service name so several instances are each scraped (owner answer 87 of 2026-10-08), and the agent's container healthcheck SHALL call `http://localhost:9918/actuator/health`. The gateway SHALL NOT route to `9918`.
+ascend-agent SHALL serve every actuator endpoint on the management port `9918` (`management.server.port: 9918`) and none on the application port `9917` (owner decision 65.6 of 2026-10-04). `compose.yaml` SHALL NOT publish `9918` on the host.
 
 #### Scenario: Metrics are not on the application port
 
@@ -206,6 +227,10 @@ ascend-agent SHALL serve every actuator endpoint on the management port `9918` (
 - **WHEN** a host process opens a TCP connection to `localhost:9918`
 - **THEN** the connection fails, because the port is not published
 
+### Requirement: Prometheus and the healthcheck call the management port, and the gateway does not
+
+Prometheus SHALL scrape `/actuator/prometheus` on port `9918` of every ascend-agent container over the compose network, found through DNS service discovery on the compose service name so several instances are each scraped (owner answer 87 of 2026-10-08), and the agent's container healthcheck SHALL call `http://localhost:9918/actuator/health`. The gateway SHALL NOT route to `9918`.
+
 #### Scenario: Prometheus scrapes the management port
 
 - **WHEN** the Prometheus targets page is read
@@ -213,23 +238,28 @@ ascend-agent SHALL serve every actuator endpoint on the management port `9918` (
 
 ### Requirement: Domain custom metrics - Python services
 
-ascend-web-hunter, ascend-ocr, ascend-audio-scribe and ascend-memory SHALL emit at least the following custom metrics in addition to framework defaults. The metrics register on the default Prometheus registry that the `/metrics` endpoint of the `ascend-python-common` library serves. The rows of ascend-audio-scribe, ascend-memory and the ascend-web-hunter search results are added by `add-ascend-python-common` on top of its library (moved there from `add-observability` in the dependency fix of 2026-10-05).
+ascend-web-hunter SHALL emit at least the following custom metrics in addition to framework defaults.
 
 | Service | Metric | Type | Required tags |
 |---|---|---|---|
 | ascend-web-hunter | `strategy_attempts_total` | counter | `strategy`, `outcome`, `domain`, as defined by the main spec `web-search-caching-observability` |
 | ascend-web-hunter | `search.results_returned` | histogram | `engine`, `outcome` |
+
+#### Scenario: ascend-web-hunter exposes its custom metrics
+
+- **WHEN** ascend-web-hunter has served a read and a search
+- **AND** its `/metrics` endpoint is then invoked
+- **THEN** the exposition carries the `strategy_attempts_total` counter and the `search.results_returned` histogram
+
+### Requirement: Domain custom metrics - ascend-ocr jobs
+
+ascend-ocr SHALL emit at least the following custom metrics in addition to framework defaults.
+
+| Service | Metric | Type | Required tags |
+|---|---|---|---|
 | ascend-ocr | `ascendocr_jobs_total` | counter | `outcome` (the job's terminal state) |
 | ascend-ocr | `ascendocr_job_duration_seconds` | histogram | none |
 | ascend-ocr | `ascendocr_job_queue_wait_seconds` | histogram | none |
-| ascend-ocr | `ascendocr_job_queue_documents` | gauge | none |
-| ascend-ocr | `ascendocr_job_queue_pages` | gauge | none |
-| ascend-audio-scribe | `transcription.duration_seconds` | histogram | `provider`, `outcome` |
-| ascend-audio-scribe | `transcription.audio_duration_seconds` | histogram | `provider` |
-| ascend-memory | `memory.operations_total` | counter | `operation`, `outcome` |
-| ascend-memory | `memory.search.duration_seconds` | histogram | `embedding_provider` |
-
-Where a main spec under `openspec/specs/` already defines a metric of the same service, that spec is the source of truth and this table only points to it. The ascend-ocr rows follow the job model of `openspec/specs/ocr-job-admission/spec.md`. In the Prometheus exposition every `.` of a metric name is written as `_`.
 
 #### Scenario: ascend-ocr job metric counts a finished job
 
@@ -237,12 +267,62 @@ Where a main spec under `openspec/specs/` already defines a metric of the same s
 - **AND** `GET http://localhost:7022/metrics` is then invoked
 - **THEN** `ascendocr_jobs_total{outcome="<terminal state>"}` has increased by 1
 
+### Requirement: Domain custom metrics - ascend-ocr queue
+
+ascend-ocr SHALL also emit at least the following custom metrics in addition to framework defaults.
+
+| Service | Metric | Type | Required tags |
+|---|---|---|---|
+| ascend-ocr | `ascendocr_job_queue_documents` | gauge | none |
+| ascend-ocr | `ascendocr_job_queue_pages` | gauge | none |
+
+#### Scenario: ascend-ocr exposes its queue gauges
+
+- **WHEN** `GET http://localhost:7022/metrics` is invoked
+- **THEN** the exposition carries the `ascendocr_job_queue_documents` and `ascendocr_job_queue_pages` gauges
+
+### Requirement: Domain custom metrics - ascend-audio-scribe
+
+ascend-audio-scribe SHALL emit at least the following custom metrics in addition to framework defaults.
+
+| Service | Metric | Type | Required tags |
+|---|---|---|---|
+| ascend-audio-scribe | `transcription.duration_seconds` | histogram | `provider`, `outcome` |
+| ascend-audio-scribe | `transcription.audio_duration_seconds` | histogram | `provider` |
+
 #### Scenario: ascend-audio-scribe transcription metric records duration
 
 - **WHEN** any `/api/v1/transcribe/*` request completes successfully
 - **THEN** `transcription_duration_seconds_count{provider="<p>",outcome="ok"}` increments by 1
 
+### Requirement: Domain custom metrics - ascend-memory
+
+ascend-memory SHALL emit at least the following custom metrics in addition to framework defaults.
+
+| Service | Metric | Type | Required tags |
+|---|---|---|---|
+| ascend-memory | `memory.operations_total` | counter | `operation`, `outcome` |
+| ascend-memory | `memory.search.duration_seconds` | histogram | `embedding_provider` |
+
 #### Scenario: ascend-memory counts its operations
 
 - **WHEN** a memory insert answers 200
 - **THEN** `memory_operations_total{operation="insert",outcome="ok"}` increments by 1
+
+### Requirement: The Python service metrics register on the library's default registry
+
+The custom metrics of the Python services SHALL register on the default Prometheus registry that the `/metrics` endpoint of the `ascend-python-common` library serves. The rows of ascend-audio-scribe, ascend-memory and the ascend-web-hunter search results are added by `add-ascend-python-common` on top of its library (moved there from `add-observability` in the dependency fix of 2026-10-05).
+
+#### Scenario: The library endpoint serves the custom metrics
+
+- **WHEN** the `/metrics` endpoint of a Python service is invoked
+- **THEN** the custom metrics of that service are in its exposition
+
+### Requirement: A main spec owns a metric it defines, and exposition names use underscores
+
+Where a main spec under `openspec/specs/` already defines a metric of the same service, that spec SHALL be the source of truth and the Python service metric tables SHALL only point to it. The ascend-ocr rows follow the job model of `openspec/specs/ocr-job-admission/spec.md`. In the Prometheus exposition every `.` of a metric name is written as `_`.
+
+#### Scenario: A dotted name is exposed with underscores
+
+- **WHEN** `memory.operations_total` is exposed to Prometheus
+- **THEN** it appears as `memory_operations_total`

@@ -24,13 +24,23 @@ The system SHALL ship one capability spec per testable behavior under `apps/asce
 
 ### Requirement: Sidecar tasks-template per spec
 
-For every spec the system SHALL ship a paired `<N>-<feature>-tasks.template.md` file that lists each prerequisite check, reset command, run step, expected check, and verdict as a markdown checkbox. The template is immutable - runners never edit it in place. At the bottom the template carries a **Result summary** section ending with `Input tokens:`, `Output tokens:`, `Start (UTC):`, `End (UTC):`, `Duration:` fields the runner fills in, plus an **Additional tasks I did** section for out-of-spec work.
+For every spec the system SHALL ship a paired `<N>-<feature>-tasks.template.md` file that lists each prerequisite check, reset command, run step, expected check, and verdict as a markdown checkbox. The template is immutable - runners never edit it in place.
 
 #### Scenario: Template mirrors its spec one-to-one
 
 - **WHEN** a contributor adds `<N>-<feature>-test.md`
 - **THEN** they also add `<N>-<feature>-tasks.template.md` with checkboxes covering every prerequisite, reset command, run step, and expected check in the spec
 - **AND** the template includes the Result summary block with Input tokens / Output tokens / Start (UTC) / End (UTC) / Duration / Verdict / Additional tasks I did
+
+### Requirement: The tasks-template ends with a result summary
+
+At the bottom the template SHALL carry a **Result summary** section ending with `Input tokens:`, `Output tokens:`, `Start (UTC):`, `End (UTC):`, `Duration:` fields the runner fills in, plus an **Additional tasks I did** section for out-of-spec work.
+
+#### Scenario: The template ends with the result summary
+
+- **WHEN** a contributor opens any `<N>-<feature>-tasks.template.md`
+- **THEN** its bottom holds a **Result summary** section ending with the `Input tokens:`, `Output tokens:`, `Start (UTC):`, `End (UTC):` and `Duration:` fields
+- **AND** it also holds an **Additional tasks I did** section
 
 ### Requirement: Per-run records under `runs/` with timestamped filenames
 
@@ -72,9 +82,24 @@ The runner SHALL execute each test's HTTP request via the Bruno CLI (`bru run "a
 
 When a reset step needs a CLI not guaranteed on the host (`redis-cli`, `psql`), the spec SHALL invoke it via `docker exec <container> <cmd>` so the runner can execute the step on any host that has Docker installed without installing additional client tooling. Credentials needed inside containers SHALL be sourced from container env vars via `docker exec <container> sh -c '...'` rather than hardcoded in the spec.
 
-Object-store reset steps SHALL NOT use `docker exec`, and SHALL NOT assume any client binary. The object store is an S3-compatible endpoint published on the host at `http://localhost:4566` by a compose project this repository does not own, so neither its container name nor any client installed inside it is a stable contract. Reset, seed, and cleanup steps against it SHALL be plain HTTP requests to that endpoint using `curl`, which every runner host already has because the suite depends on it for health probes. Object-store health SHALL be probed at `GET http://localhost:4566/_floci/health`, whose JSON body reports per-service status including `"s3":"running"`.
+#### Scenario: Redis and Postgres resets run inside their containers
 
-Every destructive object-store step SHALL name the bucket it acts on literally. Deleting an object, emptying a prefix, and deleting a whole bucket are all permitted, provided the bucket named in the command is one this repository owns, meaning `knowledge-base` or `e2e-fixtures`. A step SHALL NOT issue any destructive operation that is not scoped to such a literal bucket name, which rules out wildcards, "delete every bucket", and any reset that lists the endpoint's buckets and removes what it finds. The reason is scope rather than destructiveness: the endpoint is shared with another repository's local development stack, so an unscoped command reaches buckets this repository never created.
+- **WHEN** a spec wipes Redis chat history or Postgres tables for a user
+- **THEN** the commands are `docker exec redis redis-cli ...` and `docker exec postgres psql -U postgres -d ascend_ai -c '...'`
+- **AND** the spec does NOT require the host shell to have `redis-cli` or `psql` installed
+
+### Requirement: Object-store reset steps do not use `docker exec`
+
+Object-store reset steps SHALL NOT use `docker exec`, and SHALL NOT assume any client binary.
+
+#### Scenario: An object-store reset uses no container
+
+- **WHEN** a spec resets the object store
+- **THEN** no step of it runs `docker exec`
+
+### Requirement: Object-store steps are plain HTTP requests with `curl`
+
+The object store is an S3-compatible endpoint published on the host at `http://localhost:4566` by a compose project this repository does not own, so neither its container name nor any client installed inside it is a stable contract. Reset, seed, and cleanup steps against it SHALL be plain HTTP requests to that endpoint using `curl`, which every runner host already has because the suite depends on it for health probes.
 
 #### Scenario: Object-store cleanup deletes one object over HTTP
 
@@ -82,11 +107,19 @@ Every destructive object-store step SHALL name the bucket it acts on literally. 
 - **THEN** the command is a single `curl` issuing `DELETE http://localhost:4566/knowledge-base/documents/<key>`
 - **AND** the spec does NOT require `mc`, the AWS CLI, or any container name
 
+### Requirement: Object-store health is probed at the Floci health endpoint
+
+Object-store health SHALL be probed at `GET http://localhost:4566/_floci/health`, whose JSON body reports per-service status including `"s3":"running"`.
+
 #### Scenario: Object-store precondition check targets the Floci health endpoint
 
 - **WHEN** a spec's precondition step verifies the object store is up
 - **THEN** the command is `curl -fsS http://localhost:4566/_floci/health`
 - **AND** the spec does NOT reference `/minio/health/live`
+
+### Requirement: Destructive object-store steps name a bucket this repository owns
+
+Every destructive object-store step SHALL name the bucket it acts on literally. Deleting an object, emptying a prefix, and deleting a whole bucket are all permitted, provided the bucket named in the command is one this repository owns, meaning `knowledge-base` or `e2e-fixtures`.
 
 #### Scenario: Reset never destroys a foreign bucket
 
@@ -94,11 +127,15 @@ Every destructive object-store step SHALL name the bucket it acts on literally. 
 - **THEN** every destructive step names its bucket literally, and that name is `knowledge-base` or `e2e-fixtures`
 - **AND** no step lists the endpoint's buckets and deletes what it finds, and no step uses a wildcard in place of a bucket name
 
-#### Scenario: Redis and Postgres resets run inside their containers
+### Requirement: No object-store step acts on a bucket it does not name
 
-- **WHEN** a spec wipes Redis chat history or Postgres tables for a user
-- **THEN** the commands are `docker exec redis redis-cli ...` and `docker exec postgres psql -U postgres -d ascend_ai -c '...'`
-- **AND** the spec does NOT require the host shell to have `redis-cli` or `psql` installed
+A step SHALL NOT issue any destructive operation that is not scoped to such a literal bucket name, which rules out wildcards, "delete every bucket", and any reset that lists the endpoint's buckets and removes what it finds. The reason is scope rather than destructiveness: the endpoint is shared with another repository's local development stack, so an unscoped command reaches buckets this repository never created.
+
+#### Scenario: A reset never sweeps the endpoint's buckets
+
+- **WHEN** a reset or cleanup step removes data from the object store
+- **THEN** it acts only on the bucket it names literally
+- **AND** it does not list the endpoint's buckets and remove what it finds
 
 ### Requirement: Async-write tolerance where applicable
 
@@ -132,10 +169,19 @@ The runner SHALL execute against a stack that is already running (`docker compos
 
 ### Requirement: Standardized capability matrix
 
-The five canonical capability tests SHALL be `1-weather-mcp-test.md` (MCP tool invocation), `2-image-description-test.md` (vision-capable model accepts an attached image), `3-summarization-test.md` (PDF parsed page-by-page through Docling and summarized from real content), `4-semantic-memory-test.md` (a fact stated in turn 1 is recalled in turn 2 from Qdrant via AscendMemory after chat history wipe), `5-rag-test.md` (Markdown / PDF / DOCX uploaded to the object store, ingested into Qdrant, and surfaced in a later prompt with grounded citations).
+There SHALL be five canonical capability tests. The first canonical capability test SHALL be `1-weather-mcp-test.md` (MCP tool invocation). The second canonical capability test SHALL be `2-image-description-test.md` (vision-capable model accepts an attached image). The third canonical capability test SHALL be `3-summarization-test.md` (PDF parsed page-by-page through Docling and summarized from real content).
 
 #### Scenario: Capability matrix is documented in the e2e README
 
 - **WHEN** a contributor opens `apps/ascend-agent/e2e/README.md`
 - **THEN** the capability table lists exactly these five entries with links to spec and template files
 - **AND** "what it proves" describes the observable behavior each test exercises
+
+### Requirement: The semantic memory and RAG capability tests
+
+The fourth canonical capability test SHALL be `4-semantic-memory-test.md` (a fact stated in turn 1 is recalled in turn 2 from Qdrant via AscendMemory after chat history wipe). The fifth canonical capability test SHALL be `5-rag-test.md` (Markdown / PDF / DOCX uploaded to the object store, ingested into Qdrant, and surfaced in a later prompt with grounded citations).
+
+#### Scenario: The last two canonical tests are named
+
+- **WHEN** a contributor lists the canonical capability tests
+- **THEN** the fourth is `4-semantic-memory-test.md` and the fifth is `5-rag-test.md`

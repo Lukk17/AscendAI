@@ -8,7 +8,7 @@ Defines how ascend-web-hunter avoids repeating work and how its operator sees wh
 
 ### Requirement: Read-result caching
 
-Successful read results SHALL be cached and served from cache on a repeat request, keyed by the request identity, meaning the URL plus the flags that change the result: `heavy_mode`, `include_links`, `profile`, `output_format`, `tier`, and the SHA-256 of the canonical `extraction_schema` when one is given. Results with `output_format` `screenshot` SHALL NOT be cached. The cache TTL SHALL be configurable. A cache hit SHALL NOT re-run the extraction chain. The cache lives in the service process and does not survive a restart. Clearing a stored session SHALL also purge the cached results for that domain in every running container of the service, so a read captured before the session was known bad cannot be served afterwards by any of them. A crawl page read SHALL neither be served from nor write to this cache, so a page a crawl job reports as `fetched` was fetched by that job.
+Successful read results SHALL be cached and served from cache on a repeat request, keyed by the request identity, meaning the URL plus the flags that change the result: `heavy_mode`, `include_links`, `profile`, `output_format`, `tier`, and the SHA-256 of the canonical `extraction_schema` when one is given. Results with `output_format` `screenshot` SHALL NOT be cached. The cache TTL SHALL be configurable. A cache hit SHALL NOT re-run the extraction chain.
 
 #### Scenario: Repeat read of the same URL
 
@@ -25,16 +25,20 @@ Successful read results SHALL be cached and served from cache on a repeat reques
 - **WHEN** the same URL is read with `output_format` `schema` and two different `extraction_schema` values
 - **THEN** the second read does not receive the first read's cached result
 
+#### Scenario: Screenshots are not cached
+
+- **WHEN** the same URL is read twice with `output_format` `screenshot`
+- **THEN** both reads run the strategy chain
+
+### Requirement: The read cache is per process, purged by a session clear and skipped by crawls
+
+The cache lives in the service process and does not survive a restart. Clearing a stored session SHALL also purge the cached results for that domain in every running container of the service, so a read captured before the session was known bad cannot be served afterwards by any of them. A crawl page read SHALL neither be served from nor write to this cache, so a page a crawl job reports as `fetched` was fetched by that job.
+
 #### Scenario: A crawl read skips the cache
 
 - **WHEN** the read cache holds an entry for a URL and a crawl job reads that URL
 - **THEN** the crawl fetches the page itself
 - **AND** the cache holds no entry the crawl read wrote
-
-#### Scenario: Screenshots are not cached
-
-- **WHEN** the same URL is read twice with `output_format` `screenshot`
-- **THEN** both reads run the strategy chain
 
 #### Scenario: Clearing a session purges that domain's cached reads
 
@@ -60,13 +64,17 @@ Strategy outcome metrics SHALL carry a registrable-domain label (cardinality-cap
 
 ### Requirement: Circuit breaker on SearXNG
 
-Calls to SearXNG SHALL be wrapped in a circuit breaker so that, when SearXNG is failing, searches fail fast instead of consuming its full timeout. The breaker SHALL open after `BREAKER_FAILURE_THRESHOLD` consecutive failures and SHALL let one probe through after `BREAKER_RECOVERY_TIMEOUT_SECONDS`. Breaker state SHALL be reflected in the readiness endpoint as the `searxng_breaker` check. SearXNG is the only dependency behind a breaker. The FlareSolverr breaker was removed with the FlareSolverr tier.
+Calls to SearXNG SHALL be wrapped in a circuit breaker so that, when SearXNG is failing, searches fail fast instead of consuming its full timeout. The breaker SHALL open after `BREAKER_FAILURE_THRESHOLD` consecutive failures and SHALL let one probe through after `BREAKER_RECOVERY_TIMEOUT_SECONDS`.
 
 #### Scenario: SearXNG is down
 
 - **WHEN** SearXNG has failed `BREAKER_FAILURE_THRESHOLD` times in a row and its breaker is open
 - **THEN** subsequent searches fail at once without calling SearXNG
 - **AND** `/ready` reports the `searxng_breaker` check as `degraded` and answers 503 `not-ready`
+
+### Requirement: The breaker state shows in readiness, and SearXNG is the only dependency behind one
+
+Breaker state SHALL be reflected in the readiness endpoint as the `searxng_breaker` check. SearXNG is the only dependency behind a breaker. The FlareSolverr breaker was removed with the FlareSolverr tier.
 
 #### Scenario: SearXNG recovers
 

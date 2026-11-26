@@ -11,10 +11,6 @@ The system SHALL bind a `ChatHistoryCompactionProperties` `@ConfigurationPropert
 
 - `enabled` (boolean, default `true`)
 - `turn-trigger` (int, default `20`) - fire compaction when raw turn count reaches this value.
-- `token-trigger-fraction` (double in `(0.0, 1.0]`, default `0.5`) - fire compaction when estimated input tokens reach this fraction of the resolved provider context window.
-- `keep-recent-turns` (int, default `8`) - number of most-recent turns to leave raw.
-- `max-summary-tokens` (int, default `800`) - soft cap on summary length; outputs above `1.5 ×` this value are rejected.
-- `provider-defaults` (`Map<String, String>`) - per-provider default compaction model. Defaults populated for `openai`, `anthropic`, `gemini`, `minimax`, `lmstudio`.
 
 #### Scenario: Defaults preserve out-of-the-box behavior
 
@@ -31,6 +27,40 @@ The system SHALL bind a `ChatHistoryCompactionProperties` `@ConfigurationPropert
 - **WHEN** the operator sets `app.memory.chat-history.compaction.enabled: false`
 - **THEN** no compaction call is dispatched regardless of conversation length
 - **AND** `PersistentChatMemory.add(...)` continues to function exactly as today
+
+### Requirement: Compaction also triggers on a fraction of the context window
+
+The system SHALL also bind the `ChatHistoryCompactionProperties` `@ConfigurationProperties` class at prefix `app.memory.chat-history.compaction` with at minimum the following keys, all backed by sensible defaults so a fresh deployment behaves correctly with zero operator configuration:
+
+- `token-trigger-fraction` (double in `(0.0, 1.0]`, default `0.5`) - fire compaction when estimated input tokens reach this fraction of the resolved provider context window.
+
+#### Scenario: The token trigger has a default
+
+- **WHEN** the operator deploys the agent without overriding `app.memory.chat-history.compaction.token-trigger-fraction`
+- **THEN** compaction fires when estimated input tokens reach `0.5` of the resolved provider context window
+
+### Requirement: Recent turns stay raw and the summary length is capped
+
+The system SHALL also bind the `ChatHistoryCompactionProperties` `@ConfigurationProperties` class at prefix `app.memory.chat-history.compaction` with at minimum the following keys, all backed by sensible defaults so a fresh deployment behaves correctly with zero operator configuration:
+
+- `keep-recent-turns` (int, default `8`) - number of most-recent turns to leave raw.
+- `max-summary-tokens` (int, default `800`) - soft cap on summary length; outputs above `1.5 ×` this value are rejected.
+
+#### Scenario: A summary far above the cap is rejected
+
+- **WHEN** a compaction summary is longer than `1.5 ×` `max-summary-tokens`
+- **THEN** the summary is rejected
+
+### Requirement: Each provider has a default compaction model
+
+The system SHALL also bind the `ChatHistoryCompactionProperties` `@ConfigurationProperties` class at prefix `app.memory.chat-history.compaction` with at minimum the following keys, all backed by sensible defaults so a fresh deployment behaves correctly with zero operator configuration:
+
+- `provider-defaults` (`Map<String, String>`) - per-provider default compaction model. Defaults populated for `openai`, `anthropic`, `gemini`, `minimax`, `lmstudio`.
+
+#### Scenario: Every provider has a default compaction model
+
+- **WHEN** the operator deploys the agent without overriding `app.memory.chat-history.compaction.provider-defaults`
+- **THEN** `provider-defaults` holds a compaction model for `openai`, `anthropic`, `gemini`, `minimax` and `lmstudio`
 
 ### Requirement: Compaction fires when either trigger is exceeded
 
@@ -78,16 +108,6 @@ The compaction service SHALL resolve which (provider, model) pair to use for the
 
 1. If the request body includes `compactionProvider` and `compactionModel`, use both verbatim.
 2. If only `compactionProvider` is set, use that provider plus `provider-defaults[compactionProvider]`.
-3. If only `compactionModel` is set, use the request's primary `provider` plus the given model.
-4. Otherwise, use the request's primary `provider` plus `provider-defaults[primaryProvider]`.
-
-The resolved model MUST be invoked via the same `ChatModelResolver` / Spring AI client pathway used for primary chat. No new HTTP client or auth layer is introduced.
-
-#### Scenario: Default resolution uses request provider's cheap variant
-
-- **WHEN** a request with `provider=anthropic` and no `compaction*` fields triggers compaction
-- **AND** `provider-defaults.anthropic = claude-haiku-4-5`
-- **THEN** the compaction LLM call uses `(anthropic, claude-haiku-4-5)`
 
 #### Scenario: REST override fully overrides defaults
 
@@ -100,6 +120,28 @@ The resolved model MUST be invoked via the same `ChatModelResolver` / Spring AI 
 - **WHEN** a request includes `compactionProvider=gemini` and no `compactionModel`
 - **AND** `provider-defaults.gemini = gemini-flash-lite-latest`
 - **THEN** the compaction LLM call uses `(gemini, gemini-flash-lite-latest)`
+
+### Requirement: Without a compaction provider the request's primary provider is used
+
+The compaction service SHALL also resolve which (provider, model) pair to use for the summarisation call by the following order, after steps 1 and 2:
+
+3. If only `compactionModel` is set, use the request's primary `provider` plus the given model.
+4. Otherwise, use the request's primary `provider` plus `provider-defaults[primaryProvider]`.
+
+#### Scenario: Default resolution uses request provider's cheap variant
+
+- **WHEN** a request with `provider=anthropic` and no `compaction*` fields triggers compaction
+- **AND** `provider-defaults.anthropic = claude-haiku-4-5`
+- **THEN** the compaction LLM call uses `(anthropic, claude-haiku-4-5)`
+
+### Requirement: The compaction model is invoked through the primary chat pathway
+
+The resolved model MUST be invoked via the same `ChatModelResolver` / Spring AI client pathway used for primary chat. No new HTTP client or auth layer is introduced.
+
+#### Scenario: Compaction uses the primary chat pathway
+
+- **WHEN** compaction calls its resolved model
+- **THEN** the call goes through the same `ChatModelResolver` / Spring AI client pathway used for primary chat
 
 ### Requirement: Summary format and length cap
 

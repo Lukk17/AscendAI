@@ -7,13 +7,26 @@ A manual release workflow builds and pushes Docker images only for the apps the 
 
 ### Requirement: Release is manual, with per-app selection and an optional stack release
 
-`release.yaml` SHALL be triggered exclusively via `workflow_dispatch`. It SHALL NOT trigger on Git tag pushes, on schedule, on push to any branch, or on pull-request events. The dispatch inputs SHALL be a required boolean `create_github_release` (default `true`), an optional `stack_version` string (e.g. `1.1.1`, naming the monorepo release `ascend-ai_1.1.1`), and one required boolean per app (`release_ascend_agent`, `release_ascend_weather_mcp`, `release_ascend_audio_scribe`, `release_ascend_web_hunter`, `release_ascend_memory`, `release_ascend_ocr`, each default `false`). The run SHALL fail before any build when no app is selected, and, when `create_github_release` is ticked, when `stack_version` is empty. The workflow file SHALL use the `.yaml` extension.
+`release.yaml` SHALL be triggered exclusively via `workflow_dispatch`. It SHALL NOT trigger on Git tag pushes, on schedule, on push to any branch, or on pull-request events.
+
+#### Scenario: Tag push does not trigger the release
+
+- **WHEN** a Git tag `ascend-ai_1.1.1` is pushed directly without using the dispatch UI
+- **THEN** the `Release` workflow does NOT trigger and no images are pushed
+
+### Requirement: The dispatch inputs choose the apps and the stack version
+
+The dispatch inputs SHALL be a required boolean `create_github_release` (default `true`), an optional `stack_version` string (e.g. `1.1.1`, naming the monorepo release `ascend-ai_1.1.1`), and one required boolean per app (`release_ascend_agent`, `release_ascend_weather_mcp`, `release_ascend_audio_scribe`, `release_ascend_web_hunter`, `release_ascend_memory`, `release_ascend_ocr`, each default `false`).
 
 #### Scenario: Manual dispatch releases only the selected apps
 
 - **WHEN** the operator dispatches with `stack_version=1.1.1`, `release_ascend_agent=true`, `release_ascend_audio_scribe=true`, and the other four app booleans `false`
 - **THEN** only the `ascend-agent` and `ascend-audio-scribe` images are built and pushed
 - **AND** `ascend-weather-mcp`, `ascend-web-hunter`, `ascend-memory`, and `ascend-ocr` are not built and their images are untouched
+
+### Requirement: A run fails early on incomplete inputs, and the workflow file is `.yaml`
+
+The run SHALL fail before any build when no app is selected, and, when `create_github_release` is ticked, when `stack_version` is empty. The workflow file SHALL use the `.yaml` extension.
 
 #### Scenario: No app selected fails early
 
@@ -25,11 +38,6 @@ A manual release workflow builds and pushes Docker images only for the apps the 
 - **WHEN** the operator dispatches with `create_github_release=false`, an empty `stack_version`, and one app selected
 - **THEN** that app's images are built and pushed
 - **AND** the `release` job is skipped, so no Git tag and no GitHub Release are created
-
-#### Scenario: Tag push does not trigger the release
-
-- **WHEN** a Git tag `ascend-ai_1.1.1` is pushed directly without using the dispatch UI
-- **THEN** the `Release` workflow does NOT trigger and no images are pushed
 
 ### Requirement: Image version is read from each app's committed CHANGELOG.md
 
@@ -59,7 +67,7 @@ The release workflow SHALL NOT create, amend, or push any commit. It SHALL only 
 
 ### Requirement: Bump guard against the registries
 
-For each selected app, after logging in and before building, the workflow SHALL check whether `<image>:v<version>` exists on Docker Hub (`lukk17/ascend-ai-<service>`) and on GHCR (`ghcr.io/lukk17/ascend-ai-<service>`). Found on both registries SHALL fail that app's job with a message asking for a new `CHANGELOG.md` entry. Found on neither SHALL proceed. Found on exactly one SHALL log a warning and proceed, completing the missing registry. A lookup that fails for any reason other than a missing manifest SHALL fail that app's job without pushing. The guard SHALL NOT depend on git history.
+For each selected app, after logging in and before building, the workflow SHALL check whether `<image>:v<version>` exists on Docker Hub (`lukk17/ascend-ai-<service>`) and on GHCR (`ghcr.io/lukk17/ascend-ai-<service>`). Found on both registries SHALL fail that app's job with a message asking for a new `CHANGELOG.md` entry. Found on neither SHALL proceed.
 
 #### Scenario: Already published version fails the app
 
@@ -71,6 +79,10 @@ For each selected app, after logging in and before building, the workflow SHALL 
 
 - **WHEN** the changelog says `## [1.1.0]` and `v1.1.0` exists on neither registry
 - **THEN** the guard passes and the images are built and pushed
+
+### Requirement: A partial publish is completed and a failed lookup fails closed
+
+Found on exactly one SHALL log a warning and proceed, completing the missing registry. A lookup that fails for any reason other than a missing manifest SHALL fail that app's job without pushing. The guard SHALL NOT depend on git history.
 
 #### Scenario: Incomplete earlier publish is completed
 
@@ -113,7 +125,7 @@ The workflow SHALL log in to Docker Hub using `docker/login-action@v3` with the 
 
 ### Requirement: Aggregated monorepo release record listing every app version
 
-When `create_github_release` is ticked and every selected app pushed successfully, the workflow SHALL create the Git tag `ascend-ai_<stack_version>` and a GitHub Release (via `softprops/action-gh-release@v2`) whose body lists the current changelog version of all six apps, marking which were released in this run, together with `generate_release_notes: true` PR notes. The release SHALL NOT be a draft or a prerelease. The `prepare` job SHALL reject a `stack_version` whose `ascend-ai_<stack_version>` tag already exists, before any build.
+When `create_github_release` is ticked and every selected app pushed successfully, the workflow SHALL create the Git tag `ascend-ai_<stack_version>` and a GitHub Release (via `softprops/action-gh-release@v2`) whose body lists the current changelog version of all six apps, marking which were released in this run, together with `generate_release_notes: true` PR notes. The release SHALL NOT be a draft or a prerelease.
 
 #### Scenario: Release notes list all app versions
 
@@ -121,6 +133,10 @@ When `create_github_release` is ticked and every selected app pushed successfull
 - **THEN** a GitHub Release tagged `ascend-ai_1.1.1` is created
 - **AND** its body lists all six apps with their current versions, marking `ascend-agent` and `ascend-audio-scribe` as released
 - **AND** the release is not a draft
+
+### Requirement: A stack version whose tag exists is rejected before any build
+
+The `prepare` job SHALL reject a `stack_version` whose `ascend-ai_<stack_version>` tag already exists, before any build.
 
 #### Scenario: Reusing a stack version is rejected
 

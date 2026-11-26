@@ -17,7 +17,7 @@ The four Python services SHALL run on one version of each web and MCP framework 
 
 ### Requirement: The MCP endpoint serves session-based clients
 
-Every Python service's MCP endpoint SHALL accept the session-based `initialize` handshake for the protocol versions 2025-06-18 and 2025-11-25, SHALL answer it with the negotiated protocol version, and SHALL serve `tools/list` and `tools/call` after it. This is the protocol the agent's MCP client speaks. The endpoint SHALL run in FastMCP's stateless HTTP mode, so it SHALL answer the handshake with no `mcp-session-id` response header and any container of the service SHALL serve any later request. No tool SHALL rely on a message the server sends to the client between requests.
+Every Python service's MCP endpoint SHALL accept the session-based `initialize` handshake for the protocol versions 2025-06-18 and 2025-11-25, SHALL answer it with the negotiated protocol version, and SHALL serve `tools/list` and `tools/call` after it. This is the protocol the agent's MCP client speaks.
 
 #### Scenario: The agent lists the tools of a service
 
@@ -25,15 +25,19 @@ Every Python service's MCP endpoint SHALL accept the session-based `initialize` 
 - **THEN** the handshake succeeds with no `mcp-session-id` header
 - **AND** the client lists the same tool names the service listed before the upgrade
 
-#### Scenario: A later request reaches another container
-
-- **WHEN** a client completes the handshake with one container of a service and sends `tools/call` to another container of the same service
-- **THEN** the tool result has the same content as when both requests reach one container
-
 #### Scenario: A 2025-06-18 client calls a tool
 
 - **WHEN** a client sends `initialize` with protocol version 2025-06-18, then `notifications/initialized`, then `tools/call`
 - **THEN** the tool result has the same content and the same structured content as before the upgrade
+
+### Requirement: The MCP endpoint is stateless, so any container serves any request
+
+The endpoint SHALL run in FastMCP's stateless HTTP mode, so it SHALL answer the handshake with no `mcp-session-id` response header and any container of the service SHALL serve any later request. No tool SHALL rely on a message the server sends to the client between requests.
+
+#### Scenario: A later request reaches another container
+
+- **WHEN** a client completes the handshake with one container of a service and sends `tools/call` to another container of the same service
+- **THEN** the tool result has the same content as when both requests reach one container
 
 ### Requirement: The MCP endpoint serves sessionless clients
 
@@ -88,17 +92,12 @@ The MCP endpoint SHALL refuse a request whose body is larger than 4 MiB with HTT
 
 ### Requirement: The MCP endpoint accepts only allowed Host headers and no Origin
 
-Every Python service's MCP endpoint SHALL check the `Host` and `Origin` headers of every request before it parses the body or creates a session. It SHALL serve a request whose `Host` names a host on the service's `MCP_ALLOWED_HOST_HEADERS` setting and that carries no `Origin` header, and SHALL refuse every other request with a 4xx status. The default of `MCP_ALLOWED_HOST_HEADERS` SHALL be the service's compose service name, `localhost` and `127.0.0.1`. The setting SHALL be read by the shared library, and an empty value SHALL stop start-up with an error that names it. The check SHALL apply to the MCP endpoint only, never to a REST route.
+Every Python service's MCP endpoint SHALL check the `Host` and `Origin` headers of every request before it parses the body or creates a session. It SHALL serve a request whose `Host` names a host on the service's `MCP_ALLOWED_HOST_HEADERS` setting and that carries no `Origin` header, and SHALL refuse every other request with a 4xx status.
 
 #### Scenario: The agent container calls a tool
 
 - **WHEN** a client sends `initialize` and then a tool call to ascend-ocr with `Host: ascend-ocr:7022` and no `Origin` header, with the default setting
 - **THEN** the handshake succeeds and the tool call is served
-
-#### Scenario: A call on the host by localhost
-
-- **WHEN** a client on the host sends `initialize` to `http://localhost:7022/mcp` with the default setting
-- **THEN** the handshake succeeds
 
 #### Scenario: A host name that is not allowed
 
@@ -110,6 +109,15 @@ Every Python service's MCP endpoint SHALL check the `Host` and `Origin` headers 
 
 - **WHEN** a client sends `initialize` with an allowed `Host` and `Origin: https://attacker.example`
 - **THEN** the answer has a 4xx status and no session is created
+
+### Requirement: The allowed Host headers are one shared setting for the MCP endpoint only
+
+The default of `MCP_ALLOWED_HOST_HEADERS` SHALL be the service's compose service name, `localhost` and `127.0.0.1`. The setting SHALL be read by the shared library, and an empty value SHALL stop start-up with an error that names it. The check SHALL apply to the MCP endpoint only, never to a REST route.
+
+#### Scenario: A call on the host by localhost
+
+- **WHEN** a client on the host sends `initialize` to `http://localhost:7022/mcp` with the default setting
+- **THEN** the handshake succeeds
 
 #### Scenario: A deployment adds its own host name
 

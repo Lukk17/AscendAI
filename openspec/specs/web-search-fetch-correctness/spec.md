@@ -8,19 +8,21 @@ Defines the correctness and safety rules the fetch path holds to regardless of w
 
 ### Requirement: SSRF guard re-validated on every redirect hop
 
-The SSRF safety check SHALL be enforced at the transport layer, not only at the API edge. The in-process fetch
-tiers SHALL NOT follow redirects blindly: automatic redirect following is disabled and each redirect `Location`
-SHALL be re-validated with the same private, loopback, link-local and metadata-IP rules before that hop is
-fetched, up to a bounded hop count. The re-validation SHALL happen before each hop is fetched rather than by
-inspecting a response history afterwards, because the tier follows the chain itself, one request at a time, and no
-history of hops it did not follow exists to inspect. A `Location` that is a relative reference, whether
-root-relative, path-relative or protocol-relative, SHALL first be resolved against the URL of the hop that
-returned it, as RFC 9110 section 10.2.2 requires, and the resolved absolute URL SHALL then face exactly the same
-validation a `Location` that was absolute to begin with faces. The browser tiers, `4-playwright_stealth`,
-`4a-patchright`, `4b-camoufox`, `5-crawlee_adaptive` and `6-novnc`, do not follow redirects in this process. They
-SHALL pass every request their browser makes, every redirect hop included, through the shared browser URI guard of
-`web-search-tier-ladder` before the browser connects to it, and the Crawlee tier SHALL also validate its seed URL
-before the crawler runs.
+The SSRF safety check SHALL be enforced at the transport layer, not only at the API edge. The in-process fetch tiers
+SHALL NOT follow redirects blindly: automatic redirect following is disabled and each redirect `Location` SHALL be
+re-validated with the same private, loopback, link-local and metadata-IP rules before that hop is fetched, up to a
+bounded hop count.
+
+#### Scenario: Redirect chain longer than the hop bound
+
+- **WHEN** a URL redirects more times than the configured hop bound
+- **THEN** following stops at the bound rather than continuing indefinitely
+
+### Requirement: Each redirect hop is checked before it is fetched
+
+The re-validation SHALL happen before each hop is fetched rather than by inspecting a response history afterwards,
+because the tier follows the chain itself, one request at a time, and no history of hops it did not follow exists to
+inspect.
 
 #### Scenario: Redirect to an internal address
 
@@ -28,10 +30,11 @@ before the crawler runs.
 - **THEN** the redirect is rejected and the read fails with an unsafe-URL outcome
 - **AND** the internal address is never fetched
 
-#### Scenario: Redirect chain longer than the hop bound
+### Requirement: A relative `Location` is resolved against its hop, then checked like an absolute one
 
-- **WHEN** a URL redirects more times than the configured hop bound
-- **THEN** following stops at the bound rather than continuing indefinitely
+A `Location` that is a relative reference, whether root-relative, path-relative or protocol-relative, SHALL first be
+resolved against the URL of the hop that returned it, as RFC 9110 section 10.2.2 requires, and the resolved absolute URL
+SHALL then face exactly the same validation a `Location` that was absolute to begin with faces.
 
 #### Scenario: Relative redirect to a safe public URL
 
@@ -51,6 +54,13 @@ before the crawler runs.
 - **THEN** the hop is refused and no request is issued for it
 - **AND** the read returns no content
 
+### Requirement: Browser tiers pass every request through the shared browser URI guard
+
+The browser tiers, `4-playwright_stealth`, `4a-patchright`, `4b-camoufox`, `5-crawlee_adaptive` and `6-novnc`, do not
+follow redirects in this process. They SHALL pass every request their browser makes, every redirect hop included,
+through the shared browser URI guard of `web-search-tier-ladder` before the browser connects to it, and the Crawlee tier
+SHALL also validate its seed URL before the crawler runs.
+
 #### Scenario: Browser tier dispatch
 
 - **WHEN** a read is dispatched to a browser tier
@@ -59,13 +69,17 @@ before the crawler runs.
 
 ### Requirement: Challenge and login detection regardless of page size
 
-Challenge, block and login detection SHALL NOT be skipped based on response size. A page larger than the size threshold SHALL still be scanned: detection reads a bounded prefix of the response rather than abandoning the scan, so a large page can never fail open into being treated as clean content. The prefix length SHALL be a named configuration setting. The wall decision SHALL be the scored verdict of `ChallengeDetector.assess`, which reads the status code, the response headers and the cookie names when the tier has them, plus the bounded prefix, so a wall whose text is in a language the phrase list does not know is still detected through its language-independent signals.
+Challenge, block and login detection SHALL NOT be skipped based on response size. A page larger than the size threshold SHALL still be scanned: detection reads a bounded prefix of the response rather than abandoning the scan, so a large page can never fail open into being treated as clean content. The prefix length SHALL be a named configuration setting.
 
 #### Scenario: Large challenge page
 
 - **WHEN** a Cloudflare interstitial or login page larger than the configured prefix is returned
 - **THEN** detection scans the bounded prefix and still identifies it as a challenge or login page
 - **AND** the orchestrator escalates or signals login rather than accepting it as content
+
+### Requirement: The wall decision is the scored verdict of `ChallengeDetector.assess`
+
+The wall decision SHALL be the scored verdict of `ChallengeDetector.assess`, which reads the status code, the response headers and the cookie names when the tier has them, plus the bounded prefix, so a wall whose text is in a language the phrase list does not know is still detected through its language-independent signals.
 
 #### Scenario: Wall in a language with no captured phrase
 
@@ -128,15 +142,6 @@ One resolution SHALL both check every returned address against the private, loop
 reserved rules and supply those addresses to the transport, so no second resolution stands between the check and
 the connection. A host that resolves to no public address SHALL NOT be connected to at all.
 
-A URL whose host is already an IP literal SHALL be checked against the same address rules, and SHALL carry no pin,
-because there is no name there for a second resolution to answer differently.
-
-This applies to the initial URL and to every redirect hop the in-process tier follows. It applies to the browser
-tiers too, `4-playwright_stealth`, `4a-patchright`, `4b-camoufox`, `5-crawlee_adaptive` and `6-novnc`, and to the
-screenshot capture: every request the browser guard allows SHALL be sent through the same pinned fetch the in-process
-tier uses and answered to the browser with `route.fulfill`, so the browser never resolves the name of a routed
-request. Owner decision, security fix 19 of 2026-11-07.
-
 #### Scenario: The name answers differently after it has been validated
 
 - **WHEN** a host resolves to a public address at validation time and to a private, loopback or metadata address by
@@ -151,10 +156,30 @@ request. Owner decision, security fix 19 of 2026-11-07.
 - **THEN** no request is issued for that host
 - **AND** the fetch returns no content
 
+#### Scenario: A host with several public addresses
+
+- **WHEN** a host resolves to more than one address and all of them are public
+- **THEN** every one of them is offered to the transport as a permitted connection target
+
+### Requirement: An IP literal is checked without a pin, and every redirect hop is pinned
+
+A URL whose host is already an IP literal SHALL be checked against the same address rules, and SHALL carry no pin,
+because there is no name there for a second resolution to answer differently.
+
+This applies to the initial URL and to every redirect hop the in-process tier follows.
+
 #### Scenario: A redirect hop is pinned too
 
 - **WHEN** an in-process fetch follows a redirect to a second host
 - **THEN** that host is resolved and validated once, and the hop connects to an address from that same resolution
+
+### Requirement: Browser tiers and the screenshot capture use the same pinned fetch
+
+The rule that the validated address is the address connected to applies to the browser tiers too,
+`4-playwright_stealth`, `4a-patchright`, `4b-camoufox`, `5-crawlee_adaptive` and `6-novnc`, and to the screenshot
+capture: every request the browser guard allows SHALL be sent through the same pinned fetch the in-process tier uses and
+answered to the browser with `route.fulfill`, so the browser never resolves the name of a routed request. Owner
+decision, security fix 19 of 2026-11-07.
 
 #### Scenario: A browser tier reads the validated address after the name is rebound
 
@@ -162,8 +187,3 @@ request. Owner decision, security fix 19 of 2026-11-07.
   address by the time a connection would be made
 - **THEN** the page and its subresources are read from the validated address
 - **AND** the loopback address is never connected to
-
-#### Scenario: A host with several public addresses
-
-- **WHEN** a host resolves to more than one address and all of them are public
-- **THEN** every one of them is offered to the transport as a permitted connection target

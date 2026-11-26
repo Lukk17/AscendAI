@@ -147,16 +147,25 @@ because parsing failed.
 ### Requirement: Every tier and the monitor use the same verdict
 
 Every fetch tier and the human-intervention monitor SHALL obtain their decision about a page from the same scoring
-function, passing the response status, the response headers and the cookie names each has available. A tier that
-has headers SHALL pass them. A browser tier SHALL pass the status and headers of the latest main-frame document
-response it received for the page, not those of the first one, so a challenge that clears itself and navigates to the
-real page is judged by the response that served the real page. The orchestrator's second look at a tier's output SHALL
-use the same function with the markup alone.
+function, passing the response status, the response headers and the cookie names each has available. A tier that has
+headers SHALL pass them.
 
 #### Scenario: A header-only wall at the first tier
 
 - **WHEN** the first tier receives a 403 whose only wall evidence is a definitive challenge header
 - **THEN** that tier escalates rather than returning the body
+
+#### Scenario: The monitor and the reader agree
+
+- **WHEN** the human-intervention monitor judges a rendered page cleared
+- **THEN** the orchestrator, given the same markup, judges it content
+
+### Requirement: Browser tiers pass the latest main-frame response, and the orchestrator reuses the function
+
+A browser tier SHALL pass the status and headers of the latest main-frame document response it received for the page,
+not those of the first one, so a challenge that clears itself and navigates to the real page is judged by the response
+that served the real page. The orchestrator's second look at a tier's output SHALL use the same function with the markup
+alone.
 
 #### Scenario: A challenge that clears itself in the browser
 
@@ -169,11 +178,6 @@ use the same function with the markup alone.
 
 - **WHEN** a browser tier's latest main-frame response is still the 403 challenge page when the tier judges the page
 - **THEN** the verdict uses that 403 response and the tier escalates
-
-#### Scenario: The monitor and the reader agree
-
-- **WHEN** the human-intervention monitor judges a rendered page cleared
-- **THEN** the orchestrator, given the same markup, judges it content
 
 ### Requirement: The verdict carries its evidence
 

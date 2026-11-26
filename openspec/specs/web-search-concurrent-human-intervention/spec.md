@@ -68,11 +68,9 @@ port that no other launch can be using. The debugging port SHALL NOT be reachabl
 
 The flow identity SHALL be the registrable domain and the profile, which is the same pair the stored session record is
 keyed by. When a request requires intervention for a domain and profile that already has a flow in progress, on the
-container that received the request or on any other container of the deployment, the service SHALL return that
-flow's details rather than opening a second window and rather than refusing the request. The response SHALL indicate
-that an existing flow was joined. Every answer about a flow SHALL give the NoVNC address of the container that owns its
-window, built when `NOVNC_PUBLIC_URL` is set from that one shared base address and the host name of the owning
-container as `<NOVNC_PUBLIC_URL>/novnc/<hostname>/vnc.html`, and never the address of the container that answers.
+container that received the request or on any other container of the deployment, the service SHALL return that flow's
+details rather than opening a second window and rather than refusing the request. The response SHALL indicate that an
+existing flow was joined.
 
 #### Scenario: Two callers want the same site
 
@@ -94,12 +92,6 @@ container as `<NOVNC_PUBLIC_URL>/novnc/<hostname>/vnc.html`, and never the addre
 - **AND** the response indicates the flow was joined
 - **AND** no window, browser or monitor is created on the second container
 
-#### Scenario: A join on another container gives the owner's address
-
-- **WHEN** two containers share the `NOVNC_PUBLIC_URL` `https://gateway.example`, a flow is in progress on the container with the host name `web-a`, and a request for the same domain and profile reaches the container with the host name `web-b`
-- **THEN** the 428 the second container answers carries a `vnc_url` that starts with `https://gateway.example/novnc/web-a/vnc.html`
-- **AND** the listing read through the second container gives the same `vnc_url` for that flow
-
 #### Scenario: Two containers at the same moment
 
 - **WHEN** two containers receive a request for the same domain and profile at the same moment and neither has a flow
@@ -113,13 +105,38 @@ container as `<NOVNC_PUBLIC_URL>/novnc/<hostname>/vnc.html`, and never the addre
 - **THEN** a separate flow is opened with its own window and its own session key
 - **AND** it counts against the configured maximum
 
+### Requirement: Every answer about a flow gives the NoVNC address of the owning container
+
+Every answer about a flow SHALL give the NoVNC address of the container that owns its window, built when
+`NOVNC_PUBLIC_URL` is set from that one shared base address and the host name of the owning container as
+`<NOVNC_PUBLIC_URL>/novnc/<hostname>/vnc.html`, and never the address of the container that answers.
+
+#### Scenario: A join on another container gives the owner's address
+
+- **WHEN** two containers share the `NOVNC_PUBLIC_URL` `https://gateway.example`, a flow is in progress on the container with the host name `web-a`, and a request for the same domain and profile reaches the container with the host name `web-b`
+- **THEN** the 428 the second container answers carries a `vnc_url` that starts with `https://gateway.example/novnc/web-a/vnc.html`
+- **AND** the listing read through the second container gives the same `vnc_url` for that flow
+
 ### Requirement: Refusal happens only when the maximum is reached
 
-The service SHALL refuse an intervention request with HTTP 409 and the busy code `novnc_busy` (an RFC 7807 problem
-body on HTTP, the busy status object on the tool surface) only when every one of the configured maximum flows is in
-progress on the container that received the request. No other condition SHALL produce that refusal. The refusal SHALL
-carry a retry hint, the number of flows in progress on that container, the configured maximum, and a description of
-each of those flows in the same flow shape the listing uses.
+The service SHALL refuse an intervention request with HTTP 409 and the busy code `novnc_busy` (an RFC 7807 problem body
+on HTTP, the busy status object on the tool surface) only when every one of the configured maximum flows is in progress
+on the container that received the request. No other condition SHALL produce that refusal.
+
+#### Scenario: A duplicate is never refused
+
+- **WHEN** a request requires intervention for a domain and profile that already has a flow in progress
+- **THEN** it is not refused with the busy code, whatever the number of flows in progress
+
+#### Scenario: A slot freed by a completed flow is reusable
+
+- **WHEN** a flow ends and a further request requiring intervention arrives
+- **THEN** it is given a flow rather than refused
+
+### Requirement: The busy refusal carries a retry hint and the flows in progress
+
+The refusal SHALL carry a retry hint, the number of flows in progress on that container, the configured maximum, and a
+description of each of those flows in the same flow shape the listing uses.
 
 #### Scenario: Refused at the maximum
 
@@ -133,16 +150,6 @@ each of those flows in the same flow shape the listing uses.
 - **WHEN** four flows are in progress under a configured maximum of four and a read under a fifth profile of the same site requires intervention over HTTP
 - **THEN** the response is HTTP 409 with media type `application/problem+json`, `code` `novnc_busy`, `type` `https://ascend.ai/errors/novnc-busy` and a `traceId` of 32 lower case hex characters
 - **AND** it carries a `Retry-After` header, `active_flows` 4, `max_concurrent_flows` 4 and four entries in `flows`
-
-#### Scenario: A duplicate is never refused
-
-- **WHEN** a request requires intervention for a domain and profile that already has a flow in progress
-- **THEN** it is not refused with the busy code, whatever the number of flows in progress
-
-#### Scenario: A slot freed by a completed flow is reusable
-
-- **WHEN** a flow ends and a further request requiring intervention arrives
-- **THEN** it is given a flow rather than refused
 
 ### Requirement: A flow's failure is contained within that flow
 
@@ -170,15 +177,9 @@ teardown SHALL NOT remove any stored session.
 
 ### Requirement: A flow that stops without releasing is reclaimed, window included
 
-Each flow SHALL carry a lease running from its own start, of the intervention timeout plus a grace that a setting
-gives. When a
-flow's lease expires, the service SHALL cancel that flow, which SHALL close its browser and remove its window from the
-display, and SHALL free its slot. Each container SHALL attempt reclamation of its own flows on an interval that a
-setting gives, so a
-dead flow is reclaimed without a further request. Reclamation SHALL be bounded: a flow that does not finish within a
-cancellation grace that a setting gives SHALL have its slot freed regardless, and the fact recorded. The shared record of a flow
-SHALL expire with its lease, so the flow of a container that stopped without a shutdown is not joined after its lease
-ends.
+Each flow SHALL carry a lease running from its own start, of the intervention timeout plus a grace that a setting gives.
+When a flow's lease expires, the service SHALL cancel that flow, which SHALL close its browser and remove its window
+from the display, and SHALL free its slot.
 
 #### Scenario: A wedged flow is reclaimed
 
@@ -186,22 +187,33 @@ ends.
 - **THEN** that flow is cancelled, its browser closed and its slot freed
 - **AND** no other flow is cancelled
 
+### Requirement: Each container reclaims its own flows on an interval, within a bounded grace
+
+Each container SHALL attempt reclamation of its own flows on an interval that a setting gives, so a dead flow is
+reclaimed without a further request. Reclamation SHALL be bounded: a flow that does not finish within a cancellation
+grace that a setting gives SHALL have its slot freed regardless, and the fact recorded.
+
 #### Scenario: Reclamation without a new request
 
 - **WHEN** a flow's lease expires and no further request arrives
 - **THEN** the flow is still reclaimed within the sweep interval
-
-#### Scenario: A container stops without a shutdown
-
-- **WHEN** a container stops while it runs a flow and does not run its shutdown
-- **THEN** after the flow's lease no request on any other container joins that flow
-- **AND** a new request for that site and profile opens a new flow
 
 #### Scenario: A browser that will not close
 
 - **WHEN** a cancelled flow does not finish within the cancellation grace
 - **THEN** its slot is freed regardless
 - **AND** the unfinished teardown is recorded
+
+### Requirement: The shared record of a flow expires with its lease
+
+The shared record of a flow SHALL expire with its lease, so the flow of a container that stopped without a shutdown is
+not joined after its lease ends.
+
+#### Scenario: A container stops without a shutdown
+
+- **WHEN** a container stops while it runs a flow and does not run its shutdown
+- **THEN** after the flow's lease no request on any other container joins that flow
+- **AND** a new request for that site and profile opens a new flow
 
 ### Requirement: An open window can be closed by its flow_id
 

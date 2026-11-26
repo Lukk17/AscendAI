@@ -8,7 +8,7 @@ Defines how ascend-web-hunter presents itself to a target site's anti-bot defenc
 
 ### Requirement: Coherent browser fingerprint across tiers
 
-Every browser-based tier (Playwright, Patchright, Camoufox, Crawlee, NoVNC) SHALL be configured from a single internally consistent fingerprint set - user agent, locale, timezone, geolocation, and viewport chosen as one coherent group. The group SHALL match the tier's browser family: Chromium tiers use a Chromium group and Camoufox uses a Firefox group. Mismatched combinations (e.g. `en-US` locale with `UTC` timezone, a New York timezone with San Francisco coordinates, or a Chromium user agent in Firefox) SHALL NOT be used.
+Every browser-based tier (Playwright, Patchright, Camoufox, Crawlee, NoVNC) SHALL be configured from a single internally consistent fingerprint set - user agent, locale, timezone, geolocation, and viewport chosen as one coherent group. The group SHALL match the tier's browser family: Chromium tiers use a Chromium group and Camoufox uses a Firefox group.
 
 #### Scenario: Browser context uses a consistent fingerprint
 
@@ -20,6 +20,10 @@ Every browser-based tier (Playwright, Patchright, Camoufox, Crawlee, NoVNC) SHAL
 
 - **WHEN** a browser tier replays a stored session that recorded its own user agent
 - **THEN** that recorded user agent is used instead of the fingerprint's default, so the replayed session stays coherent with the identity that earned it
+
+### Requirement: Mismatched fingerprint combinations are never used
+
+Mismatched combinations (e.g. `en-US` locale with `UTC` timezone, a New York timezone with San Francisco coordinates, or a Chromium user agent in Firefox) SHALL NOT be used.
 
 #### Scenario: Camoufox never carries a Chromium identity
 

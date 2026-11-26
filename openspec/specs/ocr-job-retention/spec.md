@@ -10,10 +10,8 @@ in the platform's object storage forever.
 ### Requirement: A completed result is kept for a bounded window and then removed by the service
 
 The service SHALL keep a completed result, both the record and the stored object it points at, for a configurable
-retention window measured from the moment the work finished, and SHALL remove both once that window has passed,
-without an operator or a caller having to ask. The default window SHALL be long enough that a caller whose polling
-stopped can restart it and still collect the result, and the documentation SHALL state what the window costs, which
-is that a document's extracted text remains in the platform's object storage for that long.
+retention window measured from the moment the work finished, and SHALL remove both once that window has passed, without
+an operator or a caller having to ask.
 
 #### Scenario: Result inside the retention window
 
@@ -38,6 +36,18 @@ is that a document's extracted text remains in the platform's object storage for
 - **THEN** the stored object is deleted before the record that names it
 - **AND** a failure part-way through leaves a record pointing at nothing rather than an object nothing points at
 
+### Requirement: The default retention window lets a stopped caller still collect its result
+
+The default window SHALL be long enough that a caller whose polling stopped can restart it and still collect the result,
+and the documentation SHALL state what the window costs, which is that a document's extracted text remains in the
+platform's object storage for that long.
+
+#### Scenario: A caller resumes polling inside the default window
+
+- **WHEN** a caller's polling stopped and it restarts before the default retention window has passed
+- **THEN** it still collects the result
+- **AND** the documentation states that the document's extracted text stays in the platform's object storage for that long
+
 ### Requirement: A caller can remove its own result immediately
 
 A caller holding an identifier SHALL be able to remove the work, its record and its stored object at any time,
@@ -58,10 +68,7 @@ so a caller that no longer needs it SHALL NOT have to leave it in the platform's
 ### Requirement: Retained work is bounded in count as well as in time
 
 The number of finished records the service retains SHALL be bounded by a configurable limit, and when that limit is
-reached the oldest finished record and its stored object SHALL be removed first. The default limit SHALL be at least
-as large as the number of results the service can produce inside one retention window, so that the time bound is
-what ordinarily removes a result and the count bound is a backstop against a defect rather than an eviction policy
-callers meet. The documentation SHALL state which of the two bounds a given configuration expects to bind.
+reached the oldest finished record and its stored object SHALL be removed first.
 
 #### Scenario: More finished work than the limit
 
@@ -74,6 +81,13 @@ callers meet. The documentation SHALL state which of the two bounds a given conf
 - **WHEN** the count limit is reached while other work is waiting or running
 - **THEN** only finished records are removed
 - **AND** no waiting or running work is lost
+
+### Requirement: The default count limit is a backstop behind the time bound
+
+The default limit SHALL be at least as large as the number of results the service can produce inside one retention
+window, so that the time bound is what ordinarily removes a result and the count bound is a backstop against a defect
+rather than an eviction policy callers meet. The documentation SHALL state which of the two bounds a given configuration
+expects to bind.
 
 #### Scenario: A caller working at full speed does not evict itself
 
@@ -130,11 +144,10 @@ is what brought the service down. A caller SHALL NOT be left polling work that n
 
 ### Requirement: A result that cannot be stored fails the work with a reason that says so
 
-Where the service cannot write a finished result to the object store, it SHALL retry a bounded number of times and
-then finish the work unsuccessfully with a distinct reason naming the result store as the cause. That reason SHALL
-be distinguishable from the reason given for a document the service could not read, so that a caller knows
-resubmitting the same document is worthwhile. The service SHALL keep accepting, reading and recording work while the
-object store is unavailable, because the record of what happened does not depend on it.
+Where the service cannot write a finished result to the object store, it SHALL retry a bounded number of times and then
+finish the work unsuccessfully with a distinct reason naming the result store as the cause. That reason SHALL be
+distinguishable from the reason given for a document the service could not read, so that a caller knows resubmitting the
+same document is worthwhile.
 
 #### Scenario: A transient store failure
 
@@ -149,6 +162,11 @@ object store is unavailable, because the record of what happened does not depend
 - **AND** the reason is distinguishable from the code used for a document that could not be read
 - **AND** no successful state is ever reported for that work
 
+### Requirement: The service keeps taking work while the object store is unavailable
+
+The service SHALL keep accepting, reading and recording work while the object store is unavailable, because the record
+of what happened does not depend on it.
+
 #### Scenario: The service keeps working without the store
 
 - **WHEN** the object store is unreachable and a document is submitted
@@ -157,18 +175,9 @@ object store is unavailable, because the record of what happened does not depend
 
 ### Requirement: Work that outlives its maximum lifetime is failed
 
-Work SHALL NOT remain waiting or running beyond a maximum lifetime derived from the queue's page bound plus the
-page ceiling, multiplied by the per-page allowance of the slowest engine any accepted language can load, which is
-the longest any document could legitimately wait and
-then be read for. Work that reaches that lifetime without becoming terminal SHALL be finished unsuccessfully with a
-distinct reason that says the lifetime was exceeded, and its submitted bytes SHALL be removed. Without this, a
-record wedged by a defect nothing else catches is polled forever by a caller that is never told anything.
-
-#### Scenario: A record wedged beyond its lifetime
-
-- **WHEN** a record has been waiting or running for longer than the maximum lifetime
-- **THEN** the service finishes it unsuccessfully with the lifetime-exceeded reason
-- **AND** the bytes it was holding are removed
+Work SHALL NOT remain waiting or running beyond a maximum lifetime derived from the queue's page bound plus the page
+ceiling, multiplied by the per-page allowance of the slowest engine any accepted language can load, which is the longest
+any document could legitimately wait and then be read for.
 
 #### Scenario: The lifetime is derived, not configured
 
@@ -180,6 +189,18 @@ record wedged by a defect nothing else catches is polled forever by a caller tha
 
 - **WHEN** a document at the page ceiling waits behind a full queue and is then read to completion
 - **THEN** it is never failed for the lifetime, because its wait plus its reading is within it
+
+### Requirement: Work that reaches its maximum lifetime fails with its own reason
+
+Work that reaches that lifetime without becoming terminal SHALL be finished unsuccessfully with a distinct reason that
+says the lifetime was exceeded, and its submitted bytes SHALL be removed. Without this, a record wedged by a defect
+nothing else catches is polled forever by a caller that is never told anything.
+
+#### Scenario: A record wedged beyond its lifetime
+
+- **WHEN** a record has been waiting or running for longer than the maximum lifetime
+- **THEN** the service finishes it unsuccessfully with the lifetime-exceeded reason
+- **AND** the bytes it was holding are removed
 
 ### Requirement: A submission's bytes live only as long as its work, and results live where nothing else writes
 

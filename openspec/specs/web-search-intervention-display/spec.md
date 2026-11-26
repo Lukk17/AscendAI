@@ -9,10 +9,19 @@ in any order, and know which window belongs to which site.
 ### Requirement: Every flow's window is placed deterministically and stays fully on screen
 
 Each flow SHALL be assigned a slot on the display of the container that runs it, and each slot SHALL map to a fixed
-window position and size derived from the display size and one window size that is the same for every slot. The
-display size, the window size and the offset between windows SHALL each be a setting with a default. The display size
-SHALL have one source, which both the display server and the service read. Two flows in progress at the same time on one container
-SHALL NOT be assigned the same slot or the same position. Every window SHALL be placed fully within the display, at any configured maximum, however large.
+window position and size derived from the display size and one window size that is the same for every slot. The display
+size, the window size and the offset between windows SHALL each be a setting with a default. The display size SHALL have
+one source, which both the display server and the service read.
+
+#### Scenario: A freed slot is reused at its own position
+
+- **WHEN** a flow ends and a new flow takes its slot
+- **THEN** the new window appears at that slot's position
+
+### Requirement: Windows never share a slot and always fit on the display
+
+Two flows in progress at the same time on one container SHALL NOT be assigned the same slot or the same position. Every
+window SHALL be placed fully within the display, at any configured maximum, however large.
 
 #### Scenario: Two flows, two positions
 
@@ -24,11 +33,6 @@ SHALL NOT be assigned the same slot or the same position. Every window SHALL be 
 
 - **WHEN** the configured maximum is raised well beyond what the display fits side by side
 - **THEN** every slot's window is still placed fully within the display
-
-#### Scenario: A freed slot is reused at its own position
-
-- **WHEN** a flow ends and a new flow takes its slot
-- **THEN** the new window appears at that slot's position
 
 ### Requirement: Every open window stays reachable by the human
 
@@ -53,15 +57,7 @@ remains large enough to complete a challenge whatever else is open.
 The human-intervention response SHALL carry a flow identifier, the slot the flow was given, and the window's position
 and size, alongside the fields it already carries. On HTTP those are the RFC 7807 problem body of
 `add-ascend-python-common` (code `human_intervention_required`, its detail, and the intervention type and intervention
-address as extension members), and the new fields SHALL be further extension members. On the tool surface those are
-the status, intervention type, intervention address and message of the status object. Existing fields SHALL keep
-their names, their types and their meanings.
-
-#### Scenario: The intervention response identifies the window
-
-- **WHEN** a request receives the human-intervention response
-- **THEN** it carries a flow identifier, a slot and the window's position and size
-- **AND** the fields it already carried are unchanged from before
+address as extension members), and the new fields SHALL be further extension members.
 
 #### Scenario: Two concurrent responses are distinguishable
 
@@ -74,31 +70,30 @@ their names, their types and their meanings.
 - **THEN** the response is HTTP 428 with media type `application/problem+json`, `code` `human_intervention_required`, a non-empty `vnc_url` and a `traceId` of 32 lower case hex characters
 - **AND** its extension members carry `flow_id`, `joined` and a `window` with a slot, a position and a size inside the display
 
+### Requirement: Existing fields keep their names, types and meanings
+
+On the tool surface the fields the human-intervention response already carries are the status, intervention type,
+intervention address and message of the status object. Existing fields SHALL keep their names, their types and their
+meanings.
+
+#### Scenario: The intervention response identifies the window
+
+- **WHEN** a request receives the human-intervention response
+- **THEN** it carries a flow identifier, a slot and the window's position and size
+- **AND** the fields it already carried are unchanged from before
+
 ### Requirement: The flows in progress can be listed
 
-The service SHALL expose, over both its HTTP and its tool surface, a read-only listing of the flows in progress on
-every container of the deployment. Each entry SHALL identify the flow, the target, the domain, the profile, the
-intervention type, the window with its slot, the intervention address, how long the flow has been running and how long
-remains on its lease, in the same flow shape the busy refusal uses. The listing SHALL state the number in progress
-under the field name `active_flows` and the configured maximum of each container under the field name
-`max_concurrent_flows`, the names the busy refusal uses. It SHALL NOT return cookies, stored session content or page
-content. The listing SHALL NOT be paginated, because it is bounded by the configured maximum, which it reports.
+The service SHALL expose, over both its HTTP and its tool surface, a read-only listing of the flows in progress on every
+container of the deployment. Each entry SHALL identify the flow, the target, the domain, the profile, the intervention
+type, the window with its slot, the intervention address, how long the flow has been running and how long remains on its
+lease, in the same flow shape the busy refusal uses.
 
 #### Scenario: Listing with flows in progress
 
 - **WHEN** flows are in progress and the listing is requested
 - **THEN** each flow appears once with its identifier, target, slot, window and remaining lease
 - **AND** the response states the number in progress and the configured maximum
-
-#### Scenario: Listing with nothing in progress
-
-- **WHEN** no flow is in progress and the listing is requested
-- **THEN** the response reports none in progress with an empty list
-
-#### Scenario: The listing carries no session content
-
-- **WHEN** a flow has already captured cookies and the listing is requested
-- **THEN** no cookie value and no stored session content appears in the response
 
 #### Scenario: Both surfaces agree
 
@@ -109,3 +104,20 @@ content. The listing SHALL NOT be paginated, because it is bounded by the config
 
 - **WHEN** a flow is in progress on one container and the listing is requested from another container
 - **THEN** the listing carries that flow with the intervention address of the container that runs it
+
+### Requirement: The listing reports its counts, is not paginated and holds no session content
+
+The listing SHALL state the number in progress under the field name `active_flows` and the configured maximum of each
+container under the field name `max_concurrent_flows`, the names the busy refusal uses. It SHALL NOT return cookies,
+stored session content or page content. The listing SHALL NOT be paginated, because it is bounded by the configured
+maximum, which it reports.
+
+#### Scenario: Listing with nothing in progress
+
+- **WHEN** no flow is in progress and the listing is requested
+- **THEN** the response reports none in progress with an empty list
+
+#### Scenario: The listing carries no session content
+
+- **WHEN** a flow has already captured cookies and the listing is requested
+- **THEN** no cookie value and no stored session content appears in the response

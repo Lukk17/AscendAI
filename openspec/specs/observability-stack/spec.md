@@ -1,7 +1,10 @@
 # observability-stack Specification
 
 ## Purpose
-TBD - created by archiving change add-observability. Update Purpose after archive.
+Defines the observability stack that runs in compose beside the AscendAI services: Prometheus for metrics, Loki for logs
+and Tempo for traces, both shipped through the OpenTelemetry collector, and Grafana with its provisioned dashboards. It
+also covers retention, the settings of these containers, the committed pricing rates, the program versions and the
+documentation of the stack.
 
 ## Requirements
 
@@ -28,7 +31,26 @@ TBD - created by archiving change add-observability. Update Purpose after archiv
 
 ### Requirement: Logs ship to Loki through the OpenTelemetry collector
 
-`compose.yaml` SHALL define a `loki` service and SHALL NOT define a `vector` service (owner answer 89.12 of 2026-10-08). The `otel-collector` service SHALL read the stdout and stderr of every running container of the six AscendAI application services (`ascend-agent`, `ascend-weather-mcp`, `ascend-memory`, `ascend-audio-scribe`, `ascend-web-hunter`, `ascend-ocr`) from their Docker `json-file` log files, through one `filelog` receiver with the `container` parser per container, started by `receiver_creator` from the `docker_observer` extension, and SHALL send them to Loki's OTLP endpoint through the `otlphttp` exporter. Loki SHALL keep `service` (the compose service name) and `source` (`docker`) as stream labels, and the body of each entry SHALL be the original log line. Every container of a service SHALL carry the same `service` label, and its container name SHALL be kept as structured metadata. The collector configuration SHALL document the move to another log backend with commented exporter stanzas.
+`compose.yaml` SHALL define a `loki` service and SHALL NOT define a `vector` service (owner answer 89.12 of 2026-10-08).
+
+#### Scenario: No Vector service
+
+- **WHEN** `docker compose config --services` is run
+- **THEN** the output holds `otel-collector` and `loki`
+- **AND** the output holds no `vector`
+
+### Requirement: The collector reads the log file of every application container
+
+The `otel-collector` service SHALL read the stdout and stderr of every running container of the six AscendAI application services (`ascend-agent`, `ascend-weather-mcp`, `ascend-memory`, `ascend-audio-scribe`, `ascend-web-hunter`, `ascend-ocr`) from their Docker `json-file` log files, through one `filelog` receiver with the `container` parser per container, started by `receiver_creator` from the `docker_observer` extension.
+
+#### Scenario: Every application container is read
+
+- **WHEN** a container of any of the six AscendAI application services is running
+- **THEN** the `otel-collector` reads its stdout and stderr from its Docker `json-file` log file
+
+### Requirement: Loki keeps the original line with the service and source labels
+
+The `otel-collector` service SHALL send the container logs it reads to Loki's OTLP endpoint through the `otlphttp` exporter. Loki SHALL keep `service` (the compose service name) and `source` (`docker`) as stream labels, and the body of each entry SHALL be the original log line. Every container of a service SHALL carry the same `service` label, and its container name SHALL be kept as structured metadata.
 
 #### Scenario: Log line reaches Loki within 5 seconds
 
@@ -37,17 +59,15 @@ TBD - created by archiving change add-observability. Update Purpose after archiv
 - **THEN** the line is returned once, with its text unchanged
 - **AND** the entry carries the label `source="docker"`
 
-#### Scenario: No Vector service
-
-- **WHEN** `docker compose config --services` is run
-- **THEN** the output holds `otel-collector` and `loki`
-- **AND** the output holds no `vector`
-
 #### Scenario: Two containers of one service share the service label
 
 - **WHEN** two running containers of the same compose service each write a log line
 - **THEN** both lines are returned by `{service="<that-service>"}`
 - **AND** their structured metadata holds two different container names
+
+### Requirement: The collector configuration documents another log backend
+
+The collector configuration SHALL document the move to another log backend with commented exporter stanzas.
 
 #### Scenario: Collector config documents migration exporters
 
@@ -56,7 +76,7 @@ TBD - created by archiving change add-observability. Update Purpose after archiv
 
 ### Requirement: Traces ship to Tempo via the OTel collector
 
-`compose.yaml` SHALL define an `otel-collector` service and a `tempo` service. The OTel collector SHALL accept OTLP receivers on gRPC `:4317` and HTTP `:4318`, batch and memory-limit-process spans, and export to Tempo via OTLP. ascend-agent and ascend-weather-mcp SHALL be configured with `management.otlp.tracing.endpoint=http://otel-collector:4318/v1/traces` and `management.tracing.sampling.probability=1.0` so Spring AI's auto-emitted spans land in Tempo. That is the Spring Boot 3.5.14 property name, which `upgrade-spring-boot-4` later renames in its D12, and the services SHALL NOT rely on `OTEL_EXPORTER_OTLP_ENDPOINT`. Python services SHALL be configured equivalently through their own OpenTelemetry FastAPI instrumentation, which exports OTLP gRPC to `http://otel-collector:4317` from `OTEL_EXPORTER_OTLP_ENDPOINT`.
+`compose.yaml` SHALL define an `otel-collector` service and a `tempo` service. The OTel collector SHALL accept OTLP receivers on gRPC `:4317` and HTTP `:4318`, batch and memory-limit-process spans, and export to Tempo via OTLP. ascend-agent and ascend-weather-mcp SHALL be configured with `management.otlp.tracing.endpoint=http://otel-collector:4318/v1/traces` and `management.tracing.sampling.probability=1.0` so Spring AI's auto-emitted spans land in Tempo.
 
 #### Scenario: A single chat turn produces a queryable trace
 
@@ -64,6 +84,16 @@ TBD - created by archiving change add-observability. Update Purpose after archiv
 - **AND** Tempo is queried via Grafana's Tempo datasource within 10 seconds
 - **THEN** a trace with `service.name=ascend-agent` exists for that request
 - **AND** the trace contains at least one Spring AI auto-emitted LLM-call span
+
+### Requirement: Java and Python services each read their own OTLP endpoint setting
+
+`management.otlp.tracing.endpoint` is the Spring Boot 3.5.14 property name, which `upgrade-spring-boot-4` later renames in its D12, and the services SHALL NOT rely on `OTEL_EXPORTER_OTLP_ENDPOINT`. Python services SHALL be configured equivalently through their own OpenTelemetry FastAPI instrumentation, which exports OTLP gRPC to `http://otel-collector:4317` from `OTEL_EXPORTER_OTLP_ENDPOINT`.
+
+#### Scenario: Each service family reads its own endpoint setting
+
+- **WHEN** the tracing configuration of the services is read
+- **THEN** ascend-agent and ascend-weather-mcp do not rely on `OTEL_EXPORTER_OTLP_ENDPOINT`
+- **AND** the Python services export OTLP gRPC to `http://otel-collector:4317` from `OTEL_EXPORTER_OTLP_ENDPOINT`
 
 ### Requirement: Grafana runs in docker-compose with provisioned datasources and six dashboards
 
@@ -110,13 +140,17 @@ The `prometheus`, `grafana`, `loki`, `otel-collector`, `tempo`, `postgres-export
 
 ### Requirement: Retention is bounded and configurable in .env
 
-Traces and logs SHALL be kept at least 3 months by default (owner decision 65.21 of 2026-10-04). The `loki` service SHALL set `limits_config.retention_period` from `LOKI_RETENTION_PERIOD` (default `2160h`) and the `tempo` service SHALL set `compactor.compaction.block_retention` from `TEMPO_BLOCK_RETENTION` (default `2160h`), both started with `-config.expand-env=true`. The `prometheus` service SHALL pass `--storage.tsdb.retention.time` from `PROMETHEUS_RETENTION_TIME` (default `72h`). All three variables SHALL be listed with their defaults in the configuration reference (owner rule 98 of 2026-10-08), and the root `.env.example` SHALL hold no line for them.
+Traces and logs SHALL be kept at least 3 months by default (owner decision 65.21 of 2026-10-04). The `loki` service SHALL set `limits_config.retention_period` from `LOKI_RETENTION_PERIOD` (default `2160h`) and the `tempo` service SHALL set `compactor.compaction.block_retention` from `TEMPO_BLOCK_RETENTION` (default `2160h`), both started with `-config.expand-env=true`.
 
 #### Scenario: Default retention
 
 - **WHEN** the stack starts with none of the three variables set
 - **THEN** Loki's effective `retention_period` and Tempo's effective `block_retention` are `2160h`
 - **AND** the Prometheus command line includes `--storage.tsdb.retention.time=72h`
+
+### Requirement: Prometheus retention is set from .env and every retention variable is documented
+
+The `prometheus` service SHALL pass `--storage.tsdb.retention.time` from `PROMETHEUS_RETENTION_TIME` (default `72h`). All three variables SHALL be listed with their defaults in the configuration reference (owner rule 98 of 2026-10-08), and the root `.env.example` SHALL hold no line for them.
 
 #### Scenario: Retention changed in .env
 
@@ -189,7 +223,16 @@ The per-provider $/1k-token pricing rates consumed by the L1 Token Cost dashboar
 
 ### Requirement: Operational values of the observability stack are settings
 
-Every value of the observability containers and of the tracing wiring that has a default and that an operator might need to change SHALL be read from an environment variable that `compose.yaml` passes as `${VAR:-default}` on the service that reads it, with the same default in the configuration file or the code (owner rule 98 of 2026-10-08): the scrape and evaluation intervals, the cluster label, the Qdrant target and the published port of Prometheus, the published port, root address, Loki line limit and dashboard reload interval of Grafana, the retention and cache values of Loki, the block, search and log values of Tempo, the memory and batch values of the OpenTelemetry collector, the OTLP endpoint and sampling probability of the Java services, the OTLP endpoint of the Python services and the data store addresses of the Redis and Postgres exporters. A secret SHALL have no default. Each setting SHALL have its row in the configuration reference.
+Every value of the observability containers and of the tracing wiring that has a default and that an operator might need to change SHALL be read from an environment variable that `compose.yaml` passes as `${VAR:-default}` on the service that reads it, with the same default in the configuration file or the code (owner rule 98 of 2026-10-08).
+
+#### Scenario: A changed value reaches the container
+
+- **WHEN** `.env` sets `PROMETHEUS_SCRAPE_INTERVAL=30s` and the `prometheus` service is recreated
+- **THEN** `GET http://localhost:7077/api/v1/status/config` shows `scrape_interval: 30s`
+
+### Requirement: The Prometheus, Grafana and Loki values are settings
+
+The observability settings read from the environment SHALL include the scrape and evaluation intervals, the cluster label, the Qdrant target and the published port of Prometheus. The observability settings read from the environment SHALL include the published port, root address, Loki line limit and dashboard reload interval of Grafana. The observability settings read from the environment SHALL include the retention and cache values of Loki.
 
 #### Scenario: Defaults hold with nothing set
 
@@ -197,10 +240,24 @@ Every value of the observability containers and of the tracing wiring that has a
 - **THEN** `GET http://localhost:7077/api/v1/status/config` shows `scrape_interval: 15s` and the external label `cluster: ascend-ai-local`
 - **AND** Grafana answers on host port `7078`
 
-#### Scenario: A changed value reaches the container
+### Requirement: The Tempo, collector and Java tracing values are settings
 
-- **WHEN** `.env` sets `PROMETHEUS_SCRAPE_INTERVAL=30s` and the `prometheus` service is recreated
-- **THEN** `GET http://localhost:7077/api/v1/status/config` shows `scrape_interval: 30s`
+The observability settings read from the environment SHALL include the block, search and log values of Tempo. The observability settings read from the environment SHALL include the memory and batch values of the OpenTelemetry collector. The observability settings read from the environment SHALL include the OTLP endpoint and sampling probability of the Java services.
+
+#### Scenario: Tempo, the collector and the Java services read their values from the environment
+
+- **WHEN** `compose.yaml` is read
+- **THEN** the `tempo` and `otel-collector` services and the Java services receive these values as `${VAR:-default}` environment variables
+
+### Requirement: The Python endpoint and exporter addresses are settings, and secrets have no default
+
+The observability settings read from the environment SHALL include the OTLP endpoint of the Python services. The observability settings read from the environment SHALL include the data store addresses of the Redis and Postgres exporters. A secret SHALL have no default. Each setting SHALL have its row in the configuration reference.
+
+#### Scenario: Every setting is in the configuration reference
+
+- **WHEN** the configuration reference is read
+- **THEN** each of these settings has its row
+- **AND** no secret has a default
 
 ### Requirement: The monitoring stack runs the latest stable release of each program
 
@@ -220,10 +277,19 @@ The `prometheus`, `grafana`, `loki`, `tempo` and `otel-collector` services of `c
 
 ### Requirement: Documentation cross-links the observability stack
 
-`docs/OBSERVABILITY.md` SHALL exist and describe (a) the metrics inventory, (b) how to access Prometheus, Grafana, Loki, Tempo, (c) how to add a new custom metric in either Java or Python, (d) how to add a span attribute, (e) the cardinality discipline rules, (f) the recipe to send logs to another backend by adding an exporter to the collector's `logs` pipeline, (g) how to update `pricing.yaml` for the L1 dashboard, which needs `docker compose restart prometheus`. The root `README.md` Documentation section SHALL link to it.
+`docs/OBSERVABILITY.md` SHALL exist and describe (a) the metrics inventory, (b) how to access Prometheus, Grafana, Loki, Tempo, (c) how to add a new custom metric in either Java or Python, (d) how to add a span attribute, (e) the cardinality discipline rules, (f) the recipe to send logs to another backend by adding an exporter to the collector's `logs` pipeline, (g) how to update `pricing.yaml` for the L1 dashboard, which needs `docker compose restart prometheus`.
 
 #### Scenario: Observability doc exists and is linked
 
 - **WHEN** the repository is checked out
 - **THEN** `docs/OBSERVABILITY.md` exists
 - **AND** the root `README.md` contains a markdown link whose target is `docs/OBSERVABILITY.md`
+
+### Requirement: The root README links to the observability documentation
+
+The root `README.md` Documentation section SHALL link to it.
+
+#### Scenario: The root README points to the observability doc
+
+- **WHEN** the Documentation section of the root `README.md` is read
+- **THEN** it links to `docs/OBSERVABILITY.md`

@@ -31,7 +31,7 @@ ascend-agent ships as a reproducible container image and runs as a service in th
 
 ### Requirement: Container exposes a healthcheck
 
-The Dockerfile SHALL declare a `HEALTHCHECK` that probes `http://localhost:9917/actuator/health` so that Docker can mark the container `healthy` once the application is ready to serve requests. The matching `compose.yaml` `ascend-agent` service SHALL declare an equivalent healthcheck with the same URL and a 30-second interval. Spring Boot Actuator is already on the ascend-agent classpath and exposure is already scoped to `management.endpoints.web.exposure.include: health` in `application.yaml`; no other actuator endpoints SHALL be exposed by this change.
+The Dockerfile SHALL declare a `HEALTHCHECK` that probes `http://localhost:9917/actuator/health` so that Docker can mark the container `healthy` once the application is ready to serve requests. The matching `compose.yaml` `ascend-agent` service SHALL declare an equivalent healthcheck with the same URL and a 30-second interval.
 
 #### Scenario: Container reaches healthy state
 
@@ -43,6 +43,10 @@ The Dockerfile SHALL declare a `HEALTHCHECK` that probes `http://localhost:9917/
 
 - **WHEN** the JVM process exits or stops responding to HTTP
 - **THEN** Docker reports the container as `unhealthy` after 3 failed probes (≤ 90 seconds)
+
+### Requirement: No actuator endpoint other than health is exposed
+
+Spring Boot Actuator is already on the ascend-agent classpath and exposure is already scoped to `management.endpoints.web.exposure.include: health` in `application.yaml`; no other actuator endpoints SHALL be exposed by this change.
 
 #### Scenario: Only the health endpoint is exposed
 
