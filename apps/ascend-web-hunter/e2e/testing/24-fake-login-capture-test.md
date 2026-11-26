@@ -18,6 +18,20 @@ on the Redis record, never on a log line.
    the login wall again and answers HTTP 428 `"login"` with a new `flow_id`.
 5. Close. `DELETE /api/v2/session/interventions/<flow_id>` of that second window answers 204, the listing no longer
    holds it, and the session status names it with `outcome` `"cancelled"`.
+6. Where else a site keeps the login (Part 2). Steps 1 to 12 use the HttpOnly cookie the server sets on `/app/`. Part
+   2 runs the same blocked read, window and reuse read on five more login areas of the fake site, each with its own
+   profile and its own canary word, so the service is shown to keep every kind of proof a real site uses:
+   - `js-cookie`: the page's own script sets the cookie `e2e_js_session` with `document.cookie` after a fetch post.
+   - `local-storage`: the token sits in `localStorage` under `e2e_ls_token`, and the feed text comes from an API that
+     needs it as an `Authorization` header. No cookie is ever set.
+   - `sub-domain`: the login runs on `auth.e2e-fake-site.home.arpa` and sets the cookie `e2e_sso_session` for the
+     whole site `e2e-fake-site.home.arpa`, and the feed is on `www.e2e-fake-site.home.arpa`.
+   - `short-login`: the cookie `e2e_short_session` lives only `E2E_SHORT_LIFETIME_SECONDS` (60 by default). After it
+     ran out, the read answers `status` `"session_expired"`, the service's ask for a new login window, instead of
+     reading without the login.
+   - `indexeddb`: the token sits in IndexedDB the way Firebase stores it, in the database `firebaseLocalStorageDb`.
+     This row passes only in the combined run, after the rebuild of ascend-web-hunter with the change that saves and
+     restores IndexedDB. See step 17.
 
 Spec 22 ([22-human-login-reuse-test.md](22-human-login-reuse-test.md)) checks the same save on a real LinkedIn
 account with a human at the keyboard. This spec checks it with no human, on every run.
@@ -252,6 +266,64 @@ curl -fsS -X POST http://127.0.0.1:7031/__revoke
 Expect `{"revoked": true}`. Never call the fake site's `POST /__reset`: it empties the request log other specs and the
 driver read.
 
+Part 2 uses these five rows. Each row names its area, its profile, its site (the key part of its Redis records), its
+address and its canary word:
+
+1. `js-cookie`, profile `e2e-js`, site `e2e-fake-site`, address `http://e2e-fake-site:7031/app-js/feed`, canary
+   `CORMORANT-LEDGE`.
+2. `local-storage`, profile `e2e-ls`, site `e2e-fake-site`, address `http://e2e-fake-site:7031/app-ls/feed`, canary
+   `PUFFIN-CAPSTAN`.
+3. `sub-domain`, profile `e2e-sso`, site `e2e-fake-site.home.arpa`, address
+   `http://www.e2e-fake-site.home.arpa:7031/sso/feed`, canary `SANDPIPER-WINCH`.
+4. `short-login`, profile `e2e-short`, site `e2e-fake-site`, address `http://e2e-fake-site:7031/short/feed`, canary
+   `DUNLIN-HAWSER`.
+5. `indexeddb`, profile `e2e-idb`, site `e2e-fake-site`, address `http://e2e-fake-site:7031/app-idb/feed`, canary
+   `SKUA-BEACON`.
+
+Close any window an earlier run left open for the Part 2 profiles.
+
+PowerShell:
+
+```powershell
+(Invoke-RestMethod http://127.0.0.1:7021/api/v2/session/interventions).flows | Where-Object { $_.domain -in @('e2e-fake-site', 'e2e-fake-site.home.arpa') -and $_.profile -in @('e2e-js', 'e2e-ls', 'e2e-sso', 'e2e-short', 'e2e-idb') } | ForEach-Object { "$((Invoke-WebRequest -Method Delete -SkipHttpErrorCheck -Uri "http://127.0.0.1:7021/api/v2/session/interventions/$($_.flow_id)").StatusCode) $($_.flow_id)" }
+```
+
+Unix:
+
+```bash
+curl -fsS http://127.0.0.1:7021/api/v2/session/interventions | python3 -c 'import json,sys; [print(f["flow_id"]) for f in json.load(sys.stdin)["flows"] if f["domain"] in ("e2e-fake-site", "e2e-fake-site.home.arpa") and f["profile"] in ("e2e-js", "e2e-ls", "e2e-sso", "e2e-short", "e2e-idb")]' | while read id; do curl -sS -o /dev/null -w "%{http_code} $id\n" -X DELETE "http://127.0.0.1:7021/api/v2/session/interventions/$id"; done
+```
+
+Expect one line `204 <flow_id>` for each window closed, and no line when none was open. Then clear the stored session
+of each row, five times, with the row's `<address>` and `<profile>`.
+
+PowerShell:
+
+```powershell
+curl.exe -fsS -X POST http://127.0.0.1:7021/api/v2/web/session/clear -H "Content-Type: application/json" -d '{"url":"<address>","profile":"<profile>"}'
+```
+
+Unix:
+
+```bash
+curl -fsS -X POST http://127.0.0.1:7021/api/v2/web/session/clear -H "Content-Type: application/json" -d '{"url":"<address>","profile":"<profile>"}'
+```
+
+Expect HTTP 200 with `status` `"cleared"` each time. Then delete the remembered tier of the second site and the
+window results of the five rows. The command is identical in both shells.
+
+```bash
+docker exec redis redis-cli DEL "tier_memory:e2e-fake-site.home.arpa" "novnc_window_result:e2e-fake-site:e2e-js" "novnc_window_result:e2e-fake-site:e2e-ls" "novnc_window_result:e2e-fake-site.home.arpa:e2e-sso" "novnc_window_result:e2e-fake-site:e2e-short" "novnc_window_result:e2e-fake-site:e2e-idb"
+```
+
+Expect a number from `0` to `6`. Then confirm the five session keys are gone.
+
+```bash
+docker exec redis redis-cli EXISTS "session:e2e-fake-site:e2e-js" "session:e2e-fake-site:e2e-ls" "session:e2e-fake-site.home.arpa:e2e-sso" "session:e2e-fake-site:e2e-short" "session:e2e-fake-site:e2e-idb"
+```
+
+Expect `0`. The `/__revoke` call above also ended every login of the five areas on the site side.
+
 ## Run
 
 Every step runs on the runner's own shell, so an `e2e-runner` subagent may run this spec. Move into the Bruno
@@ -409,6 +481,103 @@ curl -sS -o /dev/null -w "%{http_code}\n" -X DELETE "http://127.0.0.1:7021/api/v
 12. Poll the session status with the step 4 command and `<second-flow-id>` in place of `<flow-id>`. Then print the
     listing with the step 5 command.
 
+### Part 2 - Where else a site keeps the login
+
+Run steps 13 to 16 once for each of the five rows of the Reset state, in their order, with the row's `<area>`,
+`<profile>` and `<address>`. Run step 17 after the `short-login` row only. The revoke of steps 8 to 10 is not
+repeated here: `/__revoke` ends the logins of every area the same way, and repeating its five minute cache wait per
+area proves nothing new.
+
+13. Call A1, blocked. Read the row's address with no stored login.
+
+PowerShell:
+
+```powershell
+bru run "web-hunter/testing/fake-walls/fake-area-blocked.yml" --env ascend-local --env-var fake_area=<area> --env-var profile=<profile> --reporter-json "$E2E_OUT\<area>-blocked.json"
+```
+
+Unix:
+
+```bash
+bru run "web-hunter/testing/fake-walls/fake-area-blocked.yml" --env ascend-local --env-var fake_area=<area> --env-var profile=<profile> --reporter-json "$E2E_OUT/<area>-blocked.json"
+```
+
+Print its answer with the step 2 print command and the file `<area>-blocked.json`. Record the `flow_id` as
+`<area-flow>` and the rectangle as `<area-window>`.
+
+14. Driver sign in on the row's login page. `--area` tells the driver which submit and which content request the fake
+    site log must show afterwards.
+
+PowerShell:
+
+```powershell
+& "$E2E_REPO\apps\ascend-web-hunter\.venv\Scripts\python.exe" "$E2E_REPO\apps\ascend-web-hunter\e2e\harness\novnc_driver.py" "http://127.0.0.1:7021/novnc/<host>/vnc.html?path=novnc/<host>/websockify" --window <area-window> login --fixture "$E2E_REPO\apps\ascend-web-hunter\e2e\fake-site\fixtures\login.json" --area <area>
+```
+
+Unix:
+
+```bash
+"$E2E_REPO/apps/ascend-web-hunter/.venv/bin/python" "$E2E_REPO/apps/ascend-web-hunter/e2e/harness/novnc_driver.py" "http://127.0.0.1:7021/novnc/<host>/vnc.html?path=novnc/<host>/websockify" --window <area-window> login --fixture "$E2E_REPO/apps/ascend-web-hunter/e2e/fake-site/fixtures/login.json" --area <area>
+```
+
+15. Window result. Poll the session status of the row every 5 seconds, at most 24 times, until its `last_window`
+    carries `<area-flow>`, then print the open windows of both fake site names.
+
+PowerShell:
+
+```powershell
+for ($i = 0; $i -lt 24; $i++) { $b = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:7021/api/v2/web/session/status -ContentType "application/json" -Body '{"url":"<address>","profile":"<profile>"}'; if ($b.last_window -and $b.last_window.flow_id -eq '<area-flow>') { break }; Start-Sleep 5 }; $b | ConvertTo-Json -Depth 5
+```
+
+```powershell
+(Invoke-RestMethod http://127.0.0.1:7021/api/v2/session/interventions).flows | Where-Object { $_.domain -in @('e2e-fake-site', 'e2e-fake-site.home.arpa') } | ForEach-Object { "$($_.flow_id) $($_.profile) $($_.window.slot)" }
+```
+
+Unix:
+
+```bash
+for i in $(seq 1 24); do body=$(curl -fsS -X POST http://127.0.0.1:7021/api/v2/web/session/status -H "Content-Type: application/json" -d '{"url":"<address>","profile":"<profile>"}'); if echo "$body" | python3 -c 'import json,sys; w=json.load(sys.stdin)["last_window"]; sys.exit(0 if w and w["flow_id"] == "<area-flow>" else 1)'; then break; fi; sleep 5; done; echo "$body"
+```
+
+```bash
+curl -fsS http://127.0.0.1:7021/api/v2/session/interventions | python3 -c 'import json,sys; [print(f["flow_id"], f["profile"], f["window"]["slot"]) for f in json.load(sys.stdin)["flows"] if f["domain"] in ("e2e-fake-site", "e2e-fake-site.home.arpa")]'
+```
+
+16. Call A2, reuse. Read the row's address with the saved login. For the `short-login` row, record the time it
+    answered.
+
+```bash
+bru run "web-hunter/testing/fake-walls/fake-area-solved.yml" --env ascend-local --env-var fake_area=<area> --env-var profile=<profile>
+```
+
+17. Call A3, expired, after the `short-login` row only. Read the fake site's lifetime setting first. The command
+    prints the value, or nothing when the default 60 applies. It is identical in both shells.
+
+```bash
+docker exec e2e-fake-site printenv E2E_SHORT_LIFETIME_SECONDS
+```
+
+Record the value as `<lifetime>`, 60 when nothing was printed. Wait `<lifetime>` plus 10 seconds after step 16, 70
+seconds at the default.
+
+PowerShell:
+
+```powershell
+Start-Sleep -Seconds 70
+```
+
+Unix:
+
+```bash
+sleep 70
+```
+
+Then read the address again with the login whose cookie has run out.
+
+```bash
+bru run "web-hunter/testing/fake-walls/fake-area-expired.yml" --env ascend-local --env-var fake_area=short-login --env-var profile=e2e-short
+```
+
 ## Expected
 
 - Step 1: Bruno reports every test passed.
@@ -429,6 +598,26 @@ curl -sS -o /dev/null -w "%{http_code}\n" -X DELETE "http://127.0.0.1:7021/api/v
 - Step 11: `204`.
 - Step 12: the last window carries `<second-flow-id>` with `intervention_type` `"login"` and `outcome`
   `"cancelled"`. The listing holds no line with `<second-flow-id>`.
+- Part 2, for each of the five rows:
+  - Step 13: Bruno reports every test passed, and the print shows `428 login <area-flow>` and four whole numbers. A
+    `200` is a FAIL: a login of an earlier run was still stored or the site still held one. A `captcha` type is a
+    FAIL.
+  - Step 14: the driver prints `novnc_driver: the wall is gone` and exits 0. An exit of 1 is a FAIL, and its one-line
+    reason goes in the run record.
+  - Step 15: the last body has `profile` `<profile>` and `last_window` with `flow_id` equal to `<area-flow>`,
+    `intervention_type` `"login"`, `outcome` `"resolved"` and a numeric `finished_at`. The listing holds no line with
+    `<area-flow>`.
+  - Step 16: HTTP `200`, `status` `"success"`, and the content holds the row's canary word. Bruno reports every test
+    passed. A `428` means the saved proof was not replayed on the read and is a FAIL.
+  - The `indexeddb` row passes steps 15 and 16 only in the combined run, after the rebuild of ascend-web-hunter with
+    the change that saves and restores IndexedDB. On an image without that change the window never resolves, because
+    the service sees no new cookie and no new `localStorage` entry: step 15 shows no `<area-flow>` after the last poll
+    and step 16 answers `428` again. Record that as FAIL with the reason `image without IndexedDB capture`.
+- Step 17: Bruno reports every test passed. The answer is HTTP `200` with `status` `"session_expired"`, `content`
+  `""`, `profile` `"e2e-short"` and the `message` `Stored session for e2e-fake-site (profile=e2e-short) is no longer
+  valid. Re-establish it with the session establish operation, then read again.` The canary `DUNLIN-HAWSER` is not in
+  the answer. A `200` with `status` `"success"` is a FAIL: the service replayed a cookie the site had already let run
+  out.
 
 ## Post-run cleanup
 
@@ -443,7 +632,10 @@ the session key is gone. The command is identical in both shells.
 docker exec redis redis-cli EXISTS "session:e2e-fake-site:default"
 ```
 
-Expect `0`. Remove the answer directory and the password variable.
+Expect `0`. Then close the Part 2 windows, clear the five Part 2 sessions, delete their tier memory and window results,
+and confirm their session keys are gone (`EXISTS` returns `0`), with the Part 2 commands of the Reset state.
+
+Remove the answer directory and the password variable.
 
 PowerShell:
 
@@ -470,12 +662,15 @@ unset VNC_PASSWORD
 `../fake-site/fixtures/login.json` holds the test user name and password of the fake login site (user `e2e-user`,
 not a real account). The feed canary `The WREN-HARBOUR journal records 23 lantern repairs on the north quay in May.`
 and the login pages are described in [../fixtures/README.md](../fixtures/README.md#fake-site-fake-site), and the
-marker layout the driver reads is `../fake-site/fixtures/novnc-layout.json`.
+marker layout the driver reads is `../fake-site/fixtures/novnc-layout.json`. Part 2 signs in with the same test user
+on every area. The five areas, their canary words, the lifetime setting `E2E_SHORT_LIFETIME_SECONDS` and the host
+names under `e2e-fake-site.home.arpa` are described in the same fixtures section.
 
 ## Concurrency
 
 - Mutates: Redis keys `session:e2e-fake-site:default`, `tier_memory:e2e-fake-site` and
-  `novnc_window_result:e2e-fake-site:default`. One NoVNC window slot while a window is open. The in-process read cache
+  `novnc_window_result:e2e-fake-site:default`. Part 2 adds `session:<site>:<profile>` and
+  `novnc_window_result:<site>:<profile>` of its five rows and `tier_memory:e2e-fake-site.home.arpa`. One NoVNC window slot while a window is open. The in-process read cache
   of the fake site. The fake site's login sessions, which `/__revoke` ends for every caller, and its request log, which
   gains entries.
 - Conflicts with: any spec that opens a NoVNC window (test 7's 428 rows, test 10, the wall rows of spec 19
@@ -487,5 +682,5 @@ marker layout the driver reads is `../fake-site/fixtures/novnc-layout.json`.
   23, which write or delete the same fake site keys. Specs 13, 14, 15, 16, 18 and 23, which empty the fake site
   request log the driver reads. Any spec that reads `/app/feed` or signs in on the fake site, because `/__revoke`
   ends its login. Tests 8 and 17, which compare a scan of `session:*` before and after their run.
-- Serial: true. Runs alone. It needs no human, so an `e2e-runner` subagent may run it. Step 9 makes it last about
-  six minutes.
+- Serial: true. Runs alone. It needs no human, so an `e2e-runner` subagent may run it. Step 9 makes Part 1 last about
+  six minutes, and Part 2 with the wait of step 17 adds about five more.

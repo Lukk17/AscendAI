@@ -27,6 +27,7 @@ as you go. Record any driver exit 1 with its one-line reason and any 409 retry u
 - [ ] Deleted `tier_memory:e2e-fake-site` and the three `novnc_window_result:e2e-fake-site:<profile>` keys.
 - [ ] `EXISTS` of the three `session:e2e-fake-site:<profile>` keys returns `0`.
 - [ ] Deleted only the canary downloads of `default` (by `source_url` or `sha256`) through the REST delete.
+- [ ] Part 4: closed every window of `e2e-ua` and `e2e-short-pass`, cleared both sessions, deleted both window results, and `EXISTS` of both session keys returns `0`.
 
 ### Part 1 - One window per wall kind
 
@@ -54,6 +55,12 @@ as you go. Record any driver exit 1 with its one-line reason and any 409 retry u
 - [ ] Call 6 (after the click): `download-gate-after-solve.yml` answered HTTP 201, `download_id` recorded.
 - [ ] Request log check: `curl -fsS http://127.0.0.1:7031/__requests` read.
 
+### Part 4 - A captcha pass with more than a cookie in it
+
+- [ ] `ua-pass` (`e2e-ua`): area reset, Call 7 428 printed, `<area-flow>` and `<area-window>` recorded, driver `click-gate --area ua-pass` exit 0, last window `resolved`, flow gone from the listing, Call 8 ran.
+- [ ] `short-pass` (`e2e-short-pass`): area reset, Call 7 428 printed, `<area-flow>` and `<area-window>` recorded, driver `click-gate --area short-pass` exit 0, last window `resolved`, flow gone from the listing, Call 8 ran and its answer time recorded.
+- [ ] Step 26: `<lifetime>` read (60 when nothing was printed), waited `<lifetime>` plus 10 seconds after step 25, `fake-area-expired.yml` ran for `short-pass`.
+
 ### Expected
 
 - [ ] Part 1: four kinds, each with a 428 `captcha` answer, a driver exit 0, `outcome` `"resolved"`, the flow gone from the listing, `True 6-novnc` with the kind's cookie name, and a 200 read with the kind's canary word.
@@ -61,8 +68,12 @@ as you go. Record any driver exit 1 with its one-line reason and any 409 retry u
 - [ ] Part 2 `e2e-h2` solved first: listing keeps the `e2e-h1` flow only, `e2e-h2` holds `e2e_captcha_recaptcha`, `e2e-h1` key still absent.
 - [ ] Part 2 `e2e-h1` solved second: listing holds neither flow, `e2e-h1` holds `e2e_captcha_turnstile`, `e2e-h2` digest unchanged.
 - [ ] Part 3: Call 5 HTTP 428 `captcha`, driver exit 0, the gate flow gone. Call 6 HTTP 201 with a `Location` header, `family` `pdf`, the canary `sha256`, `fetch_path` `direct` and `deduplicated` false. The request log holds `/gate/open` and at least two `/gate/canary.pdf` entries.
+- [ ] Part 4 `ua-pass`: HTTP 428 `captcha`, driver exit 0, `outcome` `"resolved"`, then HTTP 200 with `GUILLEMOT-RUDDER`.
+- [ ] Part 4 `short-pass`: HTTP 428 `captcha`, driver exit 0, `outcome` `"resolved"`, then HTTP 200 with `FULMAR-TILLER`.
+- [ ] Step 26: HTTP 200, `status` `"session_expired"`, `content` `""`, `profile` `"e2e-short-pass"`, the message `Stored session for e2e-fake-site (profile=e2e-short-pass) is no longer valid. Re-establish it with the session establish operation, then read again.`, no `FULMAR-TILLER`.
 - [ ] Cleanup: no fake site window left for the three profiles.
 - [ ] Cleanup: deleted the download Call 6 created by its `download_id`, cleared the fake site session of the three profiles, deleted the tier memory and the three window results, `EXISTS` of the three session keys returns `0`.
+- [ ] Cleanup, Part 4: `e2e-ua` and `e2e-short-pass` hold no window, both sessions cleared, both window results deleted, `EXISTS` of both session keys returns `0`.
 - [ ] Cleanup: removed `E2E_OUT` and the `VNC_PASSWORD` variable.
 - [ ] Ran alone: no other spec opened a NoVNC window, emptied the fake site request log or deleted a `session:e2e-fake-site:*` key during this run.
 

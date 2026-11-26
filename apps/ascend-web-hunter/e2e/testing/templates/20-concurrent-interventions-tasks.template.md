@@ -71,7 +71,7 @@ Copy this file to `../runs/<UTC-timestamp>_20-concurrent-interventions-tasks.md`
 
 ### Part B: Two copies, precondition
 
-- [ ] One owner-approved recreate with `WEB_HUNTER_REPLICAS=2`, `NOVNC_PUBLIC_URL=http://127.0.0.1:7021`, `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site` and `DOWNLOAD_RETENTION_SWEEP_SECONDS=10` of `ascend-web-hunter` and `ascend-web-hunter-edge` (in PowerShell the four variables removed afterwards)
+- [ ] One owner-approved recreate with `WEB_HUNTER_REPLICAS=2`, `NOVNC_PUBLIC_URL=http://127.0.0.1:7021`, `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa` and `DOWNLOAD_RETENTION_SWEEP_SECONDS=10` of `ascend-web-hunter` and `ascend-web-hunter-edge` (in PowerShell the four variables removed afterwards)
 - [ ] `docker compose ps ascend-web-hunter` shows two rows `Up` and `(healthy)`
 - [ ] Host names of `--index 1` and `--index 2` recorded as `<a>` and `<b>`, two different 12 character lower case hex names
 
@@ -124,7 +124,7 @@ Copy this file to `../runs/<UTC-timestamp>_20-concurrent-interventions-tasks.md`
 - [ ] Closed the `e2e-x1` flow through the proxy, one line `204 <flow_id>` (none when step B3 opened no window), and after five seconds the listing reports `active_flows` `0`
 - [ ] Scans of `novnc_flow:e2e-fake-site:e2e-x*` and `session:e2e-fake-site:e2e-x*` print nothing, the `DEL` of `novnc_window_result:e2e-fake-site:e2e-x1` answered `1` (or `0` with no window)
 - [ ] Crawl state of `e2e-crawl-a` and download state of `e2e-dl-a` deleted with the Reset commands
-- [ ] One owner-approved recreate with only `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site` of `ascend-web-hunter` and `ascend-web-hunter-edge`, and `docker compose ps ascend-web-hunter` shows one row `Up` and `(healthy)`
+- [ ] One owner-approved recreate with only `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa` of `ascend-web-hunter` and `ascend-web-hunter-edge`, and `docker compose ps ascend-web-hunter` shows one row `Up` and `(healthy)`
 
 ### Verdict
 

@@ -1,0 +1,76 @@
+info:
+  name: fake-area-blocked
+  type: http
+  seq: 118
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/read"
+  body:
+    type: json
+    # Spec 24 and spec 11 area read with no live proof, the area travels in --env-var fake_area, the profile in --env-var profile.
+    data: |-
+      {}
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const site = "http://" + bru.getEnvVar("fake_site_allowed_url") + ":7031";
+        const areas = {
+            "js-cookie": site + "/app-js/feed",
+            "local-storage": site + "/app-ls/feed",
+            "indexeddb": site + "/app-idb/feed",
+            "sub-domain": "http://www.e2e-fake-site.home.arpa:7031/sso/feed",
+            "short-login": site + "/short/feed",
+            "ua-pass": site + "/ua-pass/",
+            "short-pass": site + "/short-pass/"
+        };
+        req.setBody({
+            url: areas[bru.getEnvVar("fake_area")] || "",
+            include_links: false,
+            heavy_mode: false,
+            profile: bru.getEnvVar("profile")
+        });
+    - type: tests
+      code: |-
+        const kinds = {
+            "js-cookie": "login",
+            "local-storage": "login",
+            "indexeddb": "login",
+            "sub-domain": "login",
+            "short-login": "login",
+            "ua-pass": "captcha",
+            "short-pass": "captcha"
+        };
+        test("fake_area was passed with --env-var as a fake site area", function () {
+            expect(kinds).to.have.property(bru.getEnvVar("fake_area"));
+        });
+        test("Status code is 428 with the human help problem body", function () {
+            expect(res.getStatus()).to.equal(428);
+            expect(res.getHeader("content-type")).to.include("application/problem+json");
+        });
+        test("the area opens its own window of its kind", function () {
+            const b = res.getBody();
+            expect(b.code).to.equal("human_intervention_required");
+            expect(b.status).to.equal(428);
+            expect(b.intervention_type).to.equal(kinds[bru.getEnvVar("fake_area")]);
+            expect(b.joined).to.equal(false);
+            expect(b.flow_id).to.be.a("string").and.not.empty;
+            expect(b.vnc_url).to.be.a("string").and.not.empty;
+            expect(b.window.slot).to.be.a("number");
+            expect(b.window.x).to.be.a("number");
+            expect(b.window.y).to.be.a("number");
+            expect(b.window.width).to.be.a("number");
+            expect(b.window.height).to.be.a("number");
+            expect(b.type).to.be.a("string").and.not.empty;
+            expect(b.instance).to.be.a("string").and.not.empty;
+            expect(b.traceId).to.match(/^[0-9a-f]{32}$/);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

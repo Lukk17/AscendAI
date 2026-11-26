@@ -105,10 +105,10 @@ already holds that name). Every `docker exec redis ...` command a web-hunter spe
   hosts over HTTPS for spec 11.
 - Credentials present in `.env`, read from the enabled rows of the Bruno requests the specs run: `OPENAI_API_KEY` (the `openai` embedding provider every agent prompt sends, the memory insert canary of the platform metrics-and-targets spec, the agent chat provider in specs 2 and 8, audio-scribe specs 2 and 5, memory specs 2, 3, 5, and 6), `MINIMAX_API_KEY` (the agent chat provider in specs 1, 3, 4, and 5), `ASCEND_ANTHROPIC_API_KEY` (the agent chat provider in specs 6, 7, 9, 10, and 11), `HF_TOKEN` (audio-scribe spec 3), `SEARXNG_SECRET` (mandatory, the scraping stack refuses to start without it), `NGROK_AUTHTOKEN` (the `ngrok-ascend-web-hunter` container needs it to run cleanly even though nobody opens the tunnel in this scenario). `GEMINI_API_KEY` is not exercised by any spec in this scenario.
 - Extraction model for `ascend-web-hunter` spec 15, all read from the repository `.env` file and never exported in a shell: `EXTRACTION_LLM_BASE_URL=https://api.minimax.io/v1` (MiniMax's OpenAI-compatible endpoint, measured with one `curl` of its `/models` list at implementation time, which names `MiniMax-M2.7`), `EXTRACTION_LLM_MODEL=MiniMax-M2.7`, `EXTRACTION_LLM_API_KEY` set in `.env`, or left unset so the development compose file passes `MINIMAX_API_KEY` in its place. LM Studio is used only by tests that test LM Studio support, and spec 15 does not.
-- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the two network names `e2e-fake-site` and `e2e-fake-site-blocked`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site` set in the shell of that one command, then assert `docker compose exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` prints exactly `e2e-fake-site`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
+- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the four network names `e2e-fake-site`, `e2e-fake-site-blocked`, `auth.e2e-fake-site.home.arpa` and `www.e2e-fake-site.home.arpa`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa` set in the shell of that one command, then assert `docker compose exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` prints exactly `e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
 
 ```bash
-docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
+docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked --network-alias auth.e2e-fake-site.home.arpa --network-alias www.e2e-fake-site.home.arpa -p 127.0.0.1:7031:7031 e2e-fake-site:latest
 ```
 
 ### Spec list
@@ -185,7 +185,7 @@ Same as [Scenario 1](#scenario-1-automated-full-stack-lm-studio-off), except:
 - Deterministic fake site: same precondition as [Scenario 1](#scenario-1-automated-full-stack-lm-studio-off), started before the first spec:
 
 ```bash
-docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
+docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked --network-alias auth.e2e-fake-site.home.arpa --network-alias www.e2e-fake-site.home.arpa -p 127.0.0.1:7031:7031 e2e-fake-site:latest
 ```
 
 ### Spec list
@@ -233,7 +233,7 @@ Same as [Scenario 1](#scenario-1-automated-full-stack-lm-studio-off), except:
 - Deterministic fake site: same precondition as [Scenario 1](#scenario-1-automated-full-stack-lm-studio-off), started before the first spec:
 
 ```bash
-docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
+docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked --network-alias auth.e2e-fake-site.home.arpa --network-alias www.e2e-fake-site.home.arpa -p 127.0.0.1:7031:7031 e2e-fake-site:latest
 ```
 
 ### Spec list
@@ -285,7 +285,7 @@ Same as [Scenario 2](#scenario-2-automated-full-stack-lm-studio-on), except:
 - Deterministic fake site: same precondition as [Scenario 1](#scenario-1-automated-full-stack-lm-studio-off), started before the first spec:
 
 ```bash
-docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
+docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked --network-alias auth.e2e-fake-site.home.arpa --network-alias www.e2e-fake-site.home.arpa -p 127.0.0.1:7031:7031 e2e-fake-site:latest
 ```
 
 ### Spec list
@@ -349,10 +349,10 @@ docker rm -f e2e-fake-site
   the tunnel, same as Scenario 3.
 - Every `docker exec redis ...` command the web-hunter specs call for targets `ascend-scrapper-redis`, per
   [Compose projects and the shared container names](#compose-projects-and-the-shared-container-names).
-- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the two network names `e2e-fake-site` and `e2e-fake-site-blocked`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site` set in the shell of that one command, then assert `docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` prints exactly `e2e-fake-site`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
+- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the four network names `e2e-fake-site`, `e2e-fake-site-blocked`, `auth.e2e-fake-site.home.arpa` and `www.e2e-fake-site.home.arpa`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa` set in the shell of that one command, then assert `docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` prints exactly `e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
 
 ```bash
-docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
+docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked --network-alias auth.e2e-fake-site.home.arpa --network-alias www.e2e-fake-site.home.arpa -p 127.0.0.1:7031:7031 e2e-fake-site:latest
 ```
 
 ### Spec list
@@ -412,7 +412,7 @@ Same as [Scenario 5](#scenario-5-human-login-scraping-compose-only), except:
 - Deterministic fake site: same precondition as [Scenario 5](#scenario-5-human-login-scraping-compose-only), started before the first spec:
 
 ```bash
-docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
+docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked --network-alias auth.e2e-fake-site.home.arpa --network-alias www.e2e-fake-site.home.arpa -p 127.0.0.1:7031:7031 e2e-fake-site:latest
 ```
 
 ### Spec list
@@ -645,18 +645,18 @@ Resets: specs 1 through 6 need none. Spec 7's own Reset state restarts the `asce
 - Human at keyboard: only for spec 22. Leave it out when nobody is at the keyboard. Spec 22 also needs the human's own LinkedIn account, ideally a second account.
 - NoVNC click driver for specs 11 and 24: the same precondition as [Scenario 1](#scenario-1-automated-full-stack-lm-studio-off). When `VNC_PASSWORD` is set, both specs hand it to the driver in their shell without printing it.
 - Credentials in `.env`: `SEARXNG_SECRET` (mandatory), `NGROK_AUTHTOKEN`. `VNC_PASSWORD` is optional in this dev stack and worth setting before a human opens the tunnel for spec 22. Set it for spec 22 in every case, because the human types a real password into that window.
-- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the two network names `e2e-fake-site` and `e2e-fake-site-blocked`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site` set in the shell of that one command, then assert `docker compose exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` (with `-f compose.ascend-web-hunter.yaml` after `docker compose` on the scraping file alone) prints exactly `e2e-fake-site`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
+- Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the four network names `e2e-fake-site`, `e2e-fake-site-blocked`, `auth.e2e-fake-site.home.arpa` and `www.e2e-fake-site.home.arpa`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa` set in the shell of that one command, then assert `docker compose exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` (with `-f compose.ascend-web-hunter.yaml` after `docker compose` on the scraping file alone) prints exactly `e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
 
 On the `ascend-ai` project:
 
 ```bash
-docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
+docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked --network-alias auth.e2e-fake-site.home.arpa --network-alias www.e2e-fake-site.home.arpa -p 127.0.0.1:7031:7031 e2e-fake-site:latest
 ```
 
 On the `ascend-scrapper` project alone:
 
 ```bash
-docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
+docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked --network-alias auth.e2e-fake-site.home.arpa --network-alias www.e2e-fake-site.home.arpa -p 127.0.0.1:7031:7031 e2e-fake-site:latest
 ```
 
 | # | Spec |

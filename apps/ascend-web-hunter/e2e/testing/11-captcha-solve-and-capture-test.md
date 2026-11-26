@@ -2,7 +2,7 @@
 
 ## What this verifies
 
-Three things, all against the fake site walls, with the NoVNC click driver
+Four things, all against the fake site walls, with the NoVNC click driver
 [../harness/novnc_driver.py](../harness/novnc_driver.py) in place of a human. No step needs a person at the keyboard.
 
 1. One window per wall kind (Part 1). For each of the four kinds `hcaptcha`, `turnstile`, `recaptcha` and `slider`
@@ -24,6 +24,13 @@ Three things, all against the fake site walls, with the NoVNC click driver
    one button. The driver presses that button (`click-gate`), which sets the cookie and redirects back, and the same
    download then answers HTTP 201 with `fetch_path` `direct` and the canary's SHA-256, so the stored session is
    replayed on the cheapest step.
+4. A captcha pass with more than a cookie in it (Part 4). Two walls of the fake site keep their pass the way some real
+   walls do. `ua-pass` (`/ua-pass/`, profile `e2e-ua`) accepts its pass cookie `e2e_ua_pass` only from the
+   User-Agent that pressed its button, so the 200 read after the window proves the service replays the stored
+   User-Agent of the window together with the cookie. `short-pass` (`/short-pass/`, profile `e2e-short-pass`) lets
+   its pass cookie `e2e_short_pass` run out after `E2E_SHORT_LIFETIME_SECONDS` (60 by default), and a read after
+   that answers `status` `"session_expired"`, the service's ask for a new window, instead of reading the wall or
+   the content with a dead pass.
 
 Reuse of a captured clearance on a site whose wall disappears is proven by spec 12
 ([12-clearance-reuse-test.md](12-clearance-reuse-test.md)). A login window on the fake login site is spec 24
@@ -283,6 +290,33 @@ $ids = @(); $cursor = $null; do { $q = "limit=100"; if ($cursor) { $q += "&curso
 ```
 
 Expect no output.
+
+Part 4 starts with no pass of its two profiles. Close any window they hold, clear their sessions, delete their
+window results and confirm their session keys are gone. The first command is PowerShell, the second Unix, and the
+three Redis commands are identical in both shells.
+
+```powershell
+(Invoke-RestMethod http://127.0.0.1:7021/api/v2/session/interventions).flows | Where-Object { $_.domain -eq 'e2e-fake-site' -and $_.profile -in @('e2e-ua', 'e2e-short-pass') } | ForEach-Object { "$((Invoke-WebRequest -Method Delete -SkipHttpErrorCheck -Uri "http://127.0.0.1:7021/api/v2/session/interventions/$($_.flow_id)").StatusCode) $($_.flow_id)" }
+```
+
+```bash
+curl -fsS http://127.0.0.1:7021/api/v2/session/interventions | python3 -c 'import json,sys; [print(f["flow_id"]) for f in json.load(sys.stdin)["flows"] if f["domain"] == "e2e-fake-site" and f["profile"] in ("e2e-ua", "e2e-short-pass")]' | while read id; do curl -sS -o /dev/null -w "%{http_code} $id\n" -X DELETE "http://127.0.0.1:7021/api/v2/session/interventions/$id"; done
+```
+
+Then run the session clear command above twice, with `<profile>` set to `e2e-ua` and `e2e-short-pass`, and expect
+`status` `"cleared"` each time.
+
+```bash
+docker exec redis redis-cli DEL "novnc_window_result:e2e-fake-site:e2e-ua" "novnc_window_result:e2e-fake-site:e2e-short-pass"
+```
+
+Expect `0`, `1` or `2`.
+
+```bash
+docker exec redis redis-cli EXISTS "session:e2e-fake-site:e2e-ua" "session:e2e-fake-site:e2e-short-pass"
+```
+
+Expect `0`.
 
 Never call the fake site's `POST /__reset`: it empties the request log other specs and the driver read.
 
@@ -566,6 +600,90 @@ Record the `download_id` of the answer for the cleanup.
 curl -fsS http://127.0.0.1:7031/__requests
 ```
 
+### Part 4 - A captcha pass with more than a cookie in it
+
+Run steps 22 to 25 twice, first with `<area>` `ua-pass`, `<profile>` `e2e-ua`, `<address>`
+`http://e2e-fake-site:7031/ua-pass/` and the canary `GUILLEMOT-RUDDER`, then with `<area>` `short-pass`, `<profile>`
+`e2e-short-pass`, `<address>` `http://e2e-fake-site:7031/short-pass/` and the canary `FULMAR-TILLER`. Run step 26
+after the `short-pass` run only.
+
+22. Area reset. Clear the session of `<profile>` with the step 1 clear command and `<profile>` in place of `default`,
+    then delete the remembered tier and the window result. The command is identical in both shells.
+
+```bash
+docker exec redis redis-cli DEL "tier_memory:e2e-fake-site" "novnc_window_result:e2e-fake-site:<profile>"
+```
+
+23. Call 7, blocked. Read the wall with no pass.
+
+PowerShell:
+
+```powershell
+bru run "web-hunter/testing/fake-walls/fake-area-blocked.yml" --env ascend-local --env-var fake_area=<area> --env-var profile=<profile> --reporter-json "$E2E_OUT\<area>-blocked.json"
+```
+
+Unix:
+
+```bash
+bru run "web-hunter/testing/fake-walls/fake-area-blocked.yml" --env ascend-local --env-var fake_area=<area> --env-var profile=<profile> --reporter-json "$E2E_OUT/<area>-blocked.json"
+```
+
+Print its answer with the step 2 print command and the file `<area>-blocked.json`. Record the `flow_id` as
+`<area-flow>` and the rectangle as `<area-window>`.
+
+24. Driver presses the wall button "I am human, open the page". `--area` tells the driver which submit and which
+    content request the fake site log must show afterwards.
+
+PowerShell:
+
+```powershell
+& "$E2E_REPO\apps\ascend-web-hunter\.venv\Scripts\python.exe" "$E2E_REPO\apps\ascend-web-hunter\e2e\harness\novnc_driver.py" "http://127.0.0.1:7021/novnc/<host>/vnc.html?path=novnc/<host>/websockify" --window <area-window> click-gate --area <area>
+```
+
+Unix:
+
+```bash
+"$E2E_REPO/apps/ascend-web-hunter/.venv/bin/python" "$E2E_REPO/apps/ascend-web-hunter/e2e/harness/novnc_driver.py" "http://127.0.0.1:7021/novnc/<host>/vnc.html?path=novnc/<host>/websockify" --window <area-window> click-gate --area <area>
+```
+
+Then poll the status with the step 4 command, `<address>`, `<profile>` and `<area-flow>`, and print the listing with
+the step 5 command.
+
+25. Call 8, after the window. Read the same address again with the saved pass. For `short-pass`, record the time it
+    answered.
+
+```bash
+bru run "web-hunter/testing/fake-walls/fake-area-solved.yml" --env ascend-local --env-var fake_area=<area> --env-var profile=<profile>
+```
+
+26. Call 9, expired, after the `short-pass` run only. Read the fake site's lifetime setting first. The command prints
+    the value, or nothing when the default 60 applies. It is identical in both shells.
+
+```bash
+docker exec e2e-fake-site printenv E2E_SHORT_LIFETIME_SECONDS
+```
+
+Record the value as `<lifetime>`, 60 when nothing was printed. Wait `<lifetime>` plus 10 seconds after step 25, 70
+seconds at the default.
+
+PowerShell:
+
+```powershell
+Start-Sleep -Seconds 70
+```
+
+Unix:
+
+```bash
+sleep 70
+```
+
+Then read the address again with the pass that has run out.
+
+```bash
+bru run "web-hunter/testing/fake-walls/fake-area-expired.yml" --env ascend-local --env-var fake_area=short-pass --env-var profile=e2e-short-pass
+```
+
 ## Expected
 
 - Part 1, for each of the four kinds:
@@ -601,6 +719,17 @@ curl -fsS http://127.0.0.1:7031/__requests
     false.
   - Step 21: the request log holds an entry with the path `/gate/open` and at least two entries with the path
     `/gate/canary.pdf`.
+- Part 4, for `ua-pass` and for `short-pass`:
+  - Step 23: Bruno reports every test passed, and the print shows `428 captcha <area-flow>` and a rectangle.
+  - Step 24: the driver prints `novnc_driver: the wall is gone` and exits 0. The last window carries `<area-flow>`
+    with `outcome` `"resolved"`, and the listing holds no line with `<area-flow>`.
+  - Step 25: HTTP `200`, `status` `"success"`, and the content holds the canary word. Bruno reports every test
+    passed. For `ua-pass` a `428` means the read sent the pass cookie with another User-Agent than the window
+    browser's, and is a FAIL.
+- Step 26: Bruno reports every test passed. The answer is HTTP `200` with `status` `"session_expired"`, `content`
+  `""`, `profile` `"e2e-short-pass"` and the `message` `Stored session for e2e-fake-site (profile=e2e-short-pass) is
+  no longer valid. Re-establish it with the session establish operation, then read again.` The canary
+  `FULMAR-TILLER` is not in the answer.
 
 ## Post-run cleanup
 
@@ -622,6 +751,7 @@ Invoke-WebRequest -Method Delete "http://127.0.0.1:7021/api/v2/web/downloads/<do
 
 Then clear the fake site session of `default`, `e2e-h1` and `e2e-h2`, and `DEL` the tier memory and the three window
 results, with the same commands as the Reset state. Confirm the three session keys are gone (`EXISTS` returns `0`).
+Do the same for the Part 4 profiles `e2e-ua` and `e2e-short-pass` with the Part 4 commands of the Reset state.
 Delete no budget counter.
 
 Remove the answer directory and the password variable.
@@ -650,14 +780,16 @@ unset VNC_PASSWORD
 
 No secrets. The vendor walls use the vendors' public test site keys and secrets, named in
 [../fixtures/README.md](../fixtures/README.md#fake-site-fake-site) with the canary word of each kind and the marker
-layout the driver reads from `../fake-site/fixtures/novnc-layout.json`. Part 3 reads `/gate/canary.pdf` of the fake
+layout the driver reads from `../fake-site/fixtures/novnc-layout.json`. The two Part 4 walls, their canary words and
+the lifetime setting `E2E_SHORT_LIFETIME_SECONDS` are described in the same section. Part 3 reads `/gate/canary.pdf` of the fake
 site (SHA-256 of `files/canary.pdf` `2bc862e020ebc64fff60bafefa8361b8338520452966184963061cb427851241`).
 
 ## Concurrency
 
 - Mutates: Redis keys `session:e2e-fake-site:default`, `session:e2e-fake-site:e2e-h1` and
   `session:e2e-fake-site:e2e-h2`, `tier_memory:e2e-fake-site`, and `novnc_window_result:e2e-fake-site:<profile>` of
-  the three profiles. Up to two NoVNC window slots while windows are open (`NOVNC_TIMEOUT_SECONDS`, 600 s by default,
+  the three profiles, plus `session:e2e-fake-site:<profile>` and `novnc_window_result:e2e-fake-site:<profile>` of
+  `e2e-ua` and `e2e-short-pass` in Part 4. Up to two NoVNC window slots while windows are open (`NOVNC_TIMEOUT_SECONDS`, 600 s by default,
   if the driver fails). The in-process read cache of the fake site. Part 3 adds one download of the tenant `default`
   (the canary, removed by its `download_id` at the end). The fake site's request log gains entries, and its captcha
   passes and gate cookie are held in its memory.
@@ -670,4 +802,5 @@ site (SHA-256 of `files/canary.pdf` `2bc862e020ebc64fff60bafefa8361b833852045296
   `novnc_busy` while every slot is held. Specs 13, 18, 19, 23 and 24, which write or delete the same fake site keys.
   Specs 13, 14, 15, 16, 18 and 23, which empty the fake site request log the driver reads after every solve. Tests 8
   and 17, which compare a scan of `session:*` before and after their run and would see this spec's keys.
-- Serial: true. Runs alone. It needs no human, so an `e2e-runner` subagent may run it.
+- Serial: true. Runs alone. It needs no human, so an `e2e-runner` subagent may run it. The wait of step 26 adds about
+  70 seconds.

@@ -8,10 +8,17 @@ markers are gone from where they were and the fake site's request log shows the 
 submit, 1 on a failed or timed out action with a one-line reason, 2 on bad arguments. No password is
 printed or put in an address.
 
+--area picks which fake site login or wall the action drives, and so which submit and content paths the
+request log must show. The screenshot action opens a view-only viewer, saves the whole noVNC screen as a
+PNG, and with --compare-to exits 1 when a pixel outside every --ignore box differs from the other PNG by
+more than --threshold in a colour channel. It reads no request log.
+
 Usage, OPTIONS being [--timeout SECONDS] [--fake-site-url URL] [--window X,Y,WIDTH,HEIGHT]:
   novnc_driver.py VNC_URL OPTIONS click-captcha --kind KIND
-  novnc_driver.py VNC_URL OPTIONS click-gate
-  novnc_driver.py VNC_URL OPTIONS login --fixture PATH
+  novnc_driver.py VNC_URL OPTIONS click-gate [--area gate|ua-pass|short-pass]
+  novnc_driver.py VNC_URL OPTIONS login --fixture PATH [--area AREA]
+  novnc_driver.py VNC_URL OPTIONS screenshot --out PNG [--settle SECONDS] [--compare-to PNG]
+      [--ignore X,Y,WIDTH,HEIGHT ...] [--threshold LEVELS]
 """
 
 from __future__ import annotations
@@ -22,8 +29,10 @@ import base64
 import json
 import math
 import os
+import struct
 import sys
 import time
+import zlib
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,11 +54,15 @@ REQUEST_LOG_PATH = "/__requests"
 CAPTCHA_ROOT = "/captcha"
 GATE_OPEN_PATH = "/gate/open"
 GATE_PATH = "/gate/canary.pdf"
-LOGIN_PATH = "/app/login"
-LOGIN_LANDING_PATH = "/app/feed"
 CLICK_CAPTCHA_ACTION = "click-captcha"
 CLICK_GATE_ACTION = "click-gate"
 LOGIN_ACTION = "login"
+SCREENSHOT_ACTION = "screenshot"
+DEFAULT_GATE_AREA = "gate"
+DEFAULT_LOGIN_AREA = "cookie"
+DEFAULT_SETTLE_SECONDS = 4.0
+DEFAULT_CHANNEL_THRESHOLD = 24
+MAX_CHANNEL_LEVEL = 255
 POLL_INTERVAL_SECONDS = 0.5
 CLEARED_POLLS = 4
 STEP_PAUSE_SECONDS = 0.5
@@ -75,6 +88,15 @@ CONNECTED_SELECTOR = "html.noVNC_connected"
 CREDENTIAL_INPUT_SELECTOR = "#noVNC_password_input"
 CREDENTIALS_BUTTON_SELECTOR = "#noVNC_credentials_button"
 RGBA_CHANNELS = 4
+RGB_CHANNELS = 3
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_BIT_DEPTH = 8
+PNG_RGB = 2
+PNG_RGBA = 6
+PNG_CHANNELS = {PNG_RGB: RGB_CHANNELS, PNG_RGBA: RGBA_CHANNELS}
+PNG_HEADER = struct.Struct(">IIBBBBB")
+PNG_CHUNK_HEAD = struct.Struct(">I4s")
+PNG_CRC = struct.Struct(">I")
 SLIDER_KIND = "slider"
 EXIT_SUCCESS = 0
 EXIT_FAILURE = 1
@@ -211,6 +233,28 @@ class ExpectedRequests:
     content_path: str
 
 
+@dataclass(frozen=True)
+class FrameDifference:
+    changed_pixels: int
+    box: Region | None
+    size_differs: bool = False
+
+
+GATE_AREAS: dict[str, ExpectedRequests] = {
+    DEFAULT_GATE_AREA: ExpectedRequests(submit_path=GATE_OPEN_PATH, content_path=GATE_PATH),
+    "ua-pass": ExpectedRequests(submit_path="/ua-pass/verify", content_path="/ua-pass/"),
+    "short-pass": ExpectedRequests(submit_path="/short-pass/verify", content_path="/short-pass/"),
+}
+LOGIN_AREAS: dict[str, ExpectedRequests] = {
+    DEFAULT_LOGIN_AREA: ExpectedRequests(submit_path="/app/login", content_path="/app/feed"),
+    "js-cookie": ExpectedRequests(submit_path="/app-js/api/login", content_path="/app-js/feed"),
+    "local-storage": ExpectedRequests(submit_path="/app-ls/api/login", content_path="/app-ls/api/feed"),
+    "indexeddb": ExpectedRequests(submit_path="/app-idb/api/login", content_path="/app-idb/api/feed"),
+    "sub-domain": ExpectedRequests(submit_path="/sso/login", content_path="/sso/feed"),
+    "short-login": ExpectedRequests(submit_path="/short/login", content_path="/short/feed"),
+}
+
+
 def _rgb(values: Sequence[int]) -> Rgb:
     red, green, blue = values
     return Rgb(red, green, blue)
@@ -250,11 +294,13 @@ def load_credentials(path: Path) -> Credentials:
     return Credentials(username=raw["username"], password=raw["password"])
 
 
-def viewer_url(vnc_url: str) -> str:
+def viewer_url(vnc_url: str, *, view_only: bool = False) -> str:
     parts = urlsplit(vnc_url)
     query = dict(parse_qsl(parts.query, keep_blank_values=True))
     query.pop(CREDENTIAL_QUERY_KEY, None)
     query.update({"autoconnect": "true", "resize": "off", "quality": str(VIEWER_QUALITY)})
+    if view_only:
+        query["view_only"] = "true"
     return urlunsplit(parts._replace(query=urlencode(query)))
 
 
@@ -419,9 +465,9 @@ def slider_drop_point(piece_center: Point, piece_origin: Point, track_origin: Po
 
 def expected_requests(args: argparse.Namespace) -> ExpectedRequests:
     if args.action == CLICK_GATE_ACTION:
-        return ExpectedRequests(submit_path=GATE_OPEN_PATH, content_path=GATE_PATH)
+        return GATE_AREAS[args.area]
     if args.action == LOGIN_ACTION:
-        return ExpectedRequests(submit_path=LOGIN_PATH, content_path=LOGIN_LANDING_PATH)
+        return LOGIN_AREAS[args.area]
     wall_path = f"{CAPTCHA_ROOT}/{args.kind}/"
     return ExpectedRequests(submit_path=f"{wall_path}verify", content_path=wall_path)
 
@@ -435,6 +481,141 @@ def content_reached(entries: Sequence[LoggedRequest], expected: ExpectedRequests
         elif submitted and entry == LoggedRequest("GET", expected.content_path):
             return True
     return False
+
+
+def png_chunk(kind: bytes, data: bytes) -> bytes:
+    return PNG_CHUNK_HEAD.pack(len(data), kind) + data + PNG_CRC.pack(zlib.crc32(kind + data))
+
+
+def encode_png(frame: Frame) -> bytes:
+    """An 8-bit RGBA PNG of the frame, every row stored with filter 0, so no image library is needed."""
+    row_bytes = frame.width * RGBA_CHANNELS
+    rows = b"".join(
+        b"\x00" + frame.pixels[top : top + row_bytes] for top in range(0, frame.height * row_bytes, row_bytes)
+    )
+    header = PNG_HEADER.pack(frame.width, frame.height, PNG_BIT_DEPTH, PNG_RGBA, 0, 0, 0)
+    return (
+        PNG_SIGNATURE
+        + png_chunk(b"IHDR", header)
+        + png_chunk(b"IDAT", zlib.compress(rows))
+        + png_chunk(b"IEND", b"")
+    )
+
+
+def _png_chunks(data: bytes) -> Iterator[tuple[bytes, bytes]]:
+    position = len(PNG_SIGNATURE)
+    while position < len(data):
+        start = position + PNG_CHUNK_HEAD.size
+        if start > len(data):
+            raise DriverError("the PNG ends inside a chunk")
+        length, kind = PNG_CHUNK_HEAD.unpack_from(data, position)
+        if start + length + PNG_CRC.size > len(data):
+            raise DriverError("the PNG ends inside a chunk")
+        yield kind, data[start : start + length]
+        position = start + length + PNG_CRC.size
+
+
+def paeth_predictor(left: int, up: int, up_left: int) -> int:
+    estimate = left + up - up_left
+    distances = (abs(estimate - left), abs(estimate - up), abs(estimate - up_left))
+    if distances[0] <= distances[1] and distances[0] <= distances[2]:
+        return left
+    return up if distances[1] <= distances[2] else up_left
+
+
+def _unfiltered(kind: int, line: bytes, previous: bytes, channels: int) -> bytearray:
+    row = bytearray(line)
+    if kind == 0:
+        return row
+    for index, value in enumerate(row):
+        left = row[index - channels] if index >= channels else 0
+        up = previous[index]
+        up_left = previous[index - channels] if index >= channels else 0
+        if kind == 1:
+            row[index] = (value + left) & 0xFF
+        elif kind == 2:
+            row[index] = (value + up) & 0xFF
+        elif kind == 3:
+            row[index] = (value + (left + up) // 2) & 0xFF
+        elif kind == 4:
+            row[index] = (value + paeth_predictor(left, up, up_left)) & 0xFF
+        else:
+            raise DriverError(f"the PNG uses the unknown row filter {kind}")
+    return row
+
+
+def decode_png(data: bytes) -> Frame:
+    """The RGBA frame of an 8-bit RGB or RGBA PNG that is not interlaced, the kind encode_png and noVNC write.
+
+    Raises:
+        DriverError: for any other PNG or for bytes that are no PNG.
+    """
+    if not data.startswith(PNG_SIGNATURE):
+        raise DriverError("the file is not a PNG")
+    chunks = list(_png_chunks(data))
+    if not chunks or chunks[0][0] != b"IHDR" or len(chunks[0][1]) != PNG_HEADER.size:
+        raise DriverError("the PNG has no header chunk")
+    width, height, depth, color_type, _, _, interlace = PNG_HEADER.unpack(chunks[0][1])
+    if depth != PNG_BIT_DEPTH or color_type not in PNG_CHANNELS or interlace:
+        raise DriverError("only 8-bit RGB or RGBA PNG files that are not interlaced can be compared")
+    channels = PNG_CHANNELS[color_type]
+    stride = width * channels
+    try:
+        raw = zlib.decompress(b"".join(body for kind, body in chunks if kind == b"IDAT"))
+    except zlib.error:
+        raise DriverError("the PNG image data does not inflate") from None
+    if len(raw) != height * (stride + 1):
+        raise DriverError("the PNG image data does not match its size")
+    pixels = bytearray()
+    previous = bytes(stride)
+    for top in range(0, len(raw), stride + 1):
+        row = _unfiltered(raw[top], raw[top + 1 : top + 1 + stride], previous, channels)
+        previous = bytes(row)
+        if channels == RGB_CHANNELS:
+            row = bytearray(
+                b"".join(bytes(row[x : x + RGB_CHANNELS]) + b"\xff" for x in range(0, stride, RGB_CHANNELS))
+            )
+        pixels += row
+    return Frame(width, height, bytes(pixels))
+
+
+def _inside(x: int, y: int, boxes: Sequence[Region]) -> bool:
+    return any(box.x <= x < box.x + box.width and box.y <= y < box.y + box.height for box in boxes)
+
+
+def frame_difference(
+    first: Frame, second: Frame, ignored: Sequence[Region], threshold: int
+) -> FrameDifference:
+    """Pixels outside the ignored boxes where a colour channel moved more than threshold, and their box."""
+    if (first.width, first.height) != (second.width, second.height):
+        return FrameDifference(changed_pixels=0, box=None, size_differs=True)
+    changed = 0
+    left, top, right, bottom = first.width, first.height, -1, -1
+    row_bytes = first.width * RGBA_CHANNELS
+    for y in range(first.height):
+        start = y * row_bytes
+        if first.pixels[start : start + row_bytes] == second.pixels[start : start + row_bytes]:
+            continue
+        for x in range(first.width):
+            a, b = _pixel_at(first, x, y), _pixel_at(second, x, y)
+            if max(abs(a[k] - b[k]) for k in range(RGB_CHANNELS)) <= threshold or _inside(x, y, ignored):
+                continue
+            changed += 1
+            left, top, right, bottom = min(left, x), min(top, y), max(right, x), max(bottom, y)
+    box = Region(left, top, right - left + 1, bottom - top + 1) if changed else None
+    return FrameDifference(changed_pixels=changed, box=box)
+
+
+def difference_report(difference: FrameDifference, reference: Path, threshold: int) -> str:
+    if difference.size_differs:
+        return f"the screen and {reference} differ in size"
+    if difference.box is None:
+        return f"the screen matches {reference} outside the ignored boxes"
+    box = difference.box
+    return (
+        f"{difference.changed_pixels} pixels outside the ignored boxes differ from {reference} by more than "
+        f"{threshold} in the box {box.x},{box.y},{box.width},{box.height}"
+    )
 
 
 class Deadline:
@@ -682,7 +863,7 @@ async def _drive(
     layout: Layout,
     credentials: Credentials | None,
     deadline: Deadline,
-) -> None:
+) -> str:
     viewer = Viewer(await browser.new_page(), deadline, args.window)
     await viewer.connect(viewer_url(args.vnc_url), os.environ.get(VNC_CREDENTIAL_ENV))
     await viewer.fit_to_canvas()
@@ -696,14 +877,47 @@ async def _drive(
             f"the markers are gone but the fake site log shows no GET {expected.content_path} "
             f"after POST {expected.submit_path}"
         )
+    return "the wall is gone"
 
 
-async def run(args: argparse.Namespace, layout: Layout, credentials: Credentials | None) -> None:
+async def capture_screen(viewer: Viewer, args: argparse.Namespace, deadline: Deadline) -> str:
+    """Save the settled noVNC screen as args.out and compare it with args.compare_to when one is named.
+
+    Raises:
+        DriverError: when the screen never shows, cannot be saved, or differs from the other PNG.
+    """
+    reference = decode_png(args.compare_to.read_bytes()) if args.compare_to is not None else None
+    await viewer.fit_to_canvas()
+    await asyncio.sleep(min(args.settle, deadline.seconds_left("the screen settled")))
+    captured = await viewer.frame()
+    if captured is None:
+        raise DriverError("the noVNC screen never showed")
+    frame, _ = captured
+    args.out.write_bytes(encode_png(frame))
+    saved = f"saved the {frame.width}x{frame.height} screen to {args.out}"
+    if reference is None:
+        return saved
+    difference = frame_difference(frame, reference, args.ignore, args.threshold)
+    report = difference_report(difference, args.compare_to, args.threshold)
+    if difference.size_differs or difference.box is not None:
+        raise DriverError(f"{saved}, but {report}")
+    return f"{saved}, {report}"
+
+
+async def _screenshot(browser: Browser, args: argparse.Namespace, deadline: Deadline) -> str:
+    viewer = Viewer(await browser.new_page(), deadline, args.window)
+    await viewer.connect(viewer_url(args.vnc_url, view_only=True), os.environ.get(VNC_CREDENTIAL_ENV))
+    return await capture_screen(viewer, args, deadline)
+
+
+async def run(args: argparse.Namespace, layout: Layout, credentials: Credentials | None) -> str:
     deadline = Deadline(args.timeout)
     async with async_playwright() as playwright:
         browser = await _launch(playwright)
         try:
-            await _drive(browser, args, layout, credentials, deadline)
+            if args.action == SCREENSHOT_ACTION:
+                return await _screenshot(browser, args, deadline)
+            return await _drive(browser, args, layout, credentials, deadline)
         except PlaywrightError:
             raise DriverError("the browser failed while driving the noVNC page") from None
         finally:
@@ -720,7 +934,7 @@ def positive_seconds(text: str) -> float:
     return seconds
 
 
-def window_region(text: str) -> Region:
+def _rectangle(text: str, name: str) -> Region:
     fields = text.split(",")
     try:
         x, y, width, height = (int(value) for value in fields)
@@ -730,9 +944,27 @@ def window_region(text: str) -> Region:
         ) from None
     if x < 0 or y < 0 or width <= 0 or height <= 0:
         raise argparse.ArgumentTypeError(
-            "the window needs x and y of 0 or more and a width and height above 0"
+            f"the {name} needs x and y of 0 or more and a width and height above 0"
         )
     return Region(x, y, width, height)
+
+
+def window_region(text: str) -> Region:
+    return _rectangle(text, "window")
+
+
+def ignored_box(text: str) -> Region:
+    return _rectangle(text, "ignored box")
+
+
+def channel_threshold(text: str) -> int:
+    try:
+        level = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of colour levels") from None
+    if not 0 <= level <= MAX_CHANNEL_LEVEL:
+        raise argparse.ArgumentTypeError(f"the threshold must be from 0 to {MAX_CHANNEL_LEVEL}")
+    return level
 
 
 def build_parser(layout: Layout) -> argparse.ArgumentParser:
@@ -757,9 +989,37 @@ def build_parser(layout: Layout) -> argparse.ArgumentParser:
     actions = parser.add_subparsers(dest="action", required=True)
     captcha = actions.add_parser(CLICK_CAPTCHA_ACTION, help="solve one of the fake site's captcha walls")
     captcha.add_argument("--kind", required=True, choices=[*layout.widget_click, SLIDER_KIND])
-    actions.add_parser(CLICK_GATE_ACTION, help=f"press the button of the {GATE_PATH} wall")
-    login = actions.add_parser(LOGIN_ACTION, help="sign in on the fake login site under /app/")
+    gate = actions.add_parser(CLICK_GATE_ACTION, help="press the button of a fake site button wall")
+    gate.add_argument(
+        "--area", choices=list(GATE_AREAS), default=DEFAULT_GATE_AREA, help=f"{GATE_PATH} wall or a pass wall"
+    )
+    login = actions.add_parser(LOGIN_ACTION, help="sign in on one of the fake site login areas")
     login.add_argument("--fixture", required=True, type=Path, help="path of fake-site/fixtures/login.json")
+    login.add_argument(
+        "--area", choices=list(LOGIN_AREAS), default=DEFAULT_LOGIN_AREA, help="where the site keeps the login"
+    )
+    screenshot = actions.add_parser(SCREENSHOT_ACTION, help="save the noVNC screen as a PNG, view only")
+    screenshot.add_argument("--out", required=True, type=Path, help="path of the PNG to write")
+    screenshot.add_argument(
+        "--settle",
+        type=positive_seconds,
+        default=DEFAULT_SETTLE_SECONDS,
+        help="seconds to wait after noVNC connected before the screen is read",
+    )
+    screenshot.add_argument("--compare-to", type=Path, default=None, help="PNG the screen must match")
+    screenshot.add_argument(
+        "--ignore",
+        type=ignored_box,
+        action="append",
+        default=[],
+        help="x,y,width,height box left out of the comparison, such as the toolbar clock, repeatable",
+    )
+    screenshot.add_argument(
+        "--threshold",
+        type=channel_threshold,
+        default=DEFAULT_CHANNEL_THRESHOLD,
+        help="largest colour channel difference that still counts as the same pixel",
+    )
     return parser
 
 
@@ -772,11 +1032,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"novnc_driver: could not read the login fixture ({type(error).__name__})\n")
         return EXIT_FAILURE
     try:
-        asyncio.run(run(args, layout, credentials))
-    except DriverError as error:
+        outcome = asyncio.run(run(args, layout, credentials))
+    except (DriverError, OSError) as error:
         sys.stderr.write(f"novnc_driver: {error}\n")
         return EXIT_FAILURE
-    sys.stdout.write("novnc_driver: the wall is gone\n")
+    sys.stdout.write(f"novnc_driver: {outcome}\n")
     return EXIT_SUCCESS
 
 

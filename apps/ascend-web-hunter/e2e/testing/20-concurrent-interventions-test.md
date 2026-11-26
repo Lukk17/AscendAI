@@ -561,7 +561,7 @@ is the route template, and `/mcp` for the MCP endpoint, which has no template. `
 One recreate with two copies, approved by the owner in one line. From the repository root, bash:
 
 ```bash
-WEB_HUNTER_REPLICAS=2 NOVNC_PUBLIC_URL=http://127.0.0.1:7021 WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site DOWNLOAD_RETENTION_SWEEP_SECONDS=10 docker compose up -d ascend-web-hunter ascend-web-hunter-edge
+WEB_HUNTER_REPLICAS=2 NOVNC_PUBLIC_URL=http://127.0.0.1:7021 WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa DOWNLOAD_RETENTION_SWEEP_SECONDS=10 docker compose up -d ascend-web-hunter ascend-web-hunter-edge
 ```
 
 PowerShell, one command per block, the variables removed afterwards:
@@ -575,7 +575,7 @@ $env:NOVNC_PUBLIC_URL = "http://127.0.0.1:7021"
 ```
 
 ```powershell
-$env:WEB_HUNTER_ALLOWED_PRIVATE_HOSTS = "e2e-fake-site"
+$env:WEB_HUNTER_ALLOWED_PRIVATE_HOSTS = "e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa"
 ```
 
 ```powershell
@@ -1160,13 +1160,13 @@ download state of the tenants `e2e-crawl-a` and `e2e-dl-a` with the commands of 
 to one copy with one approved recreate, the other three variables unset. From the repository root, bash:
 
 ```bash
-WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site docker compose up -d ascend-web-hunter ascend-web-hunter-edge
+WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa docker compose up -d ascend-web-hunter ascend-web-hunter-edge
 ```
 
 PowerShell, one command per block:
 
 ```powershell
-$env:WEB_HUNTER_ALLOWED_PRIVATE_HOSTS = "e2e-fake-site"
+$env:WEB_HUNTER_ALLOWED_PRIVATE_HOSTS = "e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa"
 ```
 
 ```powershell

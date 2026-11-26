@@ -1,6 +1,7 @@
 import importlib.util
 import re
 import sys
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.cookies import Morsel, SimpleCookie
@@ -69,18 +70,36 @@ class SiteverifyStub:
         return httpx.Response(self.status_code, json=self.answer)
 
 
+@dataclass
+class FakeClock:
+    now: float = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
 @pytest.fixture
 def siteverify() -> SiteverifyStub:
     return SiteverifyStub()
 
 
 @pytest.fixture
-def fake_site(siteverify: SiteverifyStub) -> Iterator[ModuleType]:
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def fake_site(siteverify: SiteverifyStub, clock: FakeClock) -> Iterator[ModuleType]:
     FAKE_SITE.reset_state()
     FAKE_SITE.app.state.siteverify_transport = httpx.MockTransport(siteverify.handle)
+    FAKE_SITE.app.state.clock = clock
     yield FAKE_SITE
     FAKE_SITE.reset_state()
     FAKE_SITE.app.state.siteverify_transport = None
+    FAKE_SITE.app.state.clock = time.time
 
 
 @pytest.fixture

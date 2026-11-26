@@ -6,12 +6,17 @@ spec can assert on observable state instead of service logs.
 
 Control paths (never written to the request log):
   GET  /__requests  the log, one entry per content request
-  POST /__reset     empties the log, the captcha passes, the login sessions and
-                    the slider gaps, answers {"reset": true}
+  POST /__reset     empties the log, the captcha passes, the login sessions of
+                    every login area, the passes of every pass wall and the
+                    slider gaps, answers {"reset": true}
   POST /__state     {"page": "/article", "present": false} makes a page 404,
                     {"page": "/article", "present": true} restores it,
                     {"page": "/product", "layout": 2} selects layout 2.
-  POST /__revoke    empties the login sessions, answers {"revoked": true}
+  POST /__revoke    empties the login sessions of every login area, answers
+                    {"revoked": true}
+
+E2E_SHORT_LIFETIME_SECONDS (default 60) is the lifetime of the short login and
+the short captcha pass.
 
 Log entry shape: method, path, if_none_match, if_modified_since, bytes_sent.
 Pages answer a stable ETag; a matching If-None-Match gets HTTP 304.
@@ -21,13 +26,16 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
 import secrets
+import time
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from html import escape as html_escape
 from pathlib import Path
 from string import Template
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 from anyio import Path as AnyioPath
@@ -124,10 +132,11 @@ def submit_button(label: str) -> str:
     )
 
 
-GATE_BUTTON = (
-    f'<form id="gate-open" action="{GATE_OPEN_PATH}" method="post">'
-    f"{submit_button('I am human, open the file')}</form>"
-)
+def button_form(form_id: str, action: str, label: str) -> str:
+    return f'<form id="{form_id}" action="{action}" method="post">{submit_button(label)}</form>'
+
+
+GATE_BUTTON = button_form("gate-open", GATE_OPEN_PATH, "I am human, open the file")
 
 request_log: list[dict[str, Any]] = []
 gone_pages: set[str] = set()
@@ -549,6 +558,8 @@ CAPTCHA_CANARIES: dict[str, str] = {
     "slider": "The PETREL-SPINDLE ledger lists 9 signal flags mended in the Mirell sail shed.",
 }
 FEED_CANARY = "The WREN-HARBOUR journal records 23 lantern repairs on the north quay in May."
+FEED_TITLE = "Mirell field journal"
+LEDGER_TITLE = "Mirell harbour ledger"
 
 CONTENT_LINKS: tuple[tuple[str, str], ...] = (
     ("/", "Fake site index"),
@@ -661,21 +672,25 @@ def _content_article(heading: str, canary: str) -> str:
     return f"<article><h1>{heading}</h1><p>{canary}</p>{paragraphs}</article><nav><ul>{links}</ul></nav>"
 
 
+def harbour_ledger_page(canary: str) -> str:
+    return _document(LEDGER_TITLE, _content_article(LEDGER_TITLE, canary))
+
+
 def captcha_content_page(kind: str) -> str:
-    return _document(
-        "Mirell harbour ledger", _content_article("Mirell harbour ledger", CAPTCHA_CANARIES[kind])
-    )
+    return harbour_ledger_page(CAPTCHA_CANARIES[kind])
 
 
-def feed_page() -> str:
-    return _document("Mirell field journal", _content_article("Mirell field journal", FEED_CANARY))
+def feed_page(canary: str = FEED_CANARY) -> str:
+    return _document(FEED_TITLE, _content_article(FEED_TITLE, canary))
 
 
-def login_page(next_path: str, *, refused: bool = False) -> str:
+def login_page(
+    next_path: str, *, refused: bool = False, action: str = APP_LOGIN_PATH, script: str = ""
+) -> str:
     input_style = fixed_box_style(INPUT_SIZE)
     error = f'<p class="login-error">{LOGIN_ERROR_LINE}</p>' if refused else ""
     form = (
-        f'<form id="e2e-login" action="{APP_LOGIN_PATH}" method="post"><h1>Sign in</h1>{error}'
+        f'<form id="e2e-login" action="{action}" method="post"><h1>Sign in</h1>{error}'
         '<label for="username">User name</label>'
         + anchored(
             PRIMARY_COLOR,
@@ -690,7 +705,7 @@ def login_page(next_path: str, *, refused: bool = False) -> str:
         + submit_button("Sign in")
         + "</form>"
     )
-    return _document("Sign in", form)
+    return _document("Sign in", form + (f"<script>{script}</script>" if script else ""))
 
 
 def _logged(request: Request, response: Response) -> Response:
@@ -809,17 +824,27 @@ async def login_page_handler(request: Request) -> Response:
     return _logged(request, HTMLResponse(login_page(next_path)))
 
 
+def _next_refused(request: Request) -> Response:
+    return _logged(request, PlainTextResponse(NEXT_REFUSED_LINE, status_code=NEXT_REFUSED_STATUS))
+
+
+def _credentials_refused(
+    request: Request, fields: dict[str, str], next_address: str, action: str
+) -> Response | None:
+    if _credentials_match(fields):
+        return None
+    page_html = login_page(next_address, refused=True, action=action)
+    return _logged(request, HTMLResponse(page_html, status_code=LOGIN_REFUSED_STATUS))
+
+
 async def login_submit_handler(request: Request) -> Response:
     fields = await _form_fields(request)
     next_path = same_site_path(fields.get(RETURN_PARAMETER) or APP_FEED_PATH)
     if next_path is None:
-        return _logged(
-            request, PlainTextResponse("next must be a path on this site", status_code=NEXT_REFUSED_STATUS)
-        )
-    if not _credentials_match(fields):
-        return _logged(
-            request, HTMLResponse(login_page(next_path, refused=True), status_code=LOGIN_REFUSED_STATUS)
-        )
+        return _next_refused(request)
+    refusal = _credentials_refused(request, fields, next_path, APP_LOGIN_PATH)
+    if refusal is not None:
+        return refusal
     token = _new_token()
     login_sessions.add(token)
     response = RedirectResponse(next_path, status_code=303)
@@ -827,8 +852,450 @@ async def login_submit_handler(request: Request) -> Response:
     return _logged(request, response)
 
 
-async def revoke_handler(_request: Request) -> Response:
+LIFETIME_ENV = "E2E_SHORT_LIFETIME_SECONDS"
+DEFAULT_SHORT_LIFETIME_SECONDS = 60
+
+
+def short_lifetime_seconds(environ: Mapping[str, str]) -> int:
+    """Lifetime in seconds of the short login and the short pass, LIFETIME_ENV or the default.
+
+    Raises:
+        ValueError: when the value is not a whole number above 0.
+    """
+    raw = environ.get(LIFETIME_ENV, "").strip()
+    if not raw:
+        return DEFAULT_SHORT_LIFETIME_SECONDS
+    seconds = int(raw)
+    if seconds <= 0:
+        raise ValueError(f"{LIFETIME_ENV} must be a whole number of seconds above 0")
+    return seconds
+
+
+SHORT_LIFETIME_SECONDS = short_lifetime_seconds(os.environ)
+
+JS_COOKIE_AREA = "js-cookie"
+LOCAL_STORAGE_AREA = "local-storage"
+INDEXEDDB_AREA = "indexeddb"
+SUB_DOMAIN_AREA = "sub-domain"
+SHORT_LOGIN_AREA = "short-login"
+UA_WALL_AREA = "ua-pass"
+SHORT_WALL_AREA = "short-pass"
+LOGIN_AREAS: tuple[str, ...] = (
+    JS_COOKIE_AREA,
+    LOCAL_STORAGE_AREA,
+    INDEXEDDB_AREA,
+    SUB_DOMAIN_AREA,
+    SHORT_LOGIN_AREA,
+)
+WALL_AREAS: tuple[str, ...] = (UA_WALL_AREA, SHORT_WALL_AREA)
+AREA_CANARIES: dict[str, str] = {
+    JS_COOKIE_AREA: "The CORMORANT-LEDGE journal records 17 net repairs on the west slipway in April.",
+    LOCAL_STORAGE_AREA: "The PUFFIN-CAPSTAN journal records 41 rope splices in the Mirell boat store.",
+    INDEXEDDB_AREA: "The SKUA-BEACON journal records 29 lamp wicks trimmed on the outer mole in August.",
+    SUB_DOMAIN_AREA: "The SANDPIPER-WINCH journal records 12 hull patches at the Mirell dry dock in July.",
+    SHORT_LOGIN_AREA: "The DUNLIN-HAWSER journal records 8 anchor chains checked at the Mirell pier.",
+    UA_WALL_AREA: "The GUILLEMOT-RUDDER ledger lists 36 oar locks oiled in the Mirell boat shed.",
+    SHORT_WALL_AREA: "The FULMAR-TILLER ledger lists 27 buoy lights tested off the Mirell point.",
+}
+
+JS_SESSION_COOKIE = "e2e_js_session"
+LOCAL_STORAGE_KEY = "e2e_ls_token"
+INDEXEDDB_NAME = "firebaseLocalStorageDb"
+INDEXEDDB_STORE = "firebaseLocalStorage"
+INDEXEDDB_KEY = "firebase:authUser:e2e-fake-api-key:[DEFAULT]"
+SUB_DOMAIN_COOKIE = "e2e_sso_session"
+SHORT_SESSION_COOKIE = "e2e_short_session"
+SSO_BASE_DOMAIN = "e2e-fake-site.home.arpa"
+SSO_AUTH_HOST = f"auth.{SSO_BASE_DOMAIN}"
+SSO_SITE_HOST = f"www.{SSO_BASE_DOMAIN}"
+SSO_FEED_PATH = "/sso/feed"
+SSO_LOGIN_PATH = "/sso/login"
+SHORT_FEED_PATH = "/short/feed"
+SHORT_LOGIN_PATH = "/short/login"
+SHELL_LOADING_LINE = "Loading the journal."
+API_REFUSED_LINE = "Sign in first."
+NEXT_REFUSED_LINE = "next must be a path on this site"
+BEARER_SCHEME = "bearer"
+WEB_SCHEMES = ("http", "https")
+
+
+@dataclass(frozen=True)
+class IssuedToken:
+    issued_at: float
+    user_agent: str
+
+
+issued_tokens: dict[str, dict[str, IssuedToken]] = {area: {} for area in (*LOGIN_AREAS, *WALL_AREAS)}
+
+
+def _issue_token(area: str, request: Request) -> str:
+    token = _new_token()
+    issued_tokens[area][token] = IssuedToken(request.app.state.clock(), request.headers.get("user-agent", ""))
+    return token
+
+
+def _token_holds(
+    area: str, token: str, request: Request, *, short_lived: bool = False, same_user_agent: bool = False
+) -> bool:
+    issued = issued_tokens[area].get(token)
+    if issued is None:
+        return False
+    if short_lived and request.app.state.clock() - issued.issued_at >= SHORT_LIFETIME_SECONDS:
+        return False
+    return not same_user_agent or issued.user_agent == request.headers.get("user-agent", "")
+
+
+def _bearer_token(request: Request) -> str:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    return token.strip() if scheme.casefold() == BEARER_SCHEME else ""
+
+
+JS_COOKIE_STORE_SCRIPT = Template(
+    """const store = {
+  keep: async (token) => { document.cookie = "$cookie=" + token + "; path=/"; },
+};"""
+).substitute(cookie=JS_SESSION_COOKIE)
+
+LOCAL_STORAGE_STORE_SCRIPT = Template(
+    """const store = {
+  read: async () => localStorage.getItem("$key"),
+  keep: async (token) => { localStorage.setItem("$key", token); },
+  forget: async () => { localStorage.removeItem("$key"); },
+};"""
+).substitute(key=LOCAL_STORAGE_KEY)
+
+INDEXEDDB_STORE_SCRIPT = Template(
+    """const store = (() => {
+  const openStore = () => new Promise((resolve, reject) => {
+    const opening = indexedDB.open("$name", 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore("$objects", { keyPath: "fbase_key" });
+    opening.onsuccess = () => resolve(opening.result);
+    opening.onerror = () => reject(opening.error);
+  });
+  const run = async (mode, act) => {
+    const database = await openStore();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction("$objects", mode);
+      const request = act(transaction.objectStore("$objects"));
+      transaction.oncomplete = () => { database.close(); resolve(request.result); };
+      transaction.onerror = () => { database.close(); reject(transaction.error); };
+    });
+  };
+  return {
+    read: async () => {
+      const entry = await run("readonly", (objects) => objects.get("$key"));
+      return entry ? entry.value.stsTokenManager.accessToken : null;
+    },
+    keep: (token) => run("readwrite", (objects) => objects.put({
+      fbase_key: "$key", value: { uid: "$uid", stsTokenManager: { accessToken: token } },
+    })),
+    forget: () => run("readwrite", (objects) => objects.delete("$key")),
+  };
+})();"""
+).substitute(name=INDEXEDDB_NAME, objects=INDEXEDDB_STORE, key=INDEXEDDB_KEY, uid=LOGIN_ACCOUNT["username"])
+
+SCRIPT_LOGIN = Template(
+    """$store
+(() => {
+  const form = document.getElementById("e2e-login");
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const body = new URLSearchParams(new FormData(form));
+    const answer = await fetch(form.action, { method: "POST", body });
+    if (!answer.ok) {
+      const line = document.createElement("p");
+      line.className = "login-error";
+      line.textContent = "$error";
+      form.querySelector("h1").after(line);
+      return;
+    }
+    const { token } = await answer.json();
+    await store.keep(token);
+    location.assign(form.elements.namedItem("$next_field").value);
+  });
+})();"""
+)
+
+SCRIPT_SHELL = Template(
+    """$store
+(async () => {
+  const toLogin = () => location.replace("$login");
+  const token = await store.read();
+  if (!token) { toLogin(); return; }
+  const answer = await fetch("$api", { headers: { Authorization: "Bearer " + token } });
+  if (!answer.ok) { await store.forget(); toLogin(); return; }
+  const journal = await answer.json();
+  document.title = journal.title;
+  document.getElementById("app").innerHTML = journal.article;
+})();"""
+)
+
+
+@dataclass(frozen=True)
+class ScriptLoginArea:
+    """A login whose proof the page's own script keeps, never a Set-Cookie header.
+
+    With a server_cookie the server reads that script-set cookie on the feed, otherwise the feed is
+    a script shell whose text comes from the API with the token as a bearer header.
+    """
+
+    name: str
+    root: str
+    store_script: str
+    server_cookie: str | None
+
+    @property
+    def page_from_api(self) -> bool:
+        return self.server_cookie is None
+
+    @property
+    def feed_path(self) -> str:
+        return f"{self.root}/feed"
+
+    @property
+    def login_path(self) -> str:
+        return f"{self.root}/login"
+
+    @property
+    def api_login_path(self) -> str:
+        return f"{self.root}/api/login"
+
+    @property
+    def api_feed_path(self) -> str:
+        return f"{self.root}/api/feed"
+
+    @property
+    def login_redirect(self) -> str:
+        return f"{self.login_path}?{RETURN_PARAMETER}={self.feed_path}"
+
+
+SCRIPT_LOGIN_AREAS: tuple[ScriptLoginArea, ...] = (
+    ScriptLoginArea(JS_COOKIE_AREA, "/app-js", JS_COOKIE_STORE_SCRIPT, server_cookie=JS_SESSION_COOKIE),
+    ScriptLoginArea(LOCAL_STORAGE_AREA, "/app-ls", LOCAL_STORAGE_STORE_SCRIPT, server_cookie=None),
+    ScriptLoginArea(INDEXEDDB_AREA, "/app-idb", INDEXEDDB_STORE_SCRIPT, server_cookie=None),
+)
+
+Handler = Callable[[Request], Awaitable[Response]]
+
+
+def script_login_page(area: ScriptLoginArea, next_path: str) -> str:
+    script = SCRIPT_LOGIN.substitute(
+        store=area.store_script, error=LOGIN_ERROR_LINE, next_field=RETURN_PARAMETER
+    )
+    return login_page(next_path, action=area.api_login_path, script=script)
+
+
+def script_shell_page(area: ScriptLoginArea) -> str:
+    script = SCRIPT_SHELL.substitute(
+        store=area.store_script, login=area.login_redirect, api=area.api_feed_path
+    )
+    return _document(FEED_TITLE, f'<div id="app"><p>{SHELL_LOADING_LINE}</p></div><script>{script}</script>')
+
+
+def _script_login_page_handler(area: ScriptLoginArea) -> Handler:
+    async def handler(request: Request) -> Response:
+        asked = request.query_params.get(RETURN_PARAMETER) or area.feed_path
+        next_path = same_site_path(asked) or area.feed_path
+        return _logged(request, HTMLResponse(script_login_page(area, next_path)))
+
+    return handler
+
+
+def _api_login_handler(area: ScriptLoginArea) -> Handler:
+    async def handler(request: Request) -> Response:
+        if not _credentials_match(await _form_fields(request)):
+            refused = JSONResponse({"error": LOGIN_ERROR_LINE}, status_code=LOGIN_REFUSED_STATUS)
+            return _logged(request, refused)
+        return _logged(request, JSONResponse({"token": _issue_token(area.name, request)}))
+
+    return handler
+
+
+def _script_feed_handler(area: ScriptLoginArea) -> Handler:
+    async def handler(request: Request) -> Response:
+        if area.server_cookie is None:
+            return _logged(request, HTMLResponse(script_shell_page(area)))
+        if _token_holds(area.name, request.cookies.get(area.server_cookie, ""), request):
+            return _logged(request, HTMLResponse(feed_page(AREA_CANARIES[area.name])))
+        return _logged(request, RedirectResponse(area.login_redirect, status_code=302))
+
+    return handler
+
+
+def _api_feed_handler(area: ScriptLoginArea) -> Handler:
+    async def handler(request: Request) -> Response:
+        if not _token_holds(area.name, _bearer_token(request), request):
+            refused = JSONResponse({"error": API_REFUSED_LINE}, status_code=LOGIN_REFUSED_STATUS)
+            return _logged(request, refused)
+        article = _content_article(FEED_TITLE, AREA_CANARIES[area.name])
+        return _logged(request, JSONResponse({"title": FEED_TITLE, "article": article}))
+
+    return handler
+
+
+def _origin(request: Request, host: str) -> str:
+    port = request.url.port
+    return f"{request.url.scheme}://{host}" if port is None else f"{request.url.scheme}://{host}:{port}"
+
+
+def _on_host(request: Request, host: str) -> bool:
+    return (request.url.hostname or "").lower() == host
+
+
+def sso_return_address(value: str) -> str | None:
+    """value when it is an http or https address on the sub domain site, else None."""
+    if "\\" in value or not value.isprintable():
+        return None
+    parts = urlsplit(value)
+    try:
+        _ = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in WEB_SCHEMES or parts.hostname != SSO_SITE_HOST:
+        return None
+    if parts.username is not None or parts.password is not None:
+        return None
+    return value
+
+
+def _not_found(request: Request) -> Response:
+    return _logged(request, PlainTextResponse("not found", status_code=404))
+
+
+async def sso_feed_handler(request: Request) -> Response:
+    if not _on_host(request, SSO_SITE_HOST):
+        return _not_found(request)
+    if _token_holds(SUB_DOMAIN_AREA, request.cookies.get(SUB_DOMAIN_COOKIE, ""), request):
+        return _logged(request, HTMLResponse(feed_page(AREA_CANARIES[SUB_DOMAIN_AREA])))
+    query = urlencode({RETURN_PARAMETER: f"{_origin(request, SSO_SITE_HOST)}{SSO_FEED_PATH}"})
+    location = f"{_origin(request, SSO_AUTH_HOST)}{SSO_LOGIN_PATH}?{query}"
+    return _logged(request, RedirectResponse(location, status_code=302))
+
+
+async def sso_login_page_handler(request: Request) -> Response:
+    if not _on_host(request, SSO_AUTH_HOST):
+        return _not_found(request)
+    asked = sso_return_address(request.query_params.get(RETURN_PARAMETER, ""))
+    next_address = asked or f"{_origin(request, SSO_SITE_HOST)}{SSO_FEED_PATH}"
+    return _logged(request, HTMLResponse(login_page(next_address, action=SSO_LOGIN_PATH)))
+
+
+async def sso_login_submit_handler(request: Request) -> Response:
+    if not _on_host(request, SSO_AUTH_HOST):
+        return _not_found(request)
+    fields = await _form_fields(request)
+    next_address = sso_return_address(fields.get(RETURN_PARAMETER, ""))
+    if next_address is None:
+        return _next_refused(request)
+    refusal = _credentials_refused(request, fields, next_address, SSO_LOGIN_PATH)
+    if refusal is not None:
+        return refusal
+    response = RedirectResponse(next_address, status_code=303)
+    response.set_cookie(
+        SUB_DOMAIN_COOKIE,
+        _issue_token(SUB_DOMAIN_AREA, request),
+        path="/",
+        domain=SSO_BASE_DOMAIN,
+        httponly=True,
+    )
+    return _logged(request, response)
+
+
+async def short_feed_handler(request: Request) -> Response:
+    token = request.cookies.get(SHORT_SESSION_COOKIE, "")
+    if _token_holds(SHORT_LOGIN_AREA, token, request, short_lived=True):
+        return _logged(request, HTMLResponse(feed_page(AREA_CANARIES[SHORT_LOGIN_AREA])))
+    location = f"{SHORT_LOGIN_PATH}?{RETURN_PARAMETER}={SHORT_FEED_PATH}"
+    return _logged(request, RedirectResponse(location, status_code=302))
+
+
+async def short_login_page_handler(request: Request) -> Response:
+    asked = request.query_params.get(RETURN_PARAMETER) or SHORT_FEED_PATH
+    next_path = same_site_path(asked) or SHORT_FEED_PATH
+    return _logged(request, HTMLResponse(login_page(next_path, action=SHORT_LOGIN_PATH)))
+
+
+async def short_login_submit_handler(request: Request) -> Response:
+    fields = await _form_fields(request)
+    next_path = same_site_path(fields.get(RETURN_PARAMETER) or SHORT_FEED_PATH)
+    if next_path is None:
+        return _next_refused(request)
+    refusal = _credentials_refused(request, fields, next_path, SHORT_LOGIN_PATH)
+    if refusal is not None:
+        return refusal
+    response = RedirectResponse(next_path, status_code=303)
+    response.set_cookie(
+        SHORT_SESSION_COOKIE,
+        _issue_token(SHORT_LOGIN_AREA, request),
+        max_age=SHORT_LIFETIME_SECONDS,
+        path="/",
+        httponly=True,
+    )
+    return _logged(request, response)
+
+
+@dataclass(frozen=True)
+class PassWall:
+    """A one button captcha wall whose pass cookie is bound to the user agent or lives a short time."""
+
+    area: str
+    path: str
+    cookie: str
+    short_lived: bool
+    same_user_agent: bool
+
+    @property
+    def verify_path(self) -> str:
+        return f"{self.path}verify"
+
+
+PASS_WALLS: tuple[PassWall, ...] = (
+    PassWall(UA_WALL_AREA, "/ua-pass/", "e2e_ua_pass", short_lived=False, same_user_agent=True),
+    PassWall(SHORT_WALL_AREA, "/short-pass/", "e2e_short_pass", short_lived=True, same_user_agent=False),
+)
+WALL_BUTTON_LABEL = "I am human, open the page"
+
+
+def pass_wall_page(wall: PassWall) -> str:
+    button = button_form("pass-open", wall.verify_path, WALL_BUTTON_LABEL)
+    return PAGES["/turnstile-wall"].replace("</body>", f"{button}</body>", 1)
+
+
+def _pass_wall_handler(wall: PassWall) -> Handler:
+    async def handler(request: Request) -> Response:
+        token = request.cookies.get(wall.cookie, "")
+        if _token_holds(
+            wall.area, token, request, short_lived=wall.short_lived, same_user_agent=wall.same_user_agent
+        ):
+            return _logged(request, HTMLResponse(harbour_ledger_page(AREA_CANARIES[wall.area])))
+        return _logged(request, HTMLResponse(pass_wall_page(wall), status_code=WALL_STATUS))
+
+    return handler
+
+
+def _pass_verify_handler(wall: PassWall) -> Handler:
+    async def handler(request: Request) -> Response:
+        response = RedirectResponse(wall.path, status_code=303)
+        response.set_cookie(
+            wall.cookie,
+            _issue_token(wall.area, request),
+            max_age=SHORT_LIFETIME_SECONDS if wall.short_lived else None,
+            path=wall.path,
+            httponly=True,
+        )
+        return _logged(request, response)
+
+    return handler
+
+
+def revoke_logins() -> None:
     login_sessions.clear()
+    for area in LOGIN_AREAS:
+        issued_tokens[area].clear()
+
+
+async def revoke_handler(_request: Request) -> Response:
+    revoke_logins()
     return JSONResponse({"revoked": True})
 
 
@@ -842,7 +1309,9 @@ def reset_state() -> None:
     _state["product_layout"] = 1
     for passes in captcha_passes.values():
         passes.clear()
-    login_sessions.clear()
+    revoke_logins()
+    for area in WALL_AREAS:
+        issued_tokens[area].clear()
     slider_gaps.clear()
 
 
@@ -875,6 +1344,7 @@ async def state_handler(request: Request) -> Response:
 
 app = Starlette()
 app.state.siteverify_transport = None
+app.state.clock = time.time
 app.add_route("/__requests", requests_handler, methods=["GET"])
 app.add_route("/__reset", reset_handler, methods=["POST"])
 app.add_route("/__state", state_handler, methods=["POST"])
@@ -885,4 +1355,19 @@ app.add_route(CAPTCHA_ROOT + "/{kind}/verify", captcha_verify_handler, methods=[
 app.add_route(APP_FEED_PATH, feed_handler, methods=["GET"])
 app.add_route(APP_LOGIN_PATH, login_page_handler, methods=["GET"])
 app.add_route(APP_LOGIN_PATH, login_submit_handler, methods=["POST"])
+for script_area in SCRIPT_LOGIN_AREAS:
+    app.add_route(script_area.feed_path, _script_feed_handler(script_area), methods=["GET"])
+    app.add_route(script_area.login_path, _script_login_page_handler(script_area), methods=["GET"])
+    app.add_route(script_area.api_login_path, _api_login_handler(script_area), methods=["POST"])
+    if script_area.page_from_api:
+        app.add_route(script_area.api_feed_path, _api_feed_handler(script_area), methods=["GET"])
+app.add_route(SSO_FEED_PATH, sso_feed_handler, methods=["GET"])
+app.add_route(SSO_LOGIN_PATH, sso_login_page_handler, methods=["GET"])
+app.add_route(SSO_LOGIN_PATH, sso_login_submit_handler, methods=["POST"])
+app.add_route(SHORT_FEED_PATH, short_feed_handler, methods=["GET"])
+app.add_route(SHORT_LOGIN_PATH, short_login_page_handler, methods=["GET"])
+app.add_route(SHORT_LOGIN_PATH, short_login_submit_handler, methods=["POST"])
+for pass_wall in PASS_WALLS:
+    app.add_route(pass_wall.path, _pass_wall_handler(pass_wall), methods=["GET"])
+    app.add_route(pass_wall.verify_path, _pass_verify_handler(pass_wall), methods=["POST"])
 app.add_route("/{path:path}", content_handler)

@@ -36,11 +36,13 @@ Loopback port: `7031`. No service in the root `AGENTS.md` uses it (9917, 7017,
 Control paths (never written to the request log): `GET /__requests` answers the
 log per path (`method`, `path`, `if_none_match`, `if_modified_since`,
 `bytes_sent`), `POST /__reset` empties it, restores every page, and also
-forgets every captcha pass, every login session and every slider gap, `POST
+forgets every captcha pass, every login session and token of every login area,
+every pass of the two pass walls and every slider gap, `POST
 /__state` switches a page between present and gone (`{"page", "present"}`) or
 the product page between layouts (`{"page": "/product", "layout": 1|2}`),
-and `POST /__revoke` forgets every login session, answers
-`{"revoked": true}`, so the next `/app/feed` read meets the login wall again.
+and `POST /__revoke` forgets every login session and every token of the login
+areas below, answers `{"revoked": true}`, so the next read of any login area
+meets its login wall again. It keeps the captcha passes and the pass walls.
 
 Canary files (served under `/files/<name>` with the Content-Type below):
 
@@ -129,6 +131,28 @@ Walls a script can solve inside a NoVNC window. They are built in `../fake-site/
 - `/app/feed` answers, without a valid `e2e_session` cookie, 302 to `/app/login?next=/app/feed`. With it, HTTP 200 with the title `Mirell field journal`, the canary `The WREN-HARBOUR journal records 23 lantern repairs on the north quay in May.`, four paragraphs and six links.
 - `GET /app/login` answers HTTP 200 with the title `Sign in` and one form: a user name input, a visible password input, the hidden field `next` and a submit button. `POST /app/login` compares the posted values with `../fake-site/fixtures/login.json` (user `e2e-user`, test values only, not a real account). A match sets `e2e_session` (a random value kept in memory, path `/`, HttpOnly) and answers 303 to `next`, which must be a path of this site. An address with a scheme (`https://host/feed`, `javascript:alert(1)`), `//host`, a relative path without the leading `/` (`app/feed`), a backslash or a line break answers 400 with no cookie. A missing or empty `next`, on `GET /app/login` and on `POST /app/login` alike, falls back to `/app/feed`. A mismatch answers 401 with the login page and the line `The user name or password is wrong.`
 
+Five more login areas keep the proof of a login where real sites keep it, and two pass walls keep a captcha pass the way some real walls do. Each signs in with the same test user of `../fake-site/fixtures/login.json`, draws the same markers as `/app/login` or the gate wall, and has its own canary word on its protected page, listed in the table below. A wrong user name or password answers 401 with no proof, and a `next` that is not a path of the area's site is refused as on `/app/login`.
+
+- `js-cookie`, under `/app-js/`. `/app-js/feed` answers, without a valid `e2e_js_session` cookie, 302 to `/app-js/login?next=/app-js/feed`. The login page's own script sends the form as a fetch `POST /app-js/api/login`, which answers JSON with a token and no `Set-Cookie`, and the script then sets `e2e_js_session` with `document.cookie` (path `/`, not HttpOnly) and opens `next`.
+- `local-storage`, under `/app-ls/`. `/app-ls/feed` is a script shell with the title `Mirell field journal` and the line `Loading the journal.`. Its script reads the token from `localStorage` under `e2e_ls_token`. With no token it replaces the page with `/app-ls/login?next=/app-ls/feed`, the login wall. With a token it calls `GET /app-ls/api/feed` with `Authorization: Bearer <token>` and draws the journal from the JSON answer, and a 401 there removes the token and opens the login page. The login posts to `/app-ls/api/login` as above and keeps the token in `localStorage`. No cookie is ever set.
+- `indexeddb`, under `/app-idb/`. The same shell and API as `local-storage`, but the token sits in IndexedDB the way Firebase Auth stores it: database `firebaseLocalStorageDb`, object store `firebaseLocalStorage` with the key path `fbase_key`, one record with the key `firebase:authUser:e2e-fake-api-key:[DEFAULT]` and the value `{"uid": "e2e-user", "stsTokenManager": {"accessToken": <token>}}`.
+- `sub-domain`, on the host names `auth.e2e-fake-site.home.arpa` and `www.e2e-fake-site.home.arpa`. `/sso/feed` answers only on `www`, and without a valid `e2e_sso_session` cookie it answers 302 to `http://auth.e2e-fake-site.home.arpa:<port>/sso/login?next=<the www feed address>`. The login page and its `POST` answer only on `auth`. A match sets `e2e_sso_session` with `Domain=e2e-fake-site.home.arpa` (path `/`, HttpOnly) and answers 303 to `next`, which must be an `http` or `https` address on the `www` host with no user part. Any other host answers 404. `home.arpa` is a public suffix (RFC 8375), so a browser keeps that cookie for the whole site and sends it to `www`, and the service keys both host names by the site `e2e-fake-site.home.arpa`. A headless Chromium test, `../fake-site/tests/test_login_areas_browser.py`, checks that the browser keeps the cookie for `e2e-fake-site.home.arpa` and refuses one for `home.arpa`, for `arpa` and for the one-label `e2e-fake-site`.
+- `short-login`, under `/short/`. The same server cookie login as `/app/`, with the cookie `e2e_short_session`, which lives `E2E_SHORT_LIFETIME_SECONDS` seconds: the fake site sends it with that `Max-Age` and refuses the token on the feed once that time has passed since the sign in.
+- `ua-pass`, under `/ua-pass/`. Without a valid `e2e_ua_pass` cookie it answers HTTP 403 with the `/turnstile-wall` page plus one button `I am human, open the page` that sends `POST /ua-pass/verify`. That call sets `e2e_ua_pass` (path `/ua-pass/`, HttpOnly), remembers the `User-Agent` header of the call, and answers 303 back. The content page answers only when the cookie comes with the same `User-Agent`.
+- `short-pass`, under `/short-pass/`. The same wall and button, with the cookie `e2e_short_pass` (path `/short-pass/`), which lives `E2E_SHORT_LIFETIME_SECONDS` seconds like `e2e_short_session`.
+
+`E2E_SHORT_LIFETIME_SECONDS` is read from the fake site's environment when it starts, a whole number above 0, 60 when it is not set. Any other value stops the fake site at startup. The spec docker run leaves it unset.
+
+| Area | Profile in the specs | Canary text |
+|---|---|---|
+| `js-cookie` | `e2e-js` | The CORMORANT-LEDGE journal records 17 net repairs on the west slipway in April. |
+| `local-storage` | `e2e-ls` | The PUFFIN-CAPSTAN journal records 41 rope splices in the Mirell boat store. |
+| `indexeddb` | `e2e-idb` | The SKUA-BEACON journal records 29 lamp wicks trimmed on the outer mole in August. |
+| `sub-domain` | `e2e-sso` | The SANDPIPER-WINCH journal records 12 hull patches at the Mirell dry dock in July. |
+| `short-login` | `e2e-short` | The DUNLIN-HAWSER journal records 8 anchor chains checked at the Mirell pier. |
+| `ua-pass` | `e2e-ua` | The GUILLEMOT-RUDDER ledger lists 36 oar locks oiled in the Mirell boat shed. |
+| `short-pass` | `e2e-short-pass` | The FULMAR-TILLER ledger lists 27 buoy lights tested off the Mirell point. |
+
 Content canaries of the captcha pages, one per kind:
 
 | Kind | Canary text |
@@ -140,7 +164,7 @@ Content canaries of the captcha pages, one per kind:
 
 Marker layout. `../fake-site/fixtures/novnc-layout.json` is the one place every size and offset is named, and both `../fake-site/app.py` and `../harness/novnc_driver.py` read it. Each marker is a square of 16 by 16 pixels in one pure colour: primary `rgb(255,0,255)`, secondary `rgb(0,255,255)`, tertiary `rgb(255,255,0)`. A side marker sits 24 pixels left of the top left corner of its element. The vendor walls draw a primary marker beside the widget container and a secondary marker beside the 200 by 40 pixel submit button. The widget container has the fixed size `widget_size_px`, 304 by 78 pixels, the largest of the three vendor widgets, so the button below it stays where it was when the vendor script draws its widget. The slider wall draws a primary marker inside the piece, 12 pixels from its top left corner, and a secondary marker beside the left end of the track. The slider colours are named there too: the track `track_color` `rgb(221,221,221)`, the gap `gap_color` `rgb(85,85,85)` and the piece `piece_color` `rgb(34,136,85)`. The login page draws a primary marker beside the 260 by 32 pixel user name input, a tertiary marker beside the password input and a secondary marker beside the button. The gate wall draws one secondary marker beside its button. The checkbox click points inside the vendor widgets (`widget_click_px`) were measured on a live run on 2026-11-23, as the centre of the drawn checkbox from the top left corner of the widget container: hCaptcha 31 by 37 pixels, Turnstile 24 by 33 pixels (its check mark, the test key passes with no click), reCAPTCHA 27 by 37 pixels. The driver clicks a vendor widget only once the widget area in the noVNC screen holds at least 1000 pixels that differ from the white page, because the first frame noVNC sends can show the markers before the widget. It then waits until the widget area holds at least 40 green check mark pixels, green above red by 60 and above blue by 30. The measured marks held 68 (hCaptcha), 121 (reCAPTCHA) and 610 (Turnstile) such pixels, and an unsolved widget held none. A Turnstile widget that already shows its mark is not clicked.
 
-Rebuild the image `e2e-fake-site:latest` after any change under `../fake-site/`. The pytest suite `../fake-site/tests/` runs the service scorer of `src/reader/cloudflare/challenge_signals.py` over every page above: each captcha wall scores a captcha wall, the login page is a login wall and a read of `/app/feed` that lands on it a login landing, and every content page and the feed are accepted.
+Rebuild the image `e2e-fake-site:latest` after any change under `../fake-site/`. The pytest suite `../fake-site/tests/` runs the service scorer of `src/reader/cloudflare/challenge_signals.py` over every page above: each captcha wall and pass wall scores a captcha wall, every login page is a login wall and a feed read that lands on it a login landing, the script shell before its script ran is not accepted, and every content page and feed are accepted.
 
 The challenge pages above live as one file each under `../fake-site/pages/`
 (served unchanged by `../fake-site/app.py` with the status and headers named

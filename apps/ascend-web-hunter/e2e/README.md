@@ -28,7 +28,7 @@ apps/ascend-web-hunter/e2e/
 │   └── tests/                           # pytest suite of the fake site and of the NoVNC driver
 ├── harness/                             # scripted helpers
 │   ├── seed_authenticated_session.py    # scripted-login helper for test 7
-│   └── novnc_driver.py                  # clicks and types inside a NoVNC window, no human needed
+│   └── novnc_driver.py                  # clicks and types inside a NoVNC window, or saves it as a PNG
 └── testing/                             # numbered specs + templates/ + runs/
     ├── README.md
     ├── 1-invalid-input-test.md          # immutable spec (lowest cost - no SearXNG, no internet egress)
@@ -222,7 +222,7 @@ delete their keys.
 3. `curl -fsS "http://localhost:9020/search?q=test&format=html"` returns HTTP 200 with HTML content (proves SearXNG
    is reachable from the host).
 4. Bruno CLI installed: `bru --version` returns a version string. Install once with `npm install -g @usebruno/cli`.
-5. Deterministic fake site running as one container on the default network of the compose project that runs `ascend-web-hunter`, with the two network names `e2e-fake-site` and `e2e-fake-site-blocked` (design D12 of `add-web-search-scraping-e2e`). The network is `ascend-ai_default` on the main stack (project `ascend-ai`) and `ascend-scrapper_default` on the scraping file alone (project `ascend-scrapper`). Image `e2e-fake-site:latest` serves on `127.0.0.1:7031`. Build the image once from the repository root, from [fake-site/Dockerfile](fake-site/Dockerfile). The command is the same in bash and PowerShell:
+5. Deterministic fake site running as one container on the default network of the compose project that runs `ascend-web-hunter`, with the four network names `e2e-fake-site`, `e2e-fake-site-blocked`, `auth.e2e-fake-site.home.arpa` and `www.e2e-fake-site.home.arpa` (design D12 of `add-web-search-scraping-e2e`). The two names under `e2e-fake-site.home.arpa` serve the sub domain login of spec 24. `home.arpa` is a public suffix (RFC 8375), so a browser keeps a cookie set for the whole site `e2e-fake-site.home.arpa` and the service keys both host names by that one site. A one-label name such as `e2e-fake-site` cannot share a cookie between two host names. The network is `ascend-ai_default` on the main stack (project `ascend-ai`) and `ascend-scrapper_default` on the scraping file alone (project `ascend-scrapper`). Image `e2e-fake-site:latest` serves on `127.0.0.1:7031`. Build the image once from the repository root, from [fake-site/Dockerfile](fake-site/Dockerfile). The command is the same in bash and PowerShell:
 
 ```powershell
 docker build -t e2e-fake-site:latest apps/ascend-web-hunter/e2e/fake-site
@@ -231,20 +231,20 @@ docker build -t e2e-fake-site:latest apps/ascend-web-hunter/e2e/fake-site
 Start it before the first spec, on the main stack:
 
 ```powershell
-docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
+docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked --network-alias auth.e2e-fake-site.home.arpa --network-alias www.e2e-fake-site.home.arpa -p 127.0.0.1:7031:7031 e2e-fake-site:latest
 ```
 
 On the scraping file alone:
 
 ```powershell
-docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked -p 127.0.0.1:7031:7031 e2e-fake-site:latest
+docker run -d --name e2e-fake-site --network ascend-scrapper_default --network-alias e2e-fake-site --network-alias e2e-fake-site-blocked --network-alias auth.e2e-fake-site.home.arpa --network-alias www.e2e-fake-site.home.arpa -p 127.0.0.1:7031:7031 e2e-fake-site:latest
 ```
 
 ```powershell
 curl -fsS http://127.0.0.1:7031/__requests
 ```
 
-The second command returns the request log (`{"requests":[]}` on a fresh start) and proves the runner reaches the fake site from the host. From inside `ascend-web-hunter` both names resolve to the same private address:
+The second command returns the request log (`{"requests":[]}` on a fresh start) and proves the runner reaches the fake site from the host. From inside `ascend-web-hunter` all four names resolve to the same private address:
 
 ```powershell
 docker compose exec ascend-web-hunter getent hosts e2e-fake-site
@@ -254,25 +254,33 @@ docker compose exec ascend-web-hunter getent hosts e2e-fake-site
 docker compose exec ascend-web-hunter getent hosts e2e-fake-site-blocked
 ```
 
+```powershell
+docker compose exec ascend-web-hunter getent hosts auth.e2e-fake-site.home.arpa
+```
+
+```powershell
+docker compose exec ascend-web-hunter getent hosts www.e2e-fake-site.home.arpa
+```
+
 6. Before the first spec that reads the fake site, recreate `ascend-web-hunter` once with the allow list value set in the
    shell of that one command, a state change the runner asks the owner for in one line. The value is not a secret, so it
    may sit in the shell of one command. Then assert the value reached the container, and stop the sweep as an
    environment failure otherwise. Bash, on the main stack:
 
 ```bash
-WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site docker compose up -d ascend-web-hunter
+WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa docker compose up -d ascend-web-hunter
 ```
 
 Bash, on the scraping file alone:
 
 ```bash
-WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site docker compose -f compose.ascend-web-hunter.yaml up -d ascend-web-hunter
+WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa docker compose -f compose.ascend-web-hunter.yaml up -d ascend-web-hunter
 ```
 
 PowerShell, three blocks, with the middle block on the main stack:
 
 ```powershell
-$env:WEB_HUNTER_ALLOWED_PRIVATE_HOSTS = "e2e-fake-site"
+$env:WEB_HUNTER_ALLOWED_PRIVATE_HOSTS = "e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa"
 ```
 
 ```powershell
@@ -301,7 +309,7 @@ On the scraping file alone:
 docker compose -f compose.ascend-web-hunter.yaml exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS
 ```
 
-Expect exactly `e2e-fake-site`. Anything else stops the sweep as an environment failure, never a product failure.
+Expect exactly `e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa`. Anything else stops the sweep as an environment failure, never a product failure. The fetch guard compares each host name with the list as a whole name, ignoring case, and never matches a sub domain, so every fake site name a spec reads is listed on its own. `e2e-fake-site-blocked` stays off the list on purpose.
 
 7. After the last spec of the sweep, always, also when a spec failed or the sweep was stopped, recreate
    `ascend-web-hunter` once with the variable unset and check the container holds no allowed host, then remove the fake
@@ -377,7 +385,7 @@ bru run "web-hunter/testing" --env ascend-local
 
 ### Solving a fake site wall with no human
 
-The fake site serves its own captcha walls under `/captcha/<kind>/` and a fake login site under `/app/`, listed in [fixtures/README.md](fixtures/README.md#fake-site-fake-site). When a read of one of them answers HTTP 428, [harness/novnc_driver.py](harness/novnc_driver.py) opens the `vnc_url` of that answer in its own headless Chromium, finds the colour markers the wall page draws by reading the pixels of the noVNC screen, and clicks, drags or types at fixed offsets from them. The offsets live in one file, [fake-site/fixtures/novnc-layout.json](fake-site/fixtures/novnc-layout.json), which the fake site and the driver both read. The driver opens the address with `autoconnect=true`, `resize=off` and `quality=9`, then sets its viewport to the size of the noVNC screen it receives, so it follows `NOVNC_DISPLAY_SIZE`. Without `--window` it searches the whole NoVNC display, so it expects one open intervention window there. With `--window x,y,width,height`, the `window` rectangle of the 428 answer in display pixels, it searches only that rectangle, which is the right one when several windows are open and the newest one, the window on top, is solved first. A marker of the older window that shows 48 pixels away once the newer window closes does not count as the wall still shown. When `VNC_PASSWORD` is set in the shell, the driver types it into the password dialog of noVNC. It never puts a password in the address, because the edge proxy access log and the Ngrok inspector record addresses. It runs through the web-hunter virtual environment, which already holds Playwright, from `apps/ascend-web-hunter`.
+The fake site serves its own captcha walls under `/captcha/<kind>/`, a fake login site under `/app/`, five more login areas and two pass walls, listed in [fixtures/README.md](fixtures/README.md#fake-site-fake-site). When a read of one of them answers HTTP 428, [harness/novnc_driver.py](harness/novnc_driver.py) opens the `vnc_url` of that answer in its own headless Chromium, finds the colour markers the wall page draws by reading the pixels of the noVNC screen, and clicks, drags or types at fixed offsets from them. The offsets live in one file, [fake-site/fixtures/novnc-layout.json](fake-site/fixtures/novnc-layout.json), which the fake site and the driver both read. The driver opens the address with `autoconnect=true`, `resize=off` and `quality=9`, then sets its viewport to the size of the noVNC screen it receives, so it follows `NOVNC_DISPLAY_SIZE`. Without `--window` it searches the whole NoVNC display, so it expects one open intervention window there. With `--window x,y,width,height`, the `window` rectangle of the 428 answer in display pixels, it searches only that rectangle, which is the right one when several windows are open and the newest one, the window on top, is solved first. A marker of the older window that shows 48 pixels away once the newer window closes does not count as the wall still shown. When `VNC_PASSWORD` is set in the shell, the driver types it into the password dialog of noVNC. It never puts a password in the address, because the edge proxy access log and the Ngrok inspector record addresses. It runs through the web-hunter virtual environment, which already holds Playwright, from `apps/ascend-web-hunter`.
 
 Click a vendor widget (`hcaptcha`, `turnstile` or `recaptcha`) and press Continue. The driver clicks the widget only once the vendor has drawn it in the noVNC screen, skips the click when the widget already shows its green check mark, and presses Continue only once the mark shows, as [fixtures/README.md](fixtures/README.md#fake-site-fake-site) describes. Linux or macOS:
 
@@ -441,9 +449,41 @@ Windows PowerShell:
 .venv/Scripts/python.exe e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" login --fixture e2e/fake-site/fixtures/login.json
 ```
 
-After its last action the driver waits until no marker shows in the window for four polls in a row, which is the content page or the closed window, or until `--timeout` seconds (default 120, more than 0) have passed for the whole run. A screen with no marker is not enough on its own: the driver then reads the fake site's `GET /__requests` at `--fake-site-url` (`http://127.0.0.1:7031` by default, an option written before the action) and needs, among the requests logged after it connected, the submit POST of its action followed by the GET of the content page: `POST /captcha/<kind>/verify` then `GET /captcha/<kind>/`, `POST /gate/open` then `GET /gate/canary.pdf`, or `POST /app/login` then `GET /app/feed`. It exits 0 when both hold, 1 with a one-line reason when a step failed, the log lacks those requests, Chromium did not start or the time ran out, and 2 on bad arguments. It never prints the password.
+`login --area` picks the login area: `cookie` (the default, `/app/`), `js-cookie`, `local-storage`, `indexeddb`, `sub-domain` or `short-login`. `click-gate --area` picks the button wall: `gate` (the default, `/gate/canary.pdf`), `ua-pass` or `short-pass`. The area only changes which requests the driver needs in the fake site log afterwards, listed below. Sign in on the `localStorage` login area, Linux or macOS:
 
-The fake site and the driver have their own pytest suite. It runs the service's own scorer over every served wall, login and content page, and needs no container and no network. From `apps/ascend-web-hunter`, Linux or macOS:
+```bash
+.venv/bin/python e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" login --fixture e2e/fake-site/fixtures/login.json --area local-storage
+```
+
+Windows PowerShell:
+
+```powershell
+.venv/Scripts/python.exe e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" login --fixture e2e/fake-site/fixtures/login.json --area local-storage
+```
+
+`screenshot` saves the whole noVNC screen as a PNG and clicks nothing: it opens the address with `view_only=true` as well, waits `--settle` seconds (default 4) after noVNC connected, reads the screen pixels and writes `--out`. It reads no request log. With `--compare-to` it also compares the screen with that PNG and exits 1 when a pixel outside every `--ignore x,y,width,height` box (repeatable, for parts that change on their own, such as the toolbar clock) differs by more than `--threshold` levels (default 24, from 0 to 255) in a colour channel. The line it prints names the number of such pixels and the box around them. It writes and reads 8-bit RGB or RGBA PNG files that are not interlaced with the standard library only, so it needs no image library. Linux or macOS:
+
+```bash
+.venv/bin/python e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" screenshot --out before.png
+```
+
+```bash
+.venv/bin/python e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" screenshot --out after.png --compare-to before.png --ignore 1800,0,120,40
+```
+
+Windows PowerShell:
+
+```powershell
+.venv/Scripts/python.exe e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" screenshot --out before.png
+```
+
+```powershell
+.venv/Scripts/python.exe e2e/harness/novnc_driver.py "http://127.0.0.1:7021/novnc/<host>/vnc.html" screenshot --out after.png --compare-to before.png --ignore 1800,0,120,40
+```
+
+After its last action the driver waits until no marker shows in the window for four polls in a row, which is the content page or the closed window, or until `--timeout` seconds (default 120, more than 0) have passed for the whole run. A screen with no marker is not enough on its own: the driver then reads the fake site's `GET /__requests` at `--fake-site-url` (`http://127.0.0.1:7031` by default, an option written before the action) and needs, among the requests logged after it connected, the submit POST of its action followed by the GET of the content page: `POST /captcha/<kind>/verify` then `GET /captcha/<kind>/`, `POST /gate/open` then `GET /gate/canary.pdf`, or `POST /app/login` then `GET /app/feed`. The other areas need `POST /app-js/api/login` then `GET /app-js/feed`, `POST /app-ls/api/login` then `GET /app-ls/api/feed`, `POST /app-idb/api/login` then `GET /app-idb/api/feed`, `POST /sso/login` then `GET /sso/feed`, `POST /short/login` then `GET /short/feed`, `POST /ua-pass/verify` then `GET /ua-pass/`, and `POST /short-pass/verify` then `GET /short-pass/`. It exits 0 when both hold, 1 with a one-line reason when a step failed, the log lacks those requests, Chromium did not start or the time ran out, and 2 on bad arguments. It never prints the password.
+
+The fake site and the driver have their own pytest suite. It runs the service's own scorer over every served wall, login and content page, and needs no container and no network. `fake-site/tests/test_login_areas_browser.py` starts the fake site on a free loopback port and drives the script, storage and sub domain logins in the Playwright Chromium of the virtual environment, with `--host-resolver-rules` pointing the fake site names at loopback, so it checks that a real browser keeps each proof where the area puts it. From `apps/ascend-web-hunter`, Linux or macOS:
 
 ```bash
 .venv/bin/python -m pytest e2e/fake-site/tests -q --no-cov
@@ -471,7 +511,7 @@ Numbered by setup cost. Easiest first.
 | 8  | [testing/8-session-clear-test.md](testing/8-session-clear-test.md) | `POST /api/v2/web/session/clear`, the operator-recovery path for a poisoned session. A session seeded directly in Redis for `example.net` is removed (`existed=true`, key gone from Redis afterward). A call against `example.edu`, which never carried one, is a documented no-op (HTTP 200, `existed=false`, not a 404 or 500). No browser tier or human needed, so it is the cheapest test in the suite alongside 1 and 4. Do not run in parallel with test 10: a regression there would write `session:example.net:e2e-establish`, which would appear in the `session:*` scan this test compares before and after. |
 | 9  | [testing/9-session-status-test.md](testing/9-session-status-test.md) | `POST /api/v2/web/session/status` across all three states its own type declares: `none` for a URL that never carried a session, `expired` for one seeded with a `saved_at` outside the 14-day auth TTL, and `active` for the same key re-seeded with a fresh `saved_at`. Redis-only, no egress - same cost tier as 1, 4, and 8. |
 | 10 | [testing/10-session-establish-test.md](testing/10-session-establish-test.md) | `POST /api/v2/web/session/establish`, the proactive counterpart to passive NoVNC capture. Asserts the immediate response (`status="login_required"`, `intervention_type="login"`, echoed `target`, non-empty `vnc_url` and `flow_id`, `joined=false`, a `window` object), and that no session record is written for a page that never showed a login: about 15 seconds in, `session:example.net:e2e-establish` does not exist, because a login flow saves only after a real login. Then `DELETE /api/v2/session/interventions/{flow_id}` closes that window with HTTP 204, and the session status shows `last_window` with `outcome="cancelled"`. A second window, opened after an import of a login for `example.net` under `e2e-establish-auth`, ends on its own with `outcome="already_authenticated"` and keeps the imported login. The outcome `resolved` needs a human and is checked in spec 22. Makes no priced call and needs no human, but launches two real headful Patchright browsers. Do not run in parallel with tests 7, 8 or 17 (their `session:*` scans or flush would meet this spec's keys) or with itself. See the spec's own cost note. |
-| 11 | [testing/11-captcha-solve-and-capture-test.md](testing/11-captcha-solve-and-capture-test.md) | The four fake site captcha walls (`hcaptcha`, `turnstile`, `recaptcha` and `slider` under `/captcha/<kind>/`), each solved in its NoVNC window by the click driver `harness/novnc_driver.py`. Call 1 with no session answers HTTP 428 with `intervention_type` `"captcha"` and a `window` rectangle, the driver solves the wall, the window ends `resolved`, `session:e2e-fake-site:default` holds `e2e_captcha_<kind>` by name with provenance `6-novnc`, and a second read answers HTTP 200 with the kind's canary word. Part 2 opens two windows at once (profiles `e2e-h1` with `turnstile`, then `e2e-h2` with `recaptcha`) and the driver solves them out of order (`e2e-h2` first) with `--window`: after each solve the listing frees exactly that flow, and the other profile's record is unchanged. Part 3 downloads the fake site's `/gate/canary.pdf`, answers HTTP 428, the driver presses the gate's button, and the same download then answers HTTP 201 with `fetch_path` `direct`. No human, runs alone. |
+| 11 | [testing/11-captcha-solve-and-capture-test.md](testing/11-captcha-solve-and-capture-test.md) | The four fake site captcha walls (`hcaptcha`, `turnstile`, `recaptcha` and `slider` under `/captcha/<kind>/`), each solved in its NoVNC window by the click driver `harness/novnc_driver.py`. Call 1 with no session answers HTTP 428 with `intervention_type` `"captcha"` and a `window` rectangle, the driver solves the wall, the window ends `resolved`, `session:e2e-fake-site:default` holds `e2e_captcha_<kind>` by name with provenance `6-novnc`, and a second read answers HTTP 200 with the kind's canary word. Part 2 opens two windows at once (profiles `e2e-h1` with `turnstile`, then `e2e-h2` with `recaptcha`) and the driver solves them out of order (`e2e-h2` first) with `--window`: after each solve the listing frees exactly that flow, and the other profile's record is unchanged. Part 3 downloads the fake site's `/gate/canary.pdf`, answers HTTP 428, the driver presses the gate's button, and the same download then answers HTTP 201 with `fetch_path` `direct`. Part 4 solves the two pass walls with `click-gate --area`: `ua-pass` (profile `e2e-ua`) then reads HTTP 200 with `GUILLEMOT-RUDDER` only when the stored User-Agent is replayed, and `short-pass` (profile `e2e-short-pass`) reads HTTP 200 with `FULMAR-TILLER`, then after `E2E_SHORT_LIFETIME_SECONDS` plus 10 seconds HTTP 200 with `status` `"session_expired"`. No human, runs alone. |
 | 12 | [testing/12-clearance-reuse-test.md](testing/12-clearance-reuse-test.md) | Stored Cloudflare clearance reused on a second read of the same site, fully automated. Call 1 reads `https://www.scrapingcourse.com/cloudflare-challenge` with no stored session and must answer HTTP 200, `status="success"` and at least 50 characters of content (served by a browser tier), leaving `session:scrapingcourse.com:default` behind with a `cf_clearance` cookie in its `waf` entry. Call 2 reads the same page as `?reuse=1`, a different address so the reader's five-minute in-memory read cache cannot answer it, and must answer HTTP 200, `status="success"`, at least 50 characters of content, no `vnc_url`, never a 428, and faster than Call 1. Both calls' `mode` and duration go into the run record. A 428 on Call 2 is a FAIL and is register defect F54 until its fix lands. Runs after test 6, which reads the same site, and not alongside tests 6, 8, 10, 17 or 20. No human, except in the human branch. |
 | 13 | [testing/13-structured-extraction-test.md](testing/13-structured-extraction-test.md) | Deterministic formats on the shared fake site, no model. The JSON-LD product page read as `structured` answers HTTP 200 with the article fields and a `metadata` object holding the canary name and price. The table page read as `tables` answers HTTP 200 with the fixture's rows, cell for cell. The article read twice as `screenshot` on tier `4-playwright_stealth` answers HTTP 200 both times with a base64 PNG, and the request log shows two requests to the article, proving no read-cache hit. Reads only, safe beside every spec. |
 | 14 | [testing/14-document-routing-test.md](testing/14-document-routing-test.md) | Non-HTML routing against the full stack, no model. Direct reads of the canary PDF, PNG and MP3 answer HTTP 200 with Markdown holding each canary; the OCR job list holds the image job in a terminal state; the oversized PDF and the blocked-link page answer HTTP 200 with a `routing_error` and no body bytes to the private path. OCR engine-bound and docling-bound, so the whole spec runs alone in the quarantine lane. |
@@ -484,7 +524,7 @@ Numbered by setup cost. Easiest first.
 | 21 | [testing/21-platform-contract-test.md](testing/21-platform-contract-test.md) | The shared platform contract holds end to end: health and readiness bodies, the 404, 405 and 400 problem bodies, the `traceparent` and `x-request-id` echo, the security headers, the errors counter that grows by one, and the MCP runtime checks: a stateless `initialize` for 2025-06-18 and 2025-11-25 with no `mcp-session-id`, a `session_interventions` tool call in the session and sessionless forms, the foreign `Host` and `Origin` refusals, the 5 MiB body 413, one refused tool call, and the REST `unsafe_uri` refusals (the metadata address, a URL with user info and the blocked name). Every request is refused or reads only, so no `session:*` key is written. |
 | 22 | [testing/22-human-login-reuse-test.md](testing/22-human-login-reuse-test.md) | Human login with save and reuse on LinkedIn. The establish call for `https://www.linkedin.com/feed/` and profile `e2e-linkedin` opens a window, a human logs in to their own account in it, including any security check, and the session status then reads `last_window.outcome="resolved"`. The saved record holds the `li_at` cookie, checked by name only. The feed read with `include_links` answers HTTP 200 `success` with member profile links (`linkedin.com/in/`) and no sign-in, sign-up wall or security check link, before and after a restart of the ascend-web-hunter container, with no 428 and no window. A second login window ends at once with `already_authenticated`. The runner never sees the password and never prints a cookie value. LinkedIn's User Agreement forbids automated access, so the spec reads only the feed twice and a second account is safer. Runs alone, main session only, on a human's go. |
 | 23 | [testing/23-downloads-test.md](testing/23-downloads-test.md) | File downloads on the shared fake site for the tenants `e2e-dl-a` and `e2e-dl-b`: the canary PDF stored with HTTP 201, `fetch_path` `direct` and the budget counted, the signed link answering the same bytes, deduplication by content for the same tenant only, the tenant isolation 404, a redirect to the blocked name refused with `unsafe_uri`, a walled file answering HTTP 428 with a `vnc_url`, and keep, kept list, kept link and kept delete. |
-| 24 | [testing/24-fake-login-capture-test.md](testing/24-fake-login-capture-test.md) | Fake login with save, reuse and revoke. A read of the fake site's `/app/feed` with no login answers HTTP 428 with `intervention_type` `"login"`, the click driver signs in with `fake-site/fixtures/login.json`, the window ends `resolved`, `session:e2e-fake-site:default` holds `e2e_session` by name with provenance `6-novnc`, and the feed then reads HTTP 200 with `WREN-HARBOUR`. After the fake site's `POST /__revoke` and a wait of `READ_CACHE_TTL_SECONDS` plus 10 seconds, the feed answers HTTP 428 `"login"` again, and closing that window with `DELETE /api/v2/session/interventions/<flow_id>` answers 204 and ends it `cancelled`. No human, runs alone. |
+| 24 | [testing/24-fake-login-capture-test.md](testing/24-fake-login-capture-test.md) | Fake login with save, reuse and revoke. A read of the fake site's `/app/feed` with no login answers HTTP 428 with `intervention_type` `"login"`, the click driver signs in with `fake-site/fixtures/login.json`, the window ends `resolved`, `session:e2e-fake-site:default` holds `e2e_session` by name with provenance `6-novnc`, and the feed then reads HTTP 200 with `WREN-HARBOUR`. After the fake site's `POST /__revoke` and a wait of `READ_CACHE_TTL_SECONDS` plus 10 seconds, the feed answers HTTP 428 `"login"` again, and closing that window with `DELETE /api/v2/session/interventions/<flow_id>` answers 204 and ends it `cancelled`. Part 2 runs the blocked read, the window and the reuse read on five more login areas, each with its own profile: a script set cookie (`js-cookie`, `CORMORANT-LEDGE`), a `localStorage` token sent as a bearer header (`local-storage`, `PUFFIN-CAPSTAN`), a cookie for the whole site set from `auth.e2e-fake-site.home.arpa` and read on `www.e2e-fake-site.home.arpa` (`sub-domain`, `SANDPIPER-WINCH`), a short lived cookie that answers `status` `"session_expired"` after `E2E_SHORT_LIFETIME_SECONDS` plus 10 seconds (`short-login`, `DUNLIN-HAWSER`), and a Firebase style IndexedDB token (`indexeddb`, `SKUA-BEACON`), which passes only after the rebuild with the IndexedDB change. No human, runs alone. |
 
 ## What is not tested end to end
 

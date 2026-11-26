@@ -3,6 +3,7 @@ import base64
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -877,3 +878,371 @@ def test_chromium_that_does_not_start_exits_1_with_one_line(
     assert capsys.readouterr().err == (
         "novnc_driver: Chromium did not start, install it with python -m playwright install chromium\n"
     )
+
+
+def _fake_site_login_paths() -> dict[str, object]:
+    script_areas = {
+        area.name: DRIVER.ExpectedRequests(
+            submit_path=area.api_login_path,
+            content_path=area.api_feed_path if area.page_from_api else area.feed_path,
+        )
+        for area in FAKE_SITE.SCRIPT_LOGIN_AREAS
+    }
+    return {
+        DRIVER.DEFAULT_LOGIN_AREA: DRIVER.ExpectedRequests(FAKE_SITE.APP_LOGIN_PATH, FAKE_SITE.APP_FEED_PATH),
+        **script_areas,
+        FAKE_SITE.SUB_DOMAIN_AREA: DRIVER.ExpectedRequests(FAKE_SITE.SSO_LOGIN_PATH, FAKE_SITE.SSO_FEED_PATH),
+        FAKE_SITE.SHORT_LOGIN_AREA: DRIVER.ExpectedRequests(
+            FAKE_SITE.SHORT_LOGIN_PATH, FAKE_SITE.SHORT_FEED_PATH
+        ),
+    }
+
+
+def test_login_areas_of_the_driver_are_the_fake_site_login_areas_and_their_paths() -> None:
+    # when
+    expected = {
+        area: DRIVER.expected_requests(_parse([VNC_ADDRESS, "login", "--fixture", "x.json", "--area", area]))
+        for area in DRIVER.LOGIN_AREAS
+    }
+
+    # then
+    assert set(expected) == {DRIVER.DEFAULT_LOGIN_AREA, *FAKE_SITE.LOGIN_AREAS}
+    assert expected == _fake_site_login_paths()
+
+
+def test_gate_areas_of_the_driver_are_the_gate_and_the_fake_site_pass_walls() -> None:
+    # when
+    expected = {
+        area: DRIVER.expected_requests(_parse([VNC_ADDRESS, "click-gate", "--area", area]))
+        for area in DRIVER.GATE_AREAS
+    }
+
+    # then
+    assert expected == {
+        DRIVER.DEFAULT_GATE_AREA: DRIVER.ExpectedRequests(FAKE_SITE.GATE_OPEN_PATH, FAKE_SITE.GATE_PATH),
+        **{wall.area: DRIVER.ExpectedRequests(wall.verify_path, wall.path) for wall in FAKE_SITE.PASS_WALLS},
+    }
+
+
+def test_login_and_gate_without_an_area_drive_the_first_login_and_the_gate() -> None:
+    # when
+    login = _parse([VNC_ADDRESS, "login", "--fixture", "login.json"])
+    gate = _parse([VNC_ADDRESS, "click-gate"])
+
+    # then
+    assert (login.area, gate.area) == ("cookie", "gate")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["login", "--fixture", "login.json", "--area", "session-storage"], ["click-gate", "--area", "pass"]],
+    ids=["login", "gate"],
+)
+def test_parser_refuses_an_unknown_area(argv: list[str]) -> None:
+    # given
+    parser = DRIVER.build_parser(DRIVER.load_layout())
+
+    # when / then
+    with pytest.raises(SystemExit) as refused:
+        parser.parse_args([VNC_ADDRESS, *argv])
+    assert refused.value.code == 2
+
+
+def test_viewer_url_for_a_screenshot_is_view_only() -> None:
+    # when
+    url = DRIVER.viewer_url(f"{VNC_ADDRESS}?password={TEST_VNC_VALUE}", view_only=True)
+
+    # then
+    query = parse_qs(urlsplit(url).query)
+    assert query["view_only"] == ["true"]
+    assert "password" not in query
+
+
+def test_parser_reads_every_screenshot_option() -> None:
+    # when
+    args = _parse(
+        [
+            VNC_ADDRESS,
+            "screenshot",
+            "--out",
+            "now.png",
+            "--settle",
+            "2",
+            "--compare-to",
+            "before.png",
+            "--ignore",
+            "1800,0,120,30",
+            "--ignore",
+            "0,1050,1920,30",
+            "--threshold",
+            "10",
+        ]
+    )
+
+    # then
+    assert (args.out, args.settle, args.compare_to, args.threshold) == (
+        DRIVER.Path("now.png"),
+        2.0,
+        DRIVER.Path("before.png"),
+        10,
+    )
+    assert args.ignore == [DRIVER.Region(1800, 0, 120, 30), DRIVER.Region(0, 1050, 1920, 30)]
+
+
+def test_screenshot_without_options_saves_only_after_the_default_settle() -> None:
+    # when
+    args = _parse([VNC_ADDRESS, "screenshot", "--out", "now.png"])
+
+    # then
+    assert (args.settle, args.compare_to, args.ignore, args.threshold) == (4.0, None, [], 24)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [["--threshold", "-1"], ["--threshold", "256"], ["--threshold", "soft"], ["--ignore", "0,0,0,10"]],
+    ids=["below-zero", "above-255", "not-a-number", "empty-box"],
+)
+def test_parser_refuses_a_bad_screenshot_option(option: list[str]) -> None:
+    # given
+    parser = DRIVER.build_parser(DRIVER.load_layout())
+
+    # when / then
+    with pytest.raises(SystemExit) as refused:
+        parser.parse_args([VNC_ADDRESS, "screenshot", "--out", "now.png", *option])
+    assert refused.value.code == 2
+
+
+def _coloured_frame(width: int, height: int) -> object:
+    pixels = bytearray()
+    for y in range(height):
+        for x in range(width):
+            pixels += bytes(((x * 37) % 256, (y * 53) % 256, ((x + y) * 11) % 256, 255))
+    return DRIVER.Frame(width, height, bytes(pixels))
+
+
+def _filtered_row(kind: int, row: bytes, previous: bytes, channels: int) -> bytes:
+    out = bytearray()
+    for index, value in enumerate(row):
+        left = row[index - channels] if index >= channels else 0
+        up = previous[index]
+        up_left = previous[index - channels] if index >= channels else 0
+        predictor = [0, left, up, (left + up) // 2, DRIVER.paeth_predictor(left, up, up_left)][kind]
+        out.append((value - predictor) & 0xFF)
+    return bytes(out)
+
+
+def _rgb_png(frame: object, kinds: list[int], *, depth: int = 8, interlace: int = 0) -> bytes:
+    rows = []
+    stride = frame.width * 3
+    rgb = b"".join(frame.pixels[index : index + 3] for index in range(0, len(frame.pixels), 4))
+    previous = bytes(stride)
+    for y in range(frame.height):
+        row = rgb[y * stride : (y + 1) * stride]
+        kind = kinds[y % len(kinds)]
+        rows.append(bytes([kind]) + _filtered_row(kind, row, previous, 3))
+        previous = row
+    header = DRIVER.PNG_HEADER.pack(frame.width, frame.height, depth, DRIVER.PNG_RGB, 0, 0, interlace)
+    return (
+        DRIVER.PNG_SIGNATURE
+        + DRIVER.png_chunk(b"IHDR", header)
+        + DRIVER.png_chunk(b"IDAT", DRIVER.zlib.compress(b"".join(rows)))
+        + DRIVER.png_chunk(b"IEND", b"")
+    )
+
+
+def test_saved_png_reads_back_as_the_same_frame() -> None:
+    # given
+    frame = _coloured_frame(23, 17)
+
+    # when
+    decoded = DRIVER.decode_png(DRIVER.encode_png(frame))
+
+    # then
+    assert decoded == frame
+
+
+def test_rgb_png_with_every_row_filter_reads_as_the_frame_it_was_made_from() -> None:
+    # given
+    frame = _coloured_frame(19, 15)
+
+    # when
+    decoded = DRIVER.decode_png(_rgb_png(frame, [0, 1, 2, 3, 4]))
+
+    # then
+    assert decoded == frame
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (b"GIF89a", "not a PNG"),
+        (_rgb_png(_coloured_frame(4, 4), [0], depth=16), "8-bit"),
+        (_rgb_png(_coloured_frame(4, 4), [0], interlace=1), "not interlaced"),
+        (DRIVER.encode_png(_coloured_frame(4, 4))[:40], "ends inside a chunk"),
+    ],
+    ids=["other-format", "16-bit", "interlaced", "cut-short"],
+)
+def test_png_the_driver_cannot_compare_is_a_driver_error(data: bytes, reason: str) -> None:
+    # when / then
+    with pytest.raises(DRIVER.DriverError, match=reason):
+        DRIVER.decode_png(data)
+
+
+def _changed(frame: object, x: int, y: int, color: tuple[int, int, int]) -> object:
+    pixels = bytearray(frame.pixels)
+    index = (y * frame.width + x) * 4
+    pixels[index : index + 3] = bytes(color)
+    return DRIVER.Frame(frame.width, frame.height, bytes(pixels))
+
+
+def test_same_screens_have_no_difference() -> None:
+    # given
+    frame = _coloured_frame(30, 20)
+
+    # when
+    difference = DRIVER.frame_difference(frame, frame, [], 24)
+
+    # then
+    assert difference == DRIVER.FrameDifference(changed_pixels=0, box=None)
+
+
+def test_changed_pixels_outside_the_ignored_boxes_are_counted_with_their_box() -> None:
+    # given
+    before = _frame([])
+    after = _changed(_changed(_changed(before, 5, 6, (0, 0, 0)), 40, 30, (0, 0, 0)), 190, 2, (0, 0, 0))
+
+    # when
+    difference = DRIVER.frame_difference(before, after, [DRIVER.Region(180, 0, 20, 10)], 24)
+
+    # then
+    assert difference == DRIVER.FrameDifference(changed_pixels=2, box=DRIVER.Region(5, 6, 36, 25))
+
+
+def test_change_inside_the_threshold_or_an_ignored_box_is_no_difference() -> None:
+    # given
+    before = _frame([])
+    after = _changed(_changed(before, 5, 6, (240, 231, 255)), 190, 2, (0, 0, 0))
+
+    # when
+    difference = DRIVER.frame_difference(before, after, [DRIVER.Region(180, 0, 20, 10)], 24)
+
+    # then
+    assert difference.box is None
+
+
+def test_screens_of_another_size_differ() -> None:
+    # when
+    difference = DRIVER.frame_difference(_coloured_frame(4, 4), _coloured_frame(4, 5), [], 24)
+
+    # then
+    assert difference.size_differs
+
+
+@dataclass
+class ScreenViewer:
+    captured: object
+    calls: list[str] = field(default_factory=list)
+
+    async def fit_to_canvas(self) -> None:
+        self.calls.append("fit")
+
+    async def frame(self) -> tuple[object, object] | None:
+        self.calls.append("frame")
+        if self.captured is None:
+            return None
+        return self.captured, DRIVER.CanvasBox(0, 0, FRAME_WIDTH, FRAME_HEIGHT)
+
+
+def _screenshot_args(out: object, compare_to: object = None, ignore: list[object] | None = None) -> object:
+    return SimpleNamespace(out=out, settle=0.01, compare_to=compare_to, ignore=ignore or [], threshold=24)
+
+
+async def test_screenshot_saves_the_settled_screen_as_a_png(tmp_path: Path) -> None:
+    # given
+    frame = _coloured_frame(12, 8)
+    viewer = ScreenViewer(frame)
+    out = tmp_path / "now.png"
+
+    # when
+    outcome = await DRIVER.capture_screen(viewer, _screenshot_args(out), DRIVER.Deadline(30))
+
+    # then
+    assert outcome == f"saved the 12x8 screen to {out}"
+    assert viewer.calls == ["fit", "frame"]
+    assert DRIVER.decode_png(out.read_bytes()) == frame
+
+
+async def test_screenshot_that_matches_the_other_png_outside_the_ignored_box_succeeds(
+    tmp_path: Path,
+) -> None:
+    # given
+    before = _frame([])
+    reference = tmp_path / "before.png"
+    reference.write_bytes(DRIVER.encode_png(before))
+    clock_box = DRIVER.Region(180, 0, 20, 10)
+    args = _screenshot_args(tmp_path / "now.png", reference, [clock_box])
+
+    # when
+    outcome = await DRIVER.capture_screen(
+        ScreenViewer(_changed(before, 190, 2, (0, 0, 0))), args, DRIVER.Deadline(30)
+    )
+
+    # then
+    assert outcome.endswith(f"the screen matches {reference} outside the ignored boxes")
+
+
+async def test_screenshot_that_differs_from_the_other_png_fails_with_the_changed_box(
+    tmp_path: Path,
+) -> None:
+    # given
+    before = _frame([])
+    reference = tmp_path / "before.png"
+    reference.write_bytes(DRIVER.encode_png(before))
+    args = _screenshot_args(tmp_path / "now.png", reference)
+
+    # when / then
+    with pytest.raises(DRIVER.DriverError, match=r"1 pixels .* by more than 24 in the box 5,6,1,1"):
+        await DRIVER.capture_screen(
+            ScreenViewer(_changed(before, 5, 6, (0, 0, 0))), args, DRIVER.Deadline(30)
+        )
+    assert (tmp_path / "now.png").exists()
+
+
+async def test_screenshot_of_a_screen_that_never_showed_fails(tmp_path: Path) -> None:
+    # when / then
+    with pytest.raises(DRIVER.DriverError, match="never showed"):
+        await DRIVER.capture_screen(
+            ScreenViewer(None), _screenshot_args(tmp_path / "n.png"), DRIVER.Deadline(30)
+        )
+
+
+def test_screenshot_that_cannot_read_its_files_exits_1_with_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # given
+    async def missing(*_args: object) -> str:
+        raise FileNotFoundError("no such file: before.png")
+
+    monkeypatch.setattr(DRIVER, "run", missing)
+
+    # when
+    code = DRIVER.main([VNC_ADDRESS, "screenshot", "--out", "now.png", "--compare-to", "before.png"])
+
+    # then
+    assert code == DRIVER.EXIT_FAILURE
+    assert capsys.readouterr().err == "novnc_driver: no such file: before.png\n"
+
+
+def test_png_with_an_unknown_row_filter_is_a_driver_error() -> None:
+    # given
+    header = DRIVER.PNG_HEADER.pack(2, 1, 8, DRIVER.PNG_RGB, 0, 0, 0)
+    data = (
+        DRIVER.PNG_SIGNATURE
+        + DRIVER.png_chunk(b"IHDR", header)
+        + DRIVER.png_chunk(b"IDAT", DRIVER.zlib.compress(b"\x05" + bytes(6)))
+        + DRIVER.png_chunk(b"IEND", b"")
+    )
+
+    # when / then
+    with pytest.raises(DRIVER.DriverError, match="unknown row filter 5"):
+        DRIVER.decode_png(data)
