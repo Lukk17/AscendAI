@@ -260,8 +260,7 @@ async def test_curl_cffi_fetcher_breaks_on_empty_redirect_location(pinned_public
 
 @pytest.mark.asyncio
 async def test_crawlee_strategy_injects_storage_state_when_present() -> None:
-    """When get_replay() returns a state dict, it is passed as
-    browser_new_context_options storage_state."""
+    """When get_replay() returns a state dict, the pre-navigation hook restores it on the page's context."""
     # given
     from src.reader.strategies.crawlee_strategy import CrawleeStrategy
     from src.validator.url_validator import URLValidator
@@ -271,15 +270,20 @@ async def test_crawlee_strategy_injects_storage_state_when_present() -> None:
     rules.should_block.return_value = False
     url_validator = URLValidator(rules)
 
-    captured_ctx_options: dict[str, Any] = {}
+    crawlee_context = MagicMock()
+    crawlee_context.page.context.set_storage_state = AsyncMock(return_value=None)
+    hooks: list[Any] = []
 
     def fake_with_beautifulsoup(*args: Any, **kwargs: Any) -> Any:
-        playwright_kwargs = kwargs.get("playwright_crawler_specific_kwargs", {})
-        captured_ctx_options.update(playwright_kwargs.get("browser_new_context_options", {}))
+        async def run(_urls: list[str]) -> Any:
+            await hooks[0](crawlee_context)
+
+            return final_statistics(1)
+
         mock_crawler = MagicMock()
-        mock_crawler.run = AsyncMock(return_value=final_statistics(1))
+        mock_crawler.run = AsyncMock(side_effect=run)
         mock_crawler.router.default_handler = lambda f: f
-        mock_crawler.pre_navigation_hook = lambda f: f
+        mock_crawler.pre_navigation_hook = hooks.append
         return mock_crawler
 
     # when
@@ -295,10 +299,12 @@ async def test_crawlee_strategy_injects_storage_state_when_present() -> None:
         ),
         patch("src.reader.strategies.crawlee_strategy.proxy_provider.for_playwright", return_value=None),
         patch("src.reader.strategies.crawlee_strategy.trafilatura.extract", return_value=None),
+        patch("src.reader.strategies.crawlee_strategy.install_browser_guard", new=AsyncMock(return_value=[])),
+        patch("src.reader.strategies.crawlee_strategy.guard_page_goto"),
     ):
         mock_cls.with_beautifulsoup_static_parser.side_effect = fake_with_beautifulsoup
         strategy = CrawleeStrategy(url_validator)
         await strategy.extract("http://test.com")
 
     # then
-    assert captured_ctx_options.get("storage_state") == stored_state
+    crawlee_context.page.context.set_storage_state.assert_awaited_once_with(stored_state)

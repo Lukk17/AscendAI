@@ -4,7 +4,9 @@
 
 Accepted, 2026-11-26. Change `save-indexeddb-login-state` (owner decision 142 of 2026-11-24: the service keeps a user
 logged in wherever a real site keeps its login). Amended the same day after a security review of commit `d7a89e7`: the
-user agent rule of D7, the replay of D8, the IndexedDB import rules of D2 and the read budget of D1.
+user agent rule of D7, the replay of D8, the IndexedDB import rules of D2 and the read budget of D1. Amended again
+the same day: every save keeps only what Playwright restores (D9), the unique index and missing value rules of D2,
+and a replay that goes on without an IndexedDB Playwright cannot restore (D10).
 
 ## Context
 
@@ -120,7 +122,8 @@ The import also refuses what the installed `playwright==1.60.0` cannot restore, 
   restore as a null key, which `objectStore.add` refuses.
 
 Playwright's own capture writes no `value` and no `valueEncoded` for a falsy value (`0`, `false`, an empty string or
-`null`), and no `key` and no `keyEncoded` for a falsy key, so a record may carry neither, as a NoVNC capture stores it.
+`null`), and no `key` and no `keyEncoded` for a falsy key, so a record of a store with no key path may carry neither,
+as a NoVNC capture stores it.
 
 The import also refuses, with `validation` and before anything is stored, these shapes, each checked by a fixed model
 rule and never by a trial restore in a browser, read in `_restoreDB` of `driver/package/lib/coreBundle.js`:
@@ -131,9 +134,13 @@ rule and never by a trial restore in a browser, read in `_restoreDB` of `driver/
   The restore creates each by its name and fails on the second.
 - A `key` or `keyEncoded` in a store with `keyPath` or `keyPathArray`, a record with neither in a store with no key
   path and `autoIncrement` false, a record of a store with a key path and `autoIncrement` false whose plain `value`
-  holds no valid key at that path, or that carries no value at all, and two records of one store with the same key,
-  all refused by `objectStore.add`. Two keys are the same when IndexedDB compares them equal, so `1` and `1.0` are
-  one key. A record that carries `valueEncoded` is not read for its in-line key.
+  holds no valid key at that path, a record of any store with a key path that carries neither `value` nor
+  `valueEncoded`, and two records of one store with the same key, all refused by `objectStore.add`. Two keys are the
+  same when IndexedDB compares them equal, so `1` and `1.0` are one key. A record that carries `valueEncoded` is not
+  read for its in-line key.
+- Two records whose plain `value` holds one key of a unique index, read at the index key path, each item of an array
+  counting once for a `multiEntry` index. A value at that path that is no valid key indexes nothing. The restore
+  fails the second `add` with a uniqueness error.
 - A `key` that is not a number, a string or an array of those, and an invalid key path. An empty key path together
   with `autoIncrement`, `autoIncrement` together with `keyPathArray`, and `multiEntry` together with an index
   `keyPathArray` are refused too, because `createObjectStore` and `createIndex` throw for them.
@@ -144,9 +151,12 @@ rule and never by a trial restore in a browser, read in `_restoreDB` of `driver/
   `{ta}` a typed array, `{ab}` an array buffer, `{ref}`, `{a, id}` an array and `{o, id}` an object.
 
 A record Playwright's capture writes for a falsy key in a store with no key path and `autoIncrement` false is refused,
-because its own restore fails on that record too. Every other record shape the capture writes stays accepted. Not
-checked: a value that breaks a unique index, the in-line key of a `valueEncoded` value or of an `autoIncrement` store,
-and the pattern of a regular expression. The restore fails on those and the read then runs without a stored session.
+because its own restore fails on that record too. Every other record shape the capture writes stays accepted. The
+record rules are one function, `unrestorable_records` in `src/session/indexed_db_shape.py`, which the store model
+calls with the first refusal as its detail and every save calls (D9). It reads the records in the order the restore
+adds them, so the record refused is the later of two. Not checked: a unique index key that only a `valueEncoded`
+holds, the in-line key of a `valueEncoded` value or of an `autoIncrement` store, and the pattern of a regular
+expression. D10 covers them.
 
 ### D3, an IndexedDB record of the site is login state
 
@@ -222,6 +232,32 @@ are left out together with its agent, so the cookies and the agent of one replay
 family. Every tier, the crawl fetches and both download steps use it, and `get_stored_cookies` and `get_user_agent`
 are gone. `get_storage_state` stays for the two checks that only ask whether a session is stored.
 
+### D9, every save keeps only what Playwright restores
+
+`cookie_manager.save_storage_state` passes every capture, a NoVNC save, a tier save and an import alike, through
+`restorable_storage_state`, which leaves out each record `unrestorable_records` refuses and keeps every other one. A
+whole database is never dropped, because a capture of a real browser always holds valid database and store shapes,
+and the import refuses any other shape first. One warning line names the site, the profile and the number of
+databases that lost a record, and no value. Measured on 2026-11-26 in the installed Playwright Chromium
+(`tests/integration/test_capture_restorable_indexed_db.py`): a store with no key path and no `autoIncrement` holding
+the keys `0`, `""` and `login` is captured with no key for the first two, Playwright's own restore of that capture
+fails with `Unable to restore IndexedDB: Failed to execute 'add' on 'IDBObjectStore'`, and the saved capture restores
+with the `login` record alone.
+
+### D10, a replay goes on without an IndexedDB Playwright cannot restore
+
+Every tier that replays a stored session makes its context through `new_replay_context` in
+`src/session/replay_context.py`: `4-playwright_stealth`, `4a-patchright`, `4b-camoufox`, the NoVNC window and the
+browser download step. Crawlee makes its context inside the library, so its pre-navigation hook restores the replay
+with `BrowserContext.set_storage_state` through `restore_replay`, the same helper. When the restore raises a
+Playwright or Patchright error holding `Unable to restore IndexedDB`, the text both drivers write in front of every
+IndexedDB restore failure, the helper restores once more with `without_indexed_db`, the same cookies and
+localStorage and no IndexedDB, and logs one warning with the site and the error type name. Any other error, and a
+second failure, is raised. Measured on 2026-11-26 in `tests/integration/test_replay_without_unrestorable_indexed_db.py`:
+a stored unique index break held in `valueEncoded` values fails `4-playwright_stealth`, `4a-patchright` and
+`5-crawlee_adaptive` with `Unable to add key to index 'by_email'` without the helper, and with it each read returns
+the page with the stored cookie and the stored localStorage value.
+
 ## Consequences
 
 - A login kept in IndexedDB, Firebase Authentication among them, survives into later reads, and the session status
@@ -247,6 +283,12 @@ are gone. `get_storage_state` stays for the two checks that only ask whether a s
   later. The answer stays under the budget and the poll is not held up.
 - A cleared wall in `4-playwright_stealth` now stores its fingerprint agent, which the browser sends, and no longer the
   agent the page reports.
+- A saved login loses only the records Playwright cannot restore, and a falsy value in a store with no key path is
+  restored as `undefined`, because Playwright's capture never wrote it.
+- A replay that falls back to D10 reads without any of its stored IndexedDB, so a login kept only there is not sent on
+  that read, and every read of the site logs the warning until a new save replaces the record.
+- The Crawlee tier restores the stored session after its context is made and before its navigation, inside the
+  navigation time limit of Crawlee.
 
 ## Alternatives considered
 

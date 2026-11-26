@@ -20,6 +20,7 @@ from src.reader.screenshot import capture_page
 from src.reader.strategies.base_strategy import BaseStrategy, FetchedHtml
 from src.reader.strategies.browser_read import TierContext, render_and_judge
 from src.reader.strategies.main_frame_response import MainFrameResponses
+from src.session.replay_context import new_replay_context
 from src.validator.url_validator import URLValidator
 
 if TYPE_CHECKING:
@@ -111,8 +112,6 @@ class PatchrightStrategy(BaseStrategy):
             "service_workers": "block",
             "accept_downloads": False,
         }
-        if replay.storage_state is not None:
-            kwargs["storage_state"] = replay.storage_state
         if replay.user_agent:
             kwargs["user_agent"] = replay.user_agent
 
@@ -120,7 +119,9 @@ class PatchrightStrategy(BaseStrategy):
         if proxy is not None:
             kwargs["proxy"] = browser_tunnel.chained_proxy(proxy)
 
-        return TierContext(await browser.new_context(**kwargs), replay.user_agent)
+        context = await new_replay_context(browser.new_context, url, replay.storage_state, **kwargs)
+
+        return TierContext(context, replay.user_agent)
 
     async def _apply_protections(self, page: "PlaywrightPage") -> list[str]:
         return await install_browser_guard(page.context, self.url_validator, family=BrowserFamily.CHROMIUM)

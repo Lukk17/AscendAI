@@ -14,6 +14,7 @@ from src.reader.screenshot import capture_page
 from src.reader.strategies.base_strategy import BaseStrategy, FetchedHtml
 from src.reader.strategies.browser_read import render_and_judge
 from src.reader.strategies.main_frame_response import MainFrameResponses
+from src.session.replay_context import new_replay_context
 from src.validator.url_validator import URLValidator
 
 _CAMOUFOX_TIER = "camoufox"
@@ -96,12 +97,15 @@ class CamoufoxStrategy(BaseStrategy):
             "service_workers": "block",
             "accept_downloads": False,
         }
-        if replay.storage_state is not None:
-            context_kwargs["storage_state"] = replay.storage_state
-
         chained = browser_tunnel.chained_proxy(proxy) if proxy is not None else None
 
-        return await AsyncNewContext(browser, proxy=chained, **context_kwargs)
+        return await new_replay_context(
+            lambda **options: AsyncNewContext(browser, **options),
+            url,
+            replay.storage_state,
+            proxy=chained,
+            **context_kwargs,
+        )
 
     async def _apply_protections(self, page: Page) -> list[str]:
         return await install_browser_guard(page.context, self.url_validator, family=BrowserFamily.FIREFOX)

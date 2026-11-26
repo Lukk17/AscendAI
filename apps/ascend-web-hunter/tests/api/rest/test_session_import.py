@@ -1026,6 +1026,24 @@ def _multi_entry_over_a_key_path_array(store: dict[str, Any]) -> None:
     }
 
 
+def _two_records_of_one_unique_multi_entry_item(store: dict[str, Any]) -> None:
+    store["indexes"] = [{"name": "by_tag", "keyPath": "tags", "multiEntry": True, "unique": True}]
+    store["records"] = [
+        {"value": {"fbase_key": "a", "tags": ["x", "y"]}},
+        {"value": {"fbase_key": "b", "tags": ["y"]}},
+    ]
+
+
+def _two_records_of_one_unique_key_path_array_key(store: dict[str, Any]) -> None:
+    store["indexes"] = [
+        {"name": "by_pair", "keyPathArray": ["uid", "n"], "multiEntry": False, "unique": True}
+    ]
+    store["records"] = [
+        {"value": {"fbase_key": "a", "uid": "u", "n": 1}},
+        {"value": {"fbase_key": "b", "uid": "u", "n": 1}},
+    ]
+
+
 _UNRESTORABLE: list[Any] = [
     pytest.param(_origin_of("https://www.example.net/account"), "origin", id="origin-with-a-path"),
     pytest.param(_origin_of("https://www.example.net/"), "origin", id="origin-with-a-slash"),
@@ -1219,6 +1237,28 @@ _UNRESTORABLE: list[Any] = [
         _with_records(2, [{"value": {"a": 1}}]), "records", id="key-path-array-value-missing-a-part"
     ),
     pytest.param(_with_records(0, [{}]), "records", id="in-line-record-without-a-value"),
+    pytest.param(
+        _with_store(0, lambda store: store.update(autoIncrement=True, records=[{}])),
+        "records",
+        id="auto-increment-in-line-record-without-a-value",
+    ),
+    pytest.param(
+        _with_records(
+            0, [{"value": {"fbase_key": "a", "uid": "u"}}, {"value": {"fbase_key": "b", "uid": "u"}}]
+        ),
+        "records",
+        id="two-records-of-one-unique-index-key",
+    ),
+    pytest.param(
+        _with_store(0, _two_records_of_one_unique_multi_entry_item),
+        "records",
+        id="two-records-of-one-unique-multi-entry-item",
+    ),
+    pytest.param(
+        _with_store(0, _two_records_of_one_unique_key_path_array_key),
+        "records",
+        id="two-records-of-one-unique-key-path-array-key",
+    ),
 ]
 
 
@@ -1275,6 +1315,42 @@ async def test_import_accepts_every_record_shape_playwright_writes(
 ) -> None:
     # given
     origin = _with_records(1, [record])
+
+    # when
+    with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):
+        resp, mock_save = await _import_origin(client, origin)
+
+    # then
+    assert resp.status_code == 200
+    assert mock_save.call_args.args[1]["origins"] == [origin]
+
+
+_INDEX_SHAPES_PLAYWRIGHT_RESTORES: list[Any] = [
+    pytest.param(
+        [{"value": {"fbase_key": "a", "uid": True}}, {"value": {"fbase_key": "b", "uid": True}}],
+        id="unique-index-values-that-are-no-keys",
+    ),
+    pytest.param(
+        [{"value": {"fbase_key": "a", "uid": "u"}}, {"value": {"fbase_key": "b", "uid": "v"}}],
+        id="unique-index-keys-that-differ",
+    ),
+    pytest.param(
+        [
+            {"value": {"fbase_key": "a", "uid": "u"}},
+            {"valueEncoded": {"o": [{"k": "fbase_key", "v": "b"}, {"k": "uid", "v": "u"}], "id": 1}},
+        ],
+        id="unique-index-key-repeated-by-an-encoded-value-left-to-the-replay",
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("records", _INDEX_SHAPES_PLAYWRIGHT_RESTORES)
+async def test_import_accepts_unique_index_values_no_rule_refuses(
+    client: AsyncClient, records: list[dict[str, Any]]
+) -> None:
+    # given
+    origin = _with_records(0, records)
 
     # when
     with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):

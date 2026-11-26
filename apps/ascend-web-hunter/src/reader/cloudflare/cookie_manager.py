@@ -12,6 +12,7 @@ import redis.asyncio as redis
 from src.config.config import settings
 from src.observability.metrics import REDIS_OPS_TOTAL
 from src.reader.browser_guard import BrowserFamily
+from src.session.indexed_db_shape import restorable_storage_state
 from src.session.site import registrable_site
 from src.session.stored_cookies import StoredCookies
 from src.session.tenant_sessions import stored_sessions_allowed
@@ -488,7 +489,8 @@ class CookieManager:
         `produced_by` names the tier that captured *storage_state* (see the
         `PRODUCED_BY_*` constants). `browser_family` names the browser that ran
         with *user_agent*, and without it the agent string is classified. A
-        *user_agent* that does not fit in one header line is not stored. An
+        *user_agent* that does not fit in one header line is not stored, and
+        neither is an IndexedDB record Playwright cannot restore. An
         import or login-seed producer marks the auth entry a login. A capture that
         drops an auth cookie of a valid stored login keeps that login, unless
         `replaces_login` says a new login was completed. The saved auth entry is
@@ -496,7 +498,16 @@ class CookieManager:
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
-        auth_state, waf_state = _split_storage_state(storage_state)
+        restorable = restorable_storage_state(storage_state)
+        if restorable.trimmed_databases:
+            logger.warning(
+                "[CookieManager] Saved the session of %s (profile=%s) without the IndexedDB records "
+                "Playwright cannot restore, in %d databases",
+                domain,
+                effective_profile,
+                restorable.trimmed_databases,
+            )
+        auth_state, waf_state = _split_storage_state(restorable.storage_state)
         stored_agent = user_agent if is_sendable_user_agent(user_agent) else None
         if user_agent is not None and stored_agent is None:
             logger.warning(

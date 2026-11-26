@@ -173,6 +173,41 @@ One live read of an origin in a NoVNC login window SHALL spend at most 1048576 c
 - **WHEN** a frame holds eight databases of 200000 characters each
 - **THEN** the read stops before the eighth and stays within its budget
 
+### Requirement: A saved session holds only IndexedDB records Playwright can restore
+
+Every save of a session, a NoVNC capture, a tier capture and an import alike, SHALL check each IndexedDB record with the record rules of the import, in the order Playwright adds them, and SHALL leave out each record Playwright cannot restore while keeping every other one. One warning line SHALL name the site and the number of databases that lost a record, and never a value.
+
+#### Scenario: A falsy key in a real Chromium capture
+
+- **WHEN** a real Chromium capture holds a store with no key path and no `autoIncrement` whose keys are `0`, `""` and `login`, and the capture is saved
+- **THEN** the saved session holds only the record of `login`
+- **AND** a context restored from it opens and holds that record
+
+### Requirement: The import refuses a record that breaks a unique index or has no value
+
+In a store with a key path, every record SHALL carry a `value` or a `valueEncoded`. Two records of one store SHALL NOT share a key of a unique index read from their plain `value`, each item of an array counting once for a `multiEntry` index. A key that only a `valueEncoded` holds is not read. A break SHALL answer `400 validation` and store nothing.
+
+#### Scenario: Two records of one unique index key
+
+- **WHEN** a store has a unique index on `uid` and two records whose plain values both hold the `uid` `u`
+- **THEN** the answer is `400` with code `validation`
+- **AND** the stored record is unchanged
+
+### Requirement: A replay goes on without an IndexedDB Playwright cannot restore
+
+Every tier that replays a stored session SHALL make its browser context through one helper. When Playwright answers that it cannot restore the IndexedDB, the helper SHALL restore once more with the same cookies and localStorage and no IndexedDB, and log one warning with the site and the error type name. Any other failure SHALL be raised without a retry.
+
+#### Scenario: A stored unique index break no rule reads
+
+- **WHEN** the stored IndexedDB repeats a key of a unique index through a `valueEncoded` and a Chromium tier reads a page of the site
+- **THEN** the read succeeds and the page request carries the stored cookies
+- **AND** the page sees the stored localStorage
+
+#### Scenario: Another context failure
+
+- **WHEN** the context fails for a reason other than the IndexedDB restore
+- **THEN** the failure is raised and the context is not made a second time
+
 ## MODIFIED Requirements
 
 ### Requirement: Captured session includes full browser storage state
@@ -212,7 +247,7 @@ A database the Firebase JavaScript SDK keeps that holds no login SHALL NOT count
 
 ### Requirement: Stored session is replayed into every fetch tier
 
-Every fetch tier that can carry a session SHALL load the stored session for the target domain/profile and inject it before fetching: curl_cffi via request cookies, Playwright, Patchright, Camoufox, Crawlee and the NoVNC window via `new_context(storage_state=...)`, which restores the cookies, the localStorage and the IndexedDB. A tier MUST NOT start an anonymous context when a session exists for the target.
+Every fetch tier that can carry a session SHALL load the stored session for the target domain/profile and inject it before fetching: curl_cffi via request cookies, Playwright, Patchright, Camoufox, the NoVNC window and the browser download step via `new_context(storage_state=...)`, and Crawlee via `set_storage_state` on the context of its page before the navigation. Both restore the cookies, the localStorage and the IndexedDB. A tier MUST NOT start an anonymous context when a session exists for the target.
 
 #### Scenario: Authenticated headless read after login
 

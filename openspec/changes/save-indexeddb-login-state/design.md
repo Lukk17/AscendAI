@@ -22,9 +22,11 @@ One live read of an origin also has one budget over all its databases, read one 
 
 ### D2: The import
 
-New Pydantic models mirror the protocol shape: database `name`, `version`, `stores`, store `name`, `autoIncrement`, `records`, `indexes` and the optional `keyPath` and `keyPathArray`, record `key`, `keyEncoded`, `value` and `valueEncoded`, index `name`, `multiEntry`, `unique` and the optional key paths. Every model forbids unknown fields, the origin and localStorage models included, so a misspelt `indexedDb` is refused instead of dropped. The models refuse what the installed `playwright==1.60.0` cannot restore: a `version` below 1, because the restore calls `indexedDB.open(name, version)`, and an explicit null in `keyPath`, `keyPathArray`, `keyEncoded` or `valueEncoded`, which the protocol marks optional and accepts only when left out. A record with neither `value` nor `valueEncoded` is accepted, because Playwright's own capture writes it for a falsy value. An origin is stored through `PlaywrightOrigin.to_storage_state`, which writes the IndexedDB fields the import carried and no others.
+New Pydantic models mirror the protocol shape: database `name`, `version`, `stores`, store `name`, `autoIncrement`, `records`, `indexes` and the optional `keyPath` and `keyPathArray`, record `key`, `keyEncoded`, `value` and `valueEncoded`, index `name`, `multiEntry`, `unique` and the optional key paths. Every model forbids unknown fields, the origin and localStorage models included, so a misspelt `indexedDb` is refused instead of dropped. The models refuse what the installed `playwright==1.60.0` cannot restore: a `version` below 1, because the restore calls `indexedDB.open(name, version)`, and an explicit null in `keyPath`, `keyPathArray`, `keyEncoded` or `valueEncoded`, which the protocol marks optional and accepts only when left out. A record with neither `value` nor `valueEncoded` is accepted in a store with no key path, because Playwright's own capture writes it for a falsy value. An origin is stored through `PlaywrightOrigin.to_storage_state`, which writes the IndexedDB fields the import carried and no others.
 
 The models also refuse, by fixed rules in `src/api/rest/rest_endpoints.py` and `src/session/indexed_db_shape.py` and never by a trial restore: an `origin` that is not exactly `scheme://host[:port]` with scheme http or https, a `version` above 9007199254740991, repeated database, store or index names, a key in a store with a key path, a record without a key in a store with no key path and no `autoIncrement`, a plain `value` without a valid key at the key path of a store with no `autoIncrement`, two records of one store with one key, a `key` that is not a number, a string or an array of those, an invalid key path, `autoIncrement` with an empty key path or with `keyPathArray`, `multiEntry` with an index `keyPathArray`, and a `keyEncoded` or `valueEncoded` outside the format of Playwright's utility script serializer, which `parseEvaluationResultValue` reads. `protocol.yml` types both encoded fields only as `json`, so the serializer is the source of the shape. The one record Playwright's capture writes that is now refused is a falsy key in a store with no key path and no `autoIncrement`, which its own restore fails on.
+
+The record rules live in one function, `unrestorable_records` in `src/session/indexed_db_shape.py`, which the store model calls and every save calls (D7). It walks the records in the order Playwright adds them and also refuses a record with neither `value` nor `valueEncoded` in a store with a key path, and a record whose plain `value` holds a key of a unique index that a record before it already holds, each item of an array counting once for a `multiEntry` index. A key that only a `valueEncoded` holds, the in-line key of an `autoIncrement` store and a regular expression pattern are not read. D8 covers them.
 
 ### D3: The login state rule
 
@@ -42,12 +44,22 @@ The stored login and the stored WAF clearance each keep the browser family, `chr
 
 `cookie_manager.get_replay(url, profile, family=...)` loads the record once and returns `StoredReplay`, the storage state and the agent, with the WAF cookies of the other family left out together with their agent. Every tier, the crawl fetches and both download steps use it, and `get_stored_cookies` and `get_user_agent` are removed. `get_storage_state` stays for the two checks that only ask whether a session is stored.
 
+### D7: Every save keeps only what Playwright restores
+
+`save_storage_state` passes every capture through `restorable_storage_state`, which calls `unrestorable_records` per store and leaves out the records it refuses, keeping the rest and never a whole database, because a capture of a real browser always holds valid database and store shapes. One warning line names the site, the profile and the number of databases that lost a record. A real Chromium capture of the keys `0`, `""` and `login` in `tests/integration/test_capture_restorable_indexed_db.py` writes no key for the first two, fails Playwright's own restore, and restores after the save with the `login` record alone.
+
+### D8: A replay goes on without an IndexedDB Playwright cannot restore
+
+Every tier that replays a stored session makes its context through `new_replay_context` in `src/session/replay_context.py`: `4-playwright_stealth`, `4a-patchright`, `4b-camoufox`, the NoVNC window and the browser download step. Crawlee makes its context inside the library, so its pre-navigation hook restores the replay with `set_storage_state` through `restore_replay`, the same helper. On a Playwright or Patchright error that holds `Unable to restore IndexedDB`, the helper restores once more with `without_indexed_db`, the same cookies and localStorage, and logs one warning with the site and the error type name. Any other error, and a second failure, is raised.
+
 ## Risks / Trade-offs
 
 - A change only inside a database above the live bounds is seen at the next address change.
 - A page whose database list holds a name of 10 MB keeps Chromium's own `indexedDB.databases()` busy for about 9 seconds, measured, so its origin is read at most once in that time.
 - No size bound, by the existing import requirement. A large IndexedDB makes a large Redis record.
 - A Chromium clearance still fails in `4b-camoufox`, by ADR-015 D1.
+- A replay that falls back to D8 reads without any of its stored IndexedDB, so a login kept only there is not sent on that read.
+- A falsy value in a store with no key path is restored as `undefined`, because Playwright's capture does not write it. No save can bring it back.
 
 ## Migration Plan
 

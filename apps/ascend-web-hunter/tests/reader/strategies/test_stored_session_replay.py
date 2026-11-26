@@ -6,10 +6,13 @@ A pass cookie such as Cloudflare's `cf_clearance` is valid only with the user ag
 
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from patchright.async_api import Error as PatchrightError
+from playwright.async_api import Error as PlaywrightError
 
 from src.config.config import settings
 from src.download import browser_download
@@ -164,12 +167,16 @@ async def _crawlee_options(*, stored: bool) -> dict[str, Any]:
 
 
 async def test_the_crawlee_tier_restores_the_indexed_db_and_sends_the_stored_agent() -> None:
+    # given
+    set_storage_state = AsyncMock(return_value=None)
+
     # when
     options = await _crawlee_options(stored=True)
+    await _crawlee_restores(set_storage_state)
 
     # then
+    assert _replayed_states(set_storage_state) == [_stored_state()]
     context_options = options["browser_new_context_options"]
-    assert context_options["storage_state"] == _stored_state()
     assert context_options["user_agent"] == _STORED_AGENT
     assert context_options["extra_http_headers"] == {}
     assert options["fingerprint_generator"] is None
@@ -207,17 +214,29 @@ def _novnc_flow() -> NoVNCFlow:
     )
 
 
-async def _novnc_context_options() -> dict[str, Any]:
-    from src.reader.strategies import novnc_strategy
-
+def _novnc_context() -> MagicMock:
     page = MagicMock()
     page.url = "about:blank"
     context = MagicMock()
     context.route = AsyncMock()
     context.route_web_socket = None
     context.new_page = AsyncMock(return_value=page)
+
+    return context
+
+
+async def _novnc_context_options() -> dict[str, Any]:
+    browser = await _run_novnc_window(AsyncMock(return_value=_novnc_context()))
+    options: dict[str, Any] = browser.new_context.call_args.kwargs
+
+    return options
+
+
+async def _run_novnc_window(new_context: AsyncMock) -> MagicMock:
+    from src.reader.strategies import novnc_strategy
+
     browser = MagicMock()
-    browser.new_context = AsyncMock(return_value=context)
+    browser.new_context = new_context
     browser.close = AsyncMock()
     playwright = MagicMock()
     playwright.__aenter__ = AsyncMock(return_value=playwright)
@@ -232,9 +251,7 @@ async def _novnc_context_options() -> dict[str, Any]:
     ):
         await novnc_strategy._monitor_for_cookies(_novnc_flow())
 
-    options: dict[str, Any] = browser.new_context.call_args.kwargs
-
-    return options
+    return browser
 
 
 async def test_the_novnc_window_restores_the_indexed_db_and_sends_the_stored_agent() -> None:
@@ -381,3 +398,131 @@ async def test_a_chromium_tier_never_sends_the_agent_of_a_clearance_a_firefox_br
 
     # then
     assert agent == own_agent
+
+
+_RESTORE_FAILURE = (
+    "Browser.new_context: Error setting storage state:\n"
+    "Error: Unable to restore IndexedDB: Failed to execute 'add' on 'IDBObjectStore'"
+)
+_OTHER_FAILURE = "Browser.new_context: Target page, context or browser has been closed"
+
+
+def _stored_state_without_indexed_db() -> dict[str, Any]:
+    state = _stored_state()
+    del state["origins"][0]["indexedDB"]
+
+    return state
+
+
+def _replayed_states(attempt: AsyncMock) -> list[Any]:
+    return [
+        attempt_call.kwargs.get("storage_state", attempt_call.args[0] if attempt_call.args else None)
+        for attempt_call in attempt.await_args_list
+    ]
+
+
+def _browser_with(new_context: AsyncMock) -> MagicMock:
+    browser = MagicMock()
+    browser.new_context = new_context
+
+    return browser
+
+
+async def _playwright_opens(new_context: AsyncMock) -> None:
+    with patch("src.reader.strategies.playwright_strategy.proxy_provider.for_playwright", return_value=None):
+        await PlaywrightStrategy(lambda: "Drawn/1", _validator())._create_stealth_context(
+            _browser_with(new_context), _URL
+        )
+
+
+async def _patchright_opens(new_context: AsyncMock) -> None:
+    with patch("src.reader.strategies.patchright_strategy.proxy_provider.for_playwright", return_value=None):
+        await PatchrightStrategy(lambda: "Drawn/1", _validator())._create_context(
+            _browser_with(new_context), _URL
+        )
+
+
+async def _camoufox_opens(new_context: AsyncMock) -> None:
+    with patch("src.reader.strategies.camoufox_strategy.AsyncNewContext", new=new_context):
+        await CamoufoxStrategy(_validator())._create_context(MagicMock(), _URL, None)
+
+
+async def _browser_download_opens(new_context: AsyncMock) -> None:
+    with patch("src.download.browser_download.browser_tunnel.download_proxy", return_value=None):
+        await browser_download._download_context(_browser_with(new_context), _URL, None)
+
+
+async def _novnc_opens(new_context: AsyncMock) -> None:
+    await _run_novnc_window(new_context)
+
+
+async def _crawlee_restores(set_storage_state: AsyncMock) -> None:
+    captured: dict[str, Any] = {}
+    crawlee_context = MagicMock()
+    crawlee_context.page.context.set_storage_state = set_storage_state
+
+    def factory(**_kwargs: Any) -> MagicMock:
+        crawler = MagicMock()
+        crawler.router.default_handler = lambda handler: handler
+        crawler.pre_navigation_hook = lambda hook: captured.setdefault("pre_nav", hook)
+
+        async def run(_urls: list[str]) -> Any:
+            await captured["pre_nav"](crawlee_context)
+
+            return final_statistics(1)
+
+        crawler.run = AsyncMock(side_effect=run)
+
+        return crawler
+
+    with (
+        patch(_CRAWLER_FACTORY, side_effect=factory),
+        patch(
+            "src.reader.strategies.crawlee_strategy.check_fetch_uri", new=AsyncMock(return_value=MagicMock())
+        ),
+        patch("src.reader.strategies.crawlee_strategy.proxy_provider.for_playwright", return_value=None),
+        patch("src.reader.strategies.crawlee_strategy.install_browser_guard", new=AsyncMock(return_value=[])),
+        patch("src.reader.strategies.crawlee_strategy.guard_page_goto"),
+    ):
+        await CrawleeStrategy(_validator()).get_html(_URL)
+
+
+_TIER_REPLAYS: list[Any] = [
+    pytest.param(_playwright_opens, PlaywrightError, id="4-playwright_stealth"),
+    pytest.param(_patchright_opens, PatchrightError, id="4a-patchright"),
+    pytest.param(_camoufox_opens, PlaywrightError, id="4b-camoufox"),
+    pytest.param(_crawlee_restores, PlaywrightError, id="5-crawlee_adaptive"),
+    pytest.param(_novnc_opens, PlaywrightError, id="6-novnc"),
+    pytest.param(_browser_download_opens, PlaywrightError, id="browser-download"),
+]
+
+
+@pytest.mark.parametrize(("replays", "error_type"), _TIER_REPLAYS)
+async def test_every_tier_replays_the_cookies_and_local_storage_again_when_its_indexed_db_fails_to_restore(
+    replays: Callable[[AsyncMock], Awaitable[None]], error_type: type[Exception]
+) -> None:
+    # given
+    await _store_login()
+    attempt = AsyncMock(side_effect=[error_type(_RESTORE_FAILURE), _novnc_context()])
+
+    # when
+    await replays(attempt)
+
+    # then
+    assert _replayed_states(attempt) == [_stored_state(), _stored_state_without_indexed_db()]
+
+
+@pytest.mark.parametrize(("replays", "error_type"), _TIER_REPLAYS)
+async def test_every_tier_replays_only_once_when_its_context_fails_for_another_reason(
+    replays: Callable[[AsyncMock], Awaitable[None]], error_type: type[Exception]
+) -> None:
+    # given
+    await _store_login()
+    attempt = AsyncMock(side_effect=error_type(_OTHER_FAILURE))
+
+    # when
+    with suppress(error_type):
+        await replays(attempt)
+
+    # then
+    assert _replayed_states(attempt) == [_stored_state()]

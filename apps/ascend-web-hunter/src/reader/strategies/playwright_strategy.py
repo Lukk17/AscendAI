@@ -15,6 +15,7 @@ from src.reader.strategies.base_strategy import BaseStrategy, FetchedHtml
 from src.reader.strategies.browser_read import TierContext, render_and_judge
 from src.reader.strategies.main_frame_response import MainFrameResponses
 from src.runtime.browser_pool import browser_pool
+from src.session.replay_context import new_replay_context
 from src.validator.url_validator import URLValidator
 
 _PLAYWRIGHT_TIER = "playwright"
@@ -93,14 +94,14 @@ class PlaywrightStrategy(BaseStrategy):
             "service_workers": "block",
             "accept_downloads": False,
         }
-        if replay.storage_state is not None:
-            kwargs["storage_state"] = replay.storage_state
 
         proxy = proxy_provider.for_playwright()
         if proxy is not None:
             kwargs["proxy"] = browser_tunnel.chained_proxy(proxy)
 
-        return TierContext(await browser.new_context(**kwargs), user_agent)
+        context = await new_replay_context(browser.new_context, url, replay.storage_state, **kwargs)
+
+        return TierContext(context, user_agent)
 
     async def _apply_protections(self, page: Page) -> list[str]:
         stealth = Stealth()

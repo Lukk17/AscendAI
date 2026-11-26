@@ -5,7 +5,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 import trafilatura
@@ -45,12 +45,14 @@ from src.reader.fingerprint import Fingerprint, get_default_fingerprint
 from src.reader.strategies.base_strategy import BaseStrategy, FetchedHtml
 from src.reader.strategies.browser_read import PageContentError, bounded_page_content
 from src.reader.strategies.main_frame_response import DEFAULT_STATUS, MainFrameResponses
+from src.session.replay_context import restore_replay
 
 if TYPE_CHECKING:
     from bs4 import BeautifulSoup, Tag
     from crawlee import Request
     from crawlee.crawlers import BasicCrawlingContext, ParsedHttpCrawlingContext, RenderingType
     from crawlee.statistics import FinalStatistics
+    from playwright.async_api import StorageState
 
     from src.validator.url_validator import URLValidator
 
@@ -89,7 +91,7 @@ class CrawleeStrategy(BaseStrategy):
         return extracted or ""
 
     def _playwright_kwargs(self, replay: StoredReplay) -> Any:
-        """The browser options of one read, with the stored session and the user agent it was saved with."""
+        """The browser options of one read, with the user agent the stored session was saved with."""
         fp = self.fingerprint
         browser_new_context_options: dict[str, Any] = {
             "locale": fp.locale,
@@ -99,8 +101,6 @@ class CrawleeStrategy(BaseStrategy):
             "service_workers": "block",
             "accept_downloads": False,
         }
-        if replay.storage_state is not None:
-            browser_new_context_options["storage_state"] = replay.storage_state
 
         proxy = proxy_provider.for_playwright()
         if proxy is not None:
@@ -155,7 +155,7 @@ class CrawleeStrategy(BaseStrategy):
             ) -> None:
                 await self._handle_crawlee_request(context, result_container)
 
-            self._guard_each_navigation(crawler, result_container)
+            self._guard_each_navigation(crawler, result_container, replay, url)
             self._stop_after_refused_navigation(crawler, result_container)
 
             final_statistics = await self._run_crawler_bounded(crawler, url, safe_url)
@@ -215,11 +215,23 @@ class CrawleeStrategy(BaseStrategy):
         self,
         crawler: AdaptivePlaywrightCrawler[ParsedHttpCrawlingContext[BeautifulSoup], BeautifulSoup, Tag],
         result_container: dict[str, Any],
+        replay: StoredReplay,
+        url: str,
     ) -> None:
-        """Install the browser guard before each navigation, with the guarded ``page.goto``."""
+        """Restore the stored session and install the browser guard before each navigation.
+
+        The guard comes with the guarded ``page.goto``.
+        """
 
         @crawler.pre_navigation_hook
         async def install_guard(context: AdaptivePlaywrightPreNavCrawlingContext) -> None:
+            if replay.storage_state is not None:
+                page_context = context.page.context
+                await restore_replay(
+                    lambda state: page_context.set_storage_state(cast("StorageState", state)),
+                    replay.storage_state,
+                    url,
+                )
             result_container["refused_navigations"] = await install_browser_guard(
                 context.page.context, self.url_validator, family=BrowserFamily.CHROMIUM
             )

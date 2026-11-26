@@ -9,7 +9,8 @@ utility script serializer, the one `parseEvaluationResultValue` reads.
 import base64
 import binascii
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, TypeGuard
 from urllib.parse import urlsplit
@@ -220,6 +221,16 @@ def encoded_key_identity(encoded: object) -> KeyIdentity | None:
     return None
 
 
+def _value_at(value: object, key_path: str) -> object:
+    found = value
+    for step in key_path.split(_KEY_PATH_STEP_SEPARATOR) if key_path else []:
+        if not isinstance(found, dict) or step not in found:
+            return None
+        found = found[step]
+
+    return found
+
+
 def in_line_key_identity(value: object, key_path: str | Sequence[str]) -> KeyIdentity | None:
     """The identity of the key a plain *value* holds at *key_path*, None when it holds no plain key there."""
     if not isinstance(key_path, str):
@@ -228,10 +239,180 @@ def in_line_key_identity(value: object, key_path: str | Sequence[str]) -> KeyIde
             return None
 
         return ("array", *parts)
-    found = value
-    for step in key_path.split(_KEY_PATH_STEP_SEPARATOR) if key_path else []:
-        if not isinstance(found, dict) or step not in found:
-            return None
-        found = found[step]
 
-    return plain_key_identity(found)
+    return plain_key_identity(_value_at(value, key_path))
+
+
+def _index_keys(value: object, key_path: str | Sequence[str], multi_entry: bool) -> frozenset[KeyIdentity]:
+    found = _value_at(value, key_path) if isinstance(key_path, str) else None
+    if multi_entry and isinstance(found, list):
+        items = (plain_key_identity(item) for item in found)
+
+        return frozenset(item for item in items if item is not None)
+    key = in_line_key_identity(value, key_path)
+
+    return frozenset() if key is None else frozenset({key})
+
+
+def _key_path_of(shape: Mapping[str, Any]) -> str | list[str] | None:
+    key_path_array: list[str] | None = shape.get("keyPathArray")
+
+    return key_path_array if key_path_array is not None else shape.get("keyPath")
+
+
+@dataclass(frozen=True, slots=True)
+class UnrestorableRecord:
+    """A record Playwright cannot add: its position in the store's records and why."""
+
+    position: int
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class _UniqueIndex:
+    key_path: str | list[str]
+    multi_entry: bool
+
+
+_KEY_REFUSED: Final[str] = "a key must be a number, a string or an array of those"
+_ENCODED_KEY_REFUSED: Final[str] = (
+    "a keyEncoded must be a serialized Playwright value that is a valid IndexedDB key"
+)
+_ENCODED_VALUE_REFUSED: Final[str] = "a valueEncoded must be a serialized Playwright value"
+_KEY_BESIDE_A_KEY_PATH: Final[str] = "a store with a key path takes no key and no keyEncoded"
+_VALUE_MISSING: Final[str] = "a store with a key path needs a value or valueEncoded in every record"
+_KEY_MISSING: Final[str] = (
+    "a store with no key path and no autoIncrement needs a key or keyEncoded in every record"
+)
+_IN_LINE_KEY_MISSING: Final[str] = (
+    "a store with a key path and no autoIncrement needs a valid key in every value"
+)
+_KEY_REPEATED: Final[str] = "must not hold two records of one key"
+_UNIQUE_KEY_REPEATED: Final[str] = "must not hold two records of one key of a unique index"
+
+
+def _record_key(
+    record: Mapping[str, Any], key_path: str | list[str] | None, auto_increment: bool
+) -> tuple[KeyIdentity | None, str | None]:
+    key, key_encoded = record.get("key"), record.get("keyEncoded")
+    value, value_encoded = record.get("value"), record.get("valueEncoded")
+    if key is not None and plain_key_identity(key) is None:
+        return None, _KEY_REFUSED
+    if key_encoded is not None and encoded_key_identity(key_encoded) is None:
+        return None, _ENCODED_KEY_REFUSED
+    if value_encoded is not None and not is_serialized_value(value_encoded):
+        return None, _ENCODED_VALUE_REFUSED
+    carries_key = key is not None or key_encoded is not None
+    if key_path is None:
+        if not carries_key:
+            return None, (None if auto_increment else _KEY_MISSING)
+
+        return (plain_key_identity(key) if key is not None else encoded_key_identity(key_encoded)), None
+    if carries_key:
+        return None, _KEY_BESIDE_A_KEY_PATH
+    if value is None and value_encoded is None:
+        return None, _VALUE_MISSING
+    in_line = in_line_key_identity(value, key_path)
+    if in_line is None and value is not None and not auto_increment:
+        return None, _IN_LINE_KEY_MISSING
+
+    return in_line, None
+
+
+def _unique_indexes(store: Mapping[str, Any]) -> list[_UniqueIndex]:
+    indexes: list[Mapping[str, Any]] = store.get("indexes") or []
+    found = ((_key_path_of(index), index) for index in indexes if index.get("unique") is True)
+
+    return [
+        _UniqueIndex(key_path, index.get("multiEntry") is True)
+        for key_path, index in found
+        if key_path is not None
+    ]
+
+
+def unrestorable_records(store: Mapping[str, Any]) -> list[UnrestorableRecord]:
+    """Each record of *store* Playwright 1.60 cannot add, in the order its restore adds them.
+
+    A record whose key, or plain value's key in a unique index, a record kept before it already holds is
+    refused, so the records left restore together. A unique index key held by a valueEncoded is not read.
+    """
+    key_path = _key_path_of(store)
+    auto_increment = store.get("autoIncrement") is True
+    unique_indexes = _unique_indexes(store)
+    kept_keys: set[KeyIdentity] = set()
+    kept_index_keys: list[set[KeyIdentity]] = [set() for _ in unique_indexes]
+    refused: list[UnrestorableRecord] = []
+    records: list[Mapping[str, Any]] = store.get("records") or []
+    for position, record in enumerate(records):
+        key, reason = _record_key(record, key_path, auto_increment)
+        value = record.get("value")
+        index_keys = [
+            _index_keys(value, index.key_path, index.multi_entry) if value is not None else frozenset()
+            for index in unique_indexes
+        ]
+        if reason is None and key is not None and key in kept_keys:
+            reason = _KEY_REPEATED
+        if reason is None and any(
+            keys & kept for keys, kept in zip(index_keys, kept_index_keys, strict=True)
+        ):
+            reason = _UNIQUE_KEY_REPEATED
+        if reason is not None:
+            refused.append(UnrestorableRecord(position, reason))
+            continue
+        if key is not None:
+            kept_keys.add(key)
+        for keys, kept in zip(index_keys, kept_index_keys, strict=True):
+            kept.update(keys)
+
+    return refused
+
+
+@dataclass(frozen=True, slots=True)
+class RestorableState:
+    """A storage state without the IndexedDB records Playwright cannot restore.
+
+    `trimmed_databases` counts the databases that lost a record.
+    """
+
+    storage_state: dict[str, Any]
+    trimmed_databases: int
+
+
+def _restorable_store(store: Mapping[str, Any]) -> dict[str, Any]:
+    refused = {record.position for record in unrestorable_records(store)}
+    records: list[Any] = store.get("records") or []
+
+    return {
+        **store,
+        "records": [record for position, record in enumerate(records) if position not in refused],
+    }
+
+
+def _restorable_database(database: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+    stores: list[Mapping[str, Any]] = database.get("stores") or []
+    kept = [_restorable_store(store) for store in stores]
+    trimmed = any(
+        len(kept_store["records"]) != len(store.get("records") or [])
+        for kept_store, store in zip(kept, stores, strict=True)
+    )
+
+    return {**database, "stores": kept}, trimmed
+
+
+def restorable_storage_state(storage_state: Mapping[str, Any]) -> RestorableState:
+    """*storage_state* without the IndexedDB records `unrestorable_records` refuses.
+
+    *storage_state* itself is left unchanged.
+    """
+    origins: list[dict[str, Any]] = []
+    trimmed_databases = 0
+    for origin in storage_state.get("origins", []):
+        databases: list[Mapping[str, Any]] | None = origin.get("indexedDB")
+        if not databases:
+            origins.append(origin)
+            continue
+        restorable = [_restorable_database(database) for database in databases]
+        trimmed_databases += sum(trimmed for _, trimmed in restorable)
+        origins.append({**origin, "indexedDB": [database for database, _ in restorable]})
+
+    return RestorableState({**storage_state, "origins": origins}, trimmed_databases)

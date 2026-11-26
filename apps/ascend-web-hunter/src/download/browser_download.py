@@ -34,6 +34,7 @@ from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.fingerprint import get_default_fingerprint
 from src.reader.strategies.browser_read import raise_if_refused
 from src.runtime.browser_pool import browser_pool
+from src.session.replay_context import new_replay_context
 from src.validator.url_validator import url_validator
 
 logger = logging.getLogger(__name__)
@@ -113,9 +114,8 @@ async def _download_context(browser: Browser, url: str, profile: str | None) -> 
         "accept_downloads": True,
         "proxy": browser_tunnel.download_proxy(proxy_provider.for_playwright()),
     }
-    if replay.storage_state is not None:
-        options["storage_state"] = replay.storage_state
-    return await browser.new_context(**options)
+
+    return await new_replay_context(browser.new_context, url, replay.storage_state, **options)
 
 
 async def _start(page: Page, url: str, refused: list[str], deadline: float) -> Download:

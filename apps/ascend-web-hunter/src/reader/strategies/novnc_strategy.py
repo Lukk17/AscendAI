@@ -56,6 +56,7 @@ from src.reader.novnc.flow_registry import (
 from src.reader.strategies.base_strategy import BaseStrategy
 from src.reader.strategies.browser_read import bounded_page_content
 from src.reader.strategies.main_frame_response import MainFrameResponses
+from src.session.replay_context import new_replay_context
 from src.validator.url_validator import url_validator as shared_url_validator
 
 logger = logging.getLogger(__name__)
@@ -958,8 +959,6 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
         "accept_downloads": False,
     }
     replay = await cookie_manager.get_replay(flow.url, flow.profile, family=BrowserFamily.CHROMIUM)
-    if replay.storage_state is not None:
-        context_kwargs["storage_state"] = replay.storage_state
     if replay.user_agent:
         context_kwargs["user_agent"] = replay.user_agent
     opened.progress = progress = _FlowProgress(
@@ -969,7 +968,7 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
     proxy = proxy_provider.for_playwright()
     if proxy is not None:
         context_kwargs["proxy"] = browser_tunnel.chained_proxy(proxy)
-    context = await browser.new_context(**context_kwargs)
+    context = await new_replay_context(browser.new_context, flow.url, replay.storage_state, **context_kwargs)
     progress.refused_navigations = await install_browser_guard(
         context, shared_url_validator, family=BrowserFamily.CHROMIUM
     )

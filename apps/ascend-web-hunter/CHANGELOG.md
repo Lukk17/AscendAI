@@ -258,6 +258,16 @@ after the last of them. The later three add their own lines.
   answer grow or the reads pile up.
 - The cookies and the user agent of one replay come from one load of the stored record and one browser family, so a
   record that changed between two loads, or a clearance of the other family, can no longer mix them.
+- A site that keeps a falsy IndexedDB key, `0` or an empty string, in a store with no key path no longer breaks every
+  browser read after its own login. Playwright's capture writes no key for it and its restore then fails, so every
+  save now leaves out each IndexedDB record Playwright cannot restore, keeps the rest, and logs one warning with the
+  site and the number of databases. ADR-022 D9 records it.
+- A stored IndexedDB that Playwright still cannot restore no longer fails a read. Every tier that replays a stored
+  session, the NoVNC window and the browser download step included, makes its context once more with the same
+  cookies and localStorage and no IndexedDB, and logs one warning with the site and the error type name. ADR-022 D10
+  records it.
+- `POST /api/v2/web/session/import` also refuses with `validation` two records whose plain values share a key of a
+  unique index, and a record with no value in a store with a key path.
 
 ## [0.0.15] - <release date>
 

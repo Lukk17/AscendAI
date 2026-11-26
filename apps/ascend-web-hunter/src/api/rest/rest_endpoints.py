@@ -37,14 +37,13 @@ from src.reader.web_reader import OutputFormat, TierName, WebReader
 from src.search.search_client import SearxngClient
 from src.session.indexed_db_shape import (
     MAX_INDEXED_DB_VERSION,
-    KeyIdentity,
     encoded_key_identity,
-    in_line_key_identity,
     is_key_path,
     is_key_path_array,
     is_serialized_value,
     is_web_origin,
     plain_key_identity,
+    unrestorable_records,
 )
 from src.session.profile import Profile, SessionHttpUrl, check_profile
 from src.session.session_manager import session_manager
@@ -205,16 +204,6 @@ class PlaywrightIndexedDbRecord(BaseModel):
     value: JsonValue = None
     value_encoded: _OmittableEncodedValue = Field(default=None, alias="valueEncoded")
 
-    @property
-    def carries_key(self) -> bool:
-        return self.key is not None or self.key_encoded is not None
-
-    def out_of_line_key(self) -> KeyIdentity | None:
-        if self.key is not None:
-            return plain_key_identity(self.key)
-
-        return encoded_key_identity(self.key_encoded) if self.key_encoded is not None else None
-
 
 class PlaywrightIndexedDbIndex(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
@@ -241,8 +230,8 @@ class PlaywrightIndexedDbStore(BaseModel):
     auto_increment: bool = Field(alias="autoIncrement")
     key_path: _OmittableKeyPath = Field(default=None, alias="keyPath")
     key_path_array: _OmittableKeyPathArray = Field(default=None, alias="keyPathArray")
-    records: list[PlaywrightIndexedDbRecord]
     indexes: list[PlaywrightIndexedDbIndex]
+    records: list[PlaywrightIndexedDbRecord]
 
     @field_validator("key_path")
     @classmethod
@@ -266,39 +255,21 @@ class PlaywrightIndexedDbStore(BaseModel):
 
     @field_validator("records")
     @classmethod
-    def _require_restorable_keys(
+    def _require_restorable_records(
         cls, records: list[PlaywrightIndexedDbRecord], info: ValidationInfo
     ) -> list[PlaywrightIndexedDbRecord]:
-        if not {"auto_increment", "key_path", "key_path_array"} <= info.data.keys():
+        if not {"auto_increment", "key_path", "key_path_array", "indexes"} <= info.data.keys():
             return records
-        key_path = info.data["key_path_array"] or info.data["key_path"]
-        in_line = key_path is not None
-        if in_line and any(record.carries_key for record in records):
-            raise ValueError("a store with a key path takes no key and no keyEncoded")
-        if (
-            not in_line
-            and not info.data["auto_increment"]
-            and not all(record.carries_key for record in records)
-        ):
-            raise ValueError(
-                "a store with no key path and no autoIncrement needs a key or keyEncoded in every record"
-            )
-        keys = [
-            in_line_key_identity(record.value, key_path) if in_line else record.out_of_line_key()
-            for record in records
-        ]
-        if (
-            in_line
-            and not info.data["auto_increment"]
-            and any(
-                key is None and record.value_encoded is None
-                for key, record in zip(keys, records, strict=True)
-            )
-        ):
-            raise ValueError("a store with a key path and no autoIncrement needs a valid key in every value")
-        known = [key for key in keys if key is not None]
-        if len(set(known)) != len(known):
-            raise ValueError("must not hold two records of one key")
+        store = {
+            "autoIncrement": info.data["auto_increment"],
+            "keyPath": info.data["key_path"],
+            "keyPathArray": info.data["key_path_array"],
+            "indexes": [index.model_dump(by_alias=True) for index in info.data["indexes"]],
+            "records": [record.model_dump(by_alias=True) for record in records],
+        }
+        refused = unrestorable_records(store)
+        if refused:
+            raise ValueError(refused[0].reason)
 
         return records
 
