@@ -73,7 +73,7 @@ sequenceDiagram
     Guard-->>MCP: FetchTarget
     MCP->>WR: read(url)
     WR->>BS: extract(url)
-    BS->>Redis: get_stored_cookies("https://example.com/article") → no cookies
+    BS->>Redis: get_replay("https://example.com/article", family=chromium) → no session
     BS->>BS: curl_cffi GET, impersonate=chrome120
     BS-->>WR: plain text
     WR->>CV: validate(text)

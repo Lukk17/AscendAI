@@ -908,6 +908,7 @@ async def test_https_redirect_to_a_private_address_is_a_connect_403_that_ends_as
                 producer="tls",
                 profile=None,
                 family=family,
+                context_user_agent=None,
             )
         await context.close()
 
@@ -1005,6 +1006,7 @@ async def test_a_chained_proxy_read_reaches_the_site_through_the_customer_proxy(
             producer="tls",
             profile=None,
             family=family,
+            context_user_agent=None,
         )
         await context.close()
 

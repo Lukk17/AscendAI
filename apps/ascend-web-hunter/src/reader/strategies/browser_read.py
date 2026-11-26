@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import time
+from dataclasses import dataclass
 
 from ascend_python_common.uri_guard import UnsafeUriError
 from playwright.async_api import BrowserContext, Page
@@ -29,6 +30,14 @@ _MS_PER_SECOND = 1000
 _HTML_LENGTH_SCRIPT = "document.documentElement.outerHTML.length"
 _USER_AGENT_SCRIPT = "navigator.userAgent"
 _CLEARANCE_COOKIE = "cf_clearance"
+
+
+@dataclass(frozen=True)
+class TierContext[ContextT]:
+    """A browser context a tier opened for one read and the user agent it set on it, None when it set none."""
+
+    context: ContextT
+    user_agent: str | None
 
 
 class PageContentError(Exception):
@@ -275,11 +284,15 @@ async def _save_earned_clearance(
     profile: str | None,
     error_type: type[Exception],
     family: BrowserFamily,
+    context_user_agent: str | None,
 ) -> None:
-    """Store the WAF cookies of a read that cleared a wall, never its other cookies or storage."""
+    """Store the WAF cookies of a read that cleared a wall, never its other cookies or storage.
+
+    The agent stored with them is the one the tier set on the context, else the one the page reports.
+    """
     try:
         state = await page.context.storage_state()
-        user_agent = await page.evaluate(_USER_AGENT_SCRIPT)
+        user_agent = context_user_agent or await page.evaluate(_USER_AGENT_SCRIPT)
     except error_type as exc:
         logger.warning(
             "Browser tier %s: could not read the cleared session of %s: %s",
@@ -313,8 +326,11 @@ async def render_and_judge(
     producer: str,
     profile: str | None,
     family: BrowserFamily,
+    context_user_agent: str | None,
 ) -> FetchedHtml:
     """Navigate, wait for a challenge to clear, render, and return the accepted page.
+
+    *context_user_agent* is the agent the tier set on the context of *page*, None when it set none.
 
     Every read records at most one verdict, the last check's when the read fails after a check.
 
@@ -353,6 +369,6 @@ async def render_and_judge(
         raise ChallengeDetectedException(verdict)
 
     if verdicts.saw_wall:
-        await _save_earned_clearance(page, url, producer, profile, error_type, family)
+        await _save_earned_clearance(page, url, producer, profile, error_type, family, context_user_agent)
 
     return await responses.page_html(content)

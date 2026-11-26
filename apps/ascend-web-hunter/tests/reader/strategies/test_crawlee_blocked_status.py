@@ -18,6 +18,7 @@ from crawlee.statistics import FinalStatistics
 from prometheus_client import REGISTRY
 
 from src.api.exceptions import ChallengeDetectedException
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies.crawlee_strategy import CrawleeStrategy
 from tests.reader.crawlee_test_support import final_statistics
 
@@ -39,8 +40,8 @@ so constructing a real crawler emits this third-party cleanup warning."""
 def _hermetic() -> Any:
     return (
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch("src.reader.strategies.crawlee_strategy.check_fetch_uri", new=AsyncMock()),
     )

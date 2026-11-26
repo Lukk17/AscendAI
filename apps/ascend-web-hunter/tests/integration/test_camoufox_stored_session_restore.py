@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from camoufox.async_api import AsyncCamoufox
 
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies.camoufox_strategy import CamoufoxStrategy, _launch_kwargs
 from src.validator.url_validator import URLValidator
 
@@ -85,11 +86,11 @@ async def _fulfil(route: Any) -> None:
 async def test_the_camoufox_tier_restores_cookies_local_storage_and_indexed_db_with_its_own_agent() -> None:
     # given
     launch = cast("Callable[..., Any]", AsyncCamoufox)
-    stored = AsyncMock(return_value=_stored_state())
+    stored = AsyncMock(return_value=StoredReplay(storage_state=_stored_state()))
 
     # when
     async with launch(**_launch_kwargs()) as browser:
-        with patch("src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state", new=stored):
+        with patch("src.reader.strategies.camoufox_strategy.cookie_manager.get_replay", new=stored):
             context = await CamoufoxStrategy(_validator())._create_context(browser, _URL, None)
         await context.route("**/*", _fulfil)
         page = await context.new_page()

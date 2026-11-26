@@ -12,7 +12,7 @@ from src.reader.cloudflare.cookie_manager import PRODUCED_BY_PLAYWRIGHT, cookie_
 from src.reader.fingerprint import Fingerprint, get_default_fingerprint
 from src.reader.screenshot import capture_page
 from src.reader.strategies.base_strategy import BaseStrategy, FetchedHtml
-from src.reader.strategies.browser_read import render_and_judge
+from src.reader.strategies.browser_read import TierContext, render_and_judge
 from src.reader.strategies.main_frame_response import MainFrameResponses
 from src.runtime.browser_pool import browser_pool
 from src.validator.url_validator import URLValidator
@@ -53,7 +53,8 @@ class PlaywrightStrategy(BaseStrategy):
 
     async def get_html(self, url: str) -> FetchedHtml:
         browser = await browser_pool.get_browser()
-        context = await self._create_stealth_context(browser, url)
+        opened = await self._open_stealth_context(browser, url)
+        context = opened.context
         try:
             page = await context.new_page()
             responses = MainFrameResponses(page)
@@ -69,15 +70,18 @@ class PlaywrightStrategy(BaseStrategy):
                 producer=PRODUCED_BY_PLAYWRIGHT,
                 family=BrowserFamily.CHROMIUM,
                 profile=self.profile,
+                context_user_agent=opened.user_agent,
             )
         finally:
             await context.close()
 
     async def _create_stealth_context(self, browser: Browser, url: str) -> BrowserContext:
+        return (await self._open_stealth_context(browser, url)).context
+
+    async def _open_stealth_context(self, browser: Browser, url: str) -> TierContext[BrowserContext]:
         fp = self.fingerprint
-        stored_state = await cookie_manager.get_storage_state(url, self.profile)
-        stored_ua = await cookie_manager.get_user_agent(url, self.profile, family=BrowserFamily.CHROMIUM)
-        user_agent = stored_ua or fp.user_agent
+        replay = await cookie_manager.get_replay(url, self.profile, family=BrowserFamily.CHROMIUM)
+        user_agent = replay.user_agent or fp.user_agent
 
         kwargs: dict[str, Any] = {
             "user_agent": user_agent,
@@ -89,14 +93,14 @@ class PlaywrightStrategy(BaseStrategy):
             "service_workers": "block",
             "accept_downloads": False,
         }
-        if stored_state is not None:
-            kwargs["storage_state"] = stored_state
+        if replay.storage_state is not None:
+            kwargs["storage_state"] = replay.storage_state
 
         proxy = proxy_provider.for_playwright()
         if proxy is not None:
             kwargs["proxy"] = browser_tunnel.chained_proxy(proxy)
 
-        return await browser.new_context(**kwargs)
+        return TierContext(await browser.new_context(**kwargs), user_agent)
 
     async def _apply_protections(self, page: Page) -> list[str]:
         stealth = Stealth()

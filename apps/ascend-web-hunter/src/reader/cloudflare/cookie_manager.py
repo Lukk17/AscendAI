@@ -2,6 +2,7 @@ import json
 import logging
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from itertools import chain
 from typing import Any, TypeGuard
 from urllib.parse import urlparse
@@ -31,6 +32,31 @@ SiteEntry = tuple[str, str, str, str]
 _FIREFOX_PRODUCT = "Firefox/"
 _CHROME_PRODUCT = "Chrome/"
 
+USER_AGENT_MAX_CHARS = 512
+
+_FIRST_PRINTABLE_ASCII = 0x20
+_LAST_PRINTABLE_ASCII = 0x7E
+
+
+def is_sendable_user_agent(user_agent: object) -> TypeGuard[str]:
+    """True when *user_agent* fits in one header line.
+
+    That is printable ASCII only, at most USER_AGENT_MAX_CHARS characters, and no space at either end.
+    """
+    if not isinstance(user_agent, str) or not 0 < len(user_agent) <= USER_AGENT_MAX_CHARS:
+        return False
+    if user_agent != user_agent.strip():
+        return False
+
+    return all(_FIRST_PRINTABLE_ASCII <= ord(char) <= _LAST_PRINTABLE_ASCII for char in user_agent)
+
+
+def is_browser_user_agent(user_agent: object) -> TypeGuard[str]:
+    """True when *user_agent* is sendable and names Chrome or Firefox, the only browsers the service runs."""
+    return is_sendable_user_agent(user_agent) and (
+        _CHROME_PRODUCT in user_agent or _FIREFOX_PRODUCT in user_agent
+    )
+
 
 def browser_family_of(user_agent: str) -> BrowserFamily:
     """The browser family a user agent string names: Firefox when it names Firefox and not Chrome."""
@@ -38,6 +64,21 @@ def browser_family_of(user_agent: str) -> BrowserFamily:
         return BrowserFamily.FIREFOX
 
     return BrowserFamily.CHROMIUM
+
+
+@dataclass(frozen=True)
+class StoredReplay:
+    """What one replay of a stored session sends: its storage state and its user agent, either None."""
+
+    storage_state: dict[str, Any] | None = None
+    user_agent: str | None = None
+
+    @property
+    def cookies(self) -> StoredCookies:
+        if self.storage_state is None:
+            return StoredCookies()
+
+        return StoredCookies.from_storage_state(self.storage_state)
 
 
 def is_waf_cookie(name: str) -> bool:
@@ -336,19 +377,25 @@ class CookieManager:
         return f"{domain}:{profile}"
 
     @staticmethod
-    def _agent_of_family(entry: dict[str, Any] | None, family: BrowserFamily) -> str | None:
-        """The user agent of *entry* when a browser of *family* saved it.
+    def _entry_family(entry: dict[str, Any]) -> BrowserFamily:
+        """The browser family that saved *entry*, classified by its agent string when none was stored."""
+        user_agent = entry.get("user_agent")
+        stored_family = entry.get("browser_family")
+        if stored_family in {BrowserFamily.CHROMIUM, BrowserFamily.FIREFOX}:
+            return BrowserFamily(stored_family)
 
-        An entry saved before the family was stored is classified by its agent string.
-        """
+        return browser_family_of(user_agent if isinstance(user_agent, str) else "")
+
+    @classmethod
+    def _agent_of_family(cls, entry: dict[str, Any] | None, family: BrowserFamily) -> str | None:
+        """The user agent of *entry* when a browser of *family* saved it and it fits in one header line."""
         if not entry:
             return None
         user_agent = entry.get("user_agent")
-        if not isinstance(user_agent, str) or not user_agent:
+        if not is_sendable_user_agent(user_agent):
             return None
-        saved_family = entry.get("browser_family") or browser_family_of(user_agent)
 
-        return user_agent if saved_family == family else None
+        return user_agent if cls._entry_family(entry) == family else None
 
     @staticmethod
     def _waf_entry_is_valid(waf_entry: dict[str, Any] | None) -> TypeGuard[dict[str, Any]]:
@@ -359,27 +406,20 @@ class CookieManager:
 
         return (time.time() - saved_at) < settings.SESSION_WAF_TTL_SECONDS
 
-    async def get_storage_state(
-        self,
-        url: str,
-        profile: str | None = None,
+    @classmethod
+    def _valid_storage_state(
+        cls, record: dict[str, Any], domain: str, family: BrowserFamily | None
     ) -> dict[str, Any] | None:
-        """Return a merged Playwright storage_state for the given URL + profile, or None."""
-        domain = self.registrable_domain(url)
-        effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
-        record = await self._load_record(domain, effective_profile)
-        if record is None:
-            return None
-
+        """The valid auth state merged with the valid WAF cookies, of *family* only when one is named."""
         auth_entry = record.get("auth")
         waf_entry = record.get("waf")
 
         auth_state: dict[str, Any] | None = None
         waf_state: dict[str, Any] | None = None
 
-        if auth_entry and self._auth_ttl_remaining_from_entry(auth_entry, domain) > 0:
+        if auth_entry and cls._auth_ttl_remaining_from_entry(auth_entry, domain) > 0:
             auth_state = auth_entry.get("storage_state")
-        if self._waf_entry_is_valid(waf_entry):
+        if cls._waf_entry_is_valid(waf_entry) and (family is None or cls._entry_family(waf_entry) == family):
             waf_state = waf_entry.get("storage_state")
 
         if auth_state is None and waf_state is None:
@@ -387,47 +427,56 @@ class CookieManager:
 
         return _merge_storage_states(auth_state, waf_state)
 
-    async def get_stored_cookies(
+    async def get_storage_state(
         self,
         url: str,
         profile: str | None = None,
-    ) -> StoredCookies:
-        """Return the stored cookies of the site of *url* with their domain, path and secure flag."""
-        state = await self.get_storage_state(url, profile)
-        if state is None:
-            return StoredCookies()
+    ) -> dict[str, Any] | None:
+        """Return a merged Playwright storage_state for the given URL + profile, or None.
 
-        return StoredCookies.from_storage_state(state)
-
-    async def get_user_agent(
-        self,
-        url: str,
-        profile: str | None = None,
-        *,
-        family: BrowserFamily,
-    ) -> str | None:
-        """Return the stored user agent a browser of *family* saved for this domain/profile, or None.
-
-        The agent of a valid WAF entry wins over the agent of the auth entry.
+        It answers whether a session is stored, whatever browser saved it. A replay uses get_replay.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
         record = await self._load_record(domain, effective_profile)
         if record is None:
             return None
-        waf_entry = record.get("waf")
-        if self._waf_entry_is_valid(waf_entry):
-            clearance_agent = self._agent_of_family(waf_entry, family)
-            if clearance_agent is not None:
-                return clearance_agent
 
-        return self._agent_of_family(record.get("auth"), family)
+        return self._valid_storage_state(record, domain, None)
+
+    async def get_replay(
+        self,
+        url: str,
+        profile: str | None = None,
+        *,
+        family: BrowserFamily,
+    ) -> StoredReplay:
+        """The storage state and the user agent a browser of *family* replays, read from one record load.
+
+        A WAF entry another family saved adds no cookie and no agent. The agent of a valid WAF entry of
+        *family* wins over the agent of the auth entry.
+        """
+        domain = self.registrable_domain(url)
+        effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
+        record = await self._load_record(domain, effective_profile)
+        if record is None:
+            return StoredReplay()
+
+        waf_entry = record.get("waf")
+        clearance_agent = (
+            self._agent_of_family(waf_entry, family) if self._waf_entry_is_valid(waf_entry) else None
+        )
+
+        return StoredReplay(
+            storage_state=self._valid_storage_state(record, domain, family),
+            user_agent=clearance_agent or self._agent_of_family(record.get("auth"), family),
+        )
 
     async def save_storage_state(
         self,
         url: str,
         storage_state: dict[str, Any],
-        user_agent: str,
+        user_agent: str | None,
         profile: str | None = None,
         produced_by: str | None = None,
         *,
@@ -438,7 +487,8 @@ class CookieManager:
 
         `produced_by` names the tier that captured *storage_state* (see the
         `PRODUCED_BY_*` constants). `browser_family` names the browser that ran
-        with *user_agent*, and without it the agent string is classified. An
+        with *user_agent*, and without it the agent string is classified. A
+        *user_agent* that does not fit in one header line is not stored. An
         import or login-seed producer marks the auth entry a login. A capture that
         drops an auth cookie of a valid stored login keeps that login, unless
         `replaces_login` says a new login was completed. The saved auth entry is
@@ -447,7 +497,15 @@ class CookieManager:
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
         auth_state, waf_state = _split_storage_state(storage_state)
-        family = browser_family or browser_family_of(user_agent)
+        stored_agent = user_agent if is_sendable_user_agent(user_agent) else None
+        if user_agent is not None and stored_agent is None:
+            logger.warning(
+                "[CookieManager] Saved the session of %s (profile=%s) without its user agent: "
+                "it does not fit in one header line",
+                domain,
+                effective_profile,
+            )
+        family = browser_family or browser_family_of(stored_agent or "")
         now = time.time()
 
         record: dict[str, Any] = {}
@@ -459,7 +517,7 @@ class CookieManager:
         if replaces_login or not self._drops_valid_login(stored_auth, auth_state, domain):
             record["auth"] = {
                 "storage_state": auth_state,
-                "user_agent": user_agent,
+                "user_agent": stored_agent,
                 "browser_family": family,
                 "saved_at": now,
                 "produced_by": produced_by,
@@ -475,7 +533,7 @@ class CookieManager:
         if waf_state["cookies"]:
             record["waf"] = {
                 "storage_state": waf_state,
-                "user_agent": user_agent,
+                "user_agent": stored_agent,
                 "browser_family": family,
                 "saved_at": now,
                 "produced_by": produced_by,

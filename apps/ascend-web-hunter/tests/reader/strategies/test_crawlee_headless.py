@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from crawlee.statistics import FinalStatistics
 
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies.crawlee_strategy import CrawleeStrategy
 from src.validator.url_validator import URLValidator
 from tests.reader.crawlee_test_support import final_statistics
@@ -72,8 +73,8 @@ async def test_crawlee_uses_playwright_headless_setting() -> Any:
         ),
         patch("src.reader.strategies.crawlee_strategy.settings.PLAYWRIGHT_HEADLESS", True),
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.crawlee_strategy.ChallengeDetector.is_login_required", return_value=False
@@ -111,8 +112,8 @@ async def test_crawlee_headless_false_when_setting_false() -> Any:
         ),
         patch("src.reader.strategies.crawlee_strategy.settings.PLAYWRIGHT_HEADLESS", False),
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.crawlee_strategy.ChallengeDetector.is_login_required", return_value=False
@@ -152,8 +153,8 @@ async def test_crawlee_get_html_raises_timeout_error_when_crawler_hangs(
     with (
         patch(_CRAWLER_FACTORY_PATH, side_effect=fake_crawler_factory),
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
     ):
         strategy = CrawleeStrategy(_mock_url_validator())
@@ -189,8 +190,8 @@ async def test_crawlee_get_html_raises_when_cancellation_is_swallowed(monkeypatc
     with (
         patch(_CRAWLER_FACTORY_PATH, side_effect=fake_crawler_factory),
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
     ):
         strategy = CrawleeStrategy(_mock_url_validator())
@@ -228,8 +229,8 @@ async def test_crawlee_sets_memory_mbytes_env_var_before_crawler_construction(
         with (
             patch(_CRAWLER_FACTORY_PATH, side_effect=fake_crawler_factory),
             patch(
-                "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-                new=AsyncMock(return_value=None),
+                "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+                new=AsyncMock(return_value=StoredReplay()),
             ),
         ):
             strategy = CrawleeStrategy(_mock_url_validator())
@@ -271,8 +272,8 @@ async def test_crawlee_sets_storage_dir_env_var_before_crawler_construction(
         with (
             patch(_CRAWLER_FACTORY_PATH, side_effect=fake_crawler_factory),
             patch(
-                "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-                new=AsyncMock(return_value=None),
+                "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+                new=AsyncMock(return_value=StoredReplay()),
             ),
         ):
             strategy = CrawleeStrategy(_mock_url_validator())
@@ -328,8 +329,8 @@ async def test_crawlee_refused_navigation_raises_unsafe_uri() -> None:
     with (
         patch(_CRAWLER_FACTORY_PATH, side_effect=fake_crawler_factory),
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.crawlee_strategy.install_browser_guard",
@@ -366,8 +367,8 @@ async def test_crawlee_launches_chromium_with_the_guard_arguments_and_installs_t
     with (
         patch(_CRAWLER_FACTORY_PATH, side_effect=fake_crawler_factory),
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch("src.reader.strategies.crawlee_strategy.install_browser_guard", new=install),
         patch(
@@ -402,8 +403,8 @@ async def test_crawlee_context_refuses_downloads() -> Any:
     with (
         patch(_CRAWLER_FACTORY_PATH, side_effect=fake_crawler_factory),
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.crawlee_strategy.ChallengeDetector.is_login_required", return_value=False

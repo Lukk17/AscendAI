@@ -5,6 +5,7 @@ Not part of the unit gate: excluded through `--ignore=tests/integration` in
 """
 
 import asyncio
+import json
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -18,6 +19,8 @@ from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies.main_frame_response import MainFrameResponses
 from src.reader.strategies.novnc_strategy import (
+    _LIVE_INDEXED_DB_MAX_DATABASES,
+    _LIVE_INDEXED_DB_READ_BUDGET_CHARS,
     _FlowProgress,
     _live_site_storage,
     _on_site_indexed_db,
@@ -36,6 +39,24 @@ _LIST_A_DELETED_DATABASE = """() => {
   indexedDB.databases = async () => [...(await listed()), {name: "deleted-meanwhile", version: 1}];
 }"""
 _EXISTING_DATABASE_NAMES = "async () => (await window.listedDatabases()).map((database) => database.name)"
+_SMALL_DATABASES = 1000
+_POLL_MARGIN_SECONDS = 1.0
+_PENDING_READ_TIMEOUT_SECONDS = 120.0
+_LONG_NAME_CHARS = 10 * 1024 * 1024
+_LARGE_DATABASES = 8
+_LARGE_VALUE_CHARS = 200_000
+_WRITE_MANY_DATABASES = """async ([count, longNameChars]) => {
+  const write = (name) => new Promise((resolve, reject) => {
+    const open = indexedDB.open(name, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("store").put("v", "k");
+    open.onsuccess = () => { open.result.close(); resolve(); };
+    open.onerror = () => reject(open.error);
+  });
+  for (let index = 0; index < count; index += 1) {
+    await write(`small-${index}`);
+  }
+  await write("n".repeat(longNameChars));
+}"""
 _LOGIN_PAGE = (
     "<html><head><title>Shop</title></head><body><form action='/session' method='post'>"
     "<input type='text' name='user'><input type='password' name='password'>"
@@ -118,7 +139,7 @@ async def test_a_live_frame_read_matches_the_whole_read_and_skips_the_firebase_n
     await _write(auth_frame, "big-cache", None, many)
 
     # when
-    live = await _live_site_storage(context, _flow(), _SITE)
+    live = await _live_site_storage(context, _flow(), _SITE, {})
     whole = await context.storage_state(indexed_db=True)
 
     # then
@@ -178,7 +199,7 @@ async def test_a_database_of_exactly_500_records_is_read_live(window: tuple[Any,
     await _write(auth_frame, "five-hundred", None, [(index, "x") for index in range(500)])
 
     # when
-    databases = _auth_databases(await _live_site_storage(context, _flow(), _SITE))
+    databases = _auth_databases(await _live_site_storage(context, _flow(), _SITE, {}))
 
     # then
     assert len(databases["five-hundred"]["stores"][0]["records"]) == 500
@@ -200,7 +221,7 @@ async def test_a_database_is_dropped_from_the_live_read_only_above_262144_charac
     await _write(auth_frame, "sized", None, [("k", "x" * value_chars)])
 
     # when
-    databases = _auth_databases(await _live_site_storage(context, _flow(), _SITE))
+    databases = _auth_databases(await _live_site_storage(context, _flow(), _SITE, {}))
 
     # then
     assert (databases["sized"] == {"name": "sized", "truncated": True}) is dropped
@@ -216,8 +237,55 @@ async def test_a_database_deleted_between_listing_and_reading_is_not_created_aga
     await auth_frame.evaluate(_LIST_A_DELETED_DATABASE)
 
     # when
-    databases = _auth_databases(await _live_site_storage(context, _flow(), _SITE))
+    databases = _auth_databases(await _live_site_storage(context, _flow(), _SITE, {}))
 
     # then
     assert sorted(databases) == ["firebaseLocalStorageDb"]
     assert await auth_frame.evaluate(_EXISTING_DATABASE_NAMES) == ["firebaseLocalStorageDb"]
+
+
+async def test_a_live_read_of_a_thousand_databases_and_a_ten_megabyte_name_stays_within_its_budget(
+    window: tuple[Any, Any, Any],
+) -> None:
+    # given a page whose database list alone takes the browser longer than one poll interval
+    _, context, auth_frame = window
+    await auth_frame.evaluate(_WRITE_MANY_DATABASES, [_SMALL_DATABASES, _LONG_NAME_CHARS])
+    pending: dict[str, asyncio.Future[Any]] = {}
+
+    # when
+    started = time.monotonic()
+    first = await _live_site_storage(context, _flow(), _SITE, pending)
+    first_seconds = time.monotonic() - started
+    running = pending[_AUTH_ORIGIN]
+    started = time.monotonic()
+    second = await _live_site_storage(context, _flow(), _SITE, pending)
+    second_seconds = time.monotonic() - started
+    answer = await asyncio.wait_for(running, timeout=_PENDING_READ_TIMEOUT_SECONDS)
+
+    # then the poll answers within its interval and the origin is not read twice at once
+    assert first_seconds < settings.NOVNC_COOKIE_SYNC_POLL_SECONDS + _POLL_MARGIN_SECONDS
+    assert second_seconds < _POLL_MARGIN_SECONDS
+    assert all(stored["origin"] != _AUTH_ORIGIN for stored in [*first, *second])
+    assert pending[_AUTH_ORIGIN] is running
+    # and the late answer holds at most the database cap, never the long name, under the budget
+    assert len(answer["indexedDB"]) == _LIVE_INDEXED_DB_MAX_DATABASES
+    assert all(database["name"].startswith("small-") for database in answer["indexedDB"])
+    assert answer["indexedDBComplete"] is False
+    assert len(json.dumps(answer)) < _LIVE_INDEXED_DB_READ_BUDGET_CHARS
+
+
+async def test_a_live_read_stops_once_its_character_budget_is_spent(window: tuple[Any, Any, Any]) -> None:
+    # given databases each under the per-database limit, together above the budget of one read
+    _, context, auth_frame = window
+    for index in range(_LARGE_DATABASES):
+        await _write(auth_frame, f"large-{index}", None, [("k", "x" * _LARGE_VALUE_CHARS)])
+
+    # when
+    databases = _auth_databases(await _live_site_storage(context, _flow(), _SITE, {}))
+
+    # then
+    assert 0 < len(databases) < _LARGE_DATABASES
+    assert (
+        sum(len(json.dumps(database)) for database in databases.values())
+        <= _LIVE_INDEXED_DB_READ_BUDGET_CHARS + 1024
+    )

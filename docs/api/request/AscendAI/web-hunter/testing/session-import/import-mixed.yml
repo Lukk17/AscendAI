@@ -14,7 +14,7 @@ http:
       {
         "url": "https://www.example.net/",
         "profile": "e2e-import",
-        "user_agent": "e2e-session-import-test/1.0",
+        "user_agent": "Mozilla/5.0 Chrome/148.0.0.0 e2e-session-import-test/1.0",
         "storage_state": {
           "cookies": [
             {"domain": ".example.net", "expires": -1, "httpOnly": false, "name": "e2e-canary-auth-1", "path": "/", "sameSite": "Lax", "secure": true, "value": "CANARY-ALPHA-7741"},

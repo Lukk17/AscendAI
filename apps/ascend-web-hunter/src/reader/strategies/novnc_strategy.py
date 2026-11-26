@@ -81,6 +81,14 @@ _LIVE_INDEXED_DB_MAX_RECORDS = 500
 
 _LIVE_INDEXED_DB_MAX_CHARS = 262_144
 
+_LIVE_INDEXED_DB_READ_BUDGET_CHARS = 1_048_576
+
+_LIVE_INDEXED_DB_MAX_DATABASES = 64
+
+_LIVE_INDEXED_DB_MAX_STORES = 64
+
+_LIVE_INDEXED_DB_MAX_NAME_CHARS = 256
+
 _READ_FRAME_STORAGE = """async (options) => {
   let items;
   try {
@@ -134,6 +142,7 @@ _READ_FRAME_STORAGE = """async (options) => {
       reject(request.error);
     };
   });
+  const truncated = (info) => ({read: {name: info.name, truncated: true}, chars: info.name.length});
   const readDatabase = async (info) => {
     const database = await openExisting(info.name);
     if (database === null) {
@@ -142,21 +151,27 @@ _READ_FRAME_STORAGE = """async (options) => {
     database.onversionchange = () => database.close();
     try {
       const names = [...database.objectStoreNames];
+      if (names.length > options.maxStores || names.some((name) => name.length > options.maxNameChars)) {
+        return truncated(info);
+      }
+      const nameChars = info.name.length + names.reduce((total, name) => total + name.length, 0);
       if (names.length === 0) {
-        return {name: info.name, version: info.version, stores: []};
+        return {read: {name: info.name, version: info.version, stores: []}, chars: nameChars};
       }
       const transaction = database.transaction(names, "readonly");
       const counts = await Promise.all(names.map((name) => settle(transaction.objectStore(name).count())));
       if (counts.reduce((total, count) => total + count, 0) > options.maxRecords) {
-        return {name: info.name, truncated: true};
+        return truncated(info);
       }
       const reads = await Promise.all(names.map((name) => {
         const store = transaction.objectStore(name);
         return Promise.all([settle(store.getAllKeys()), settle(store.getAll())]);
       }));
       let chars = 0;
+      let keyPathChars = 0;
       const stores = names.map((name, index) => {
         const store = transaction.objectStore(name);
+        keyPathChars += JSON.stringify(store.keyPath).length;
         const [keys, values] = reads[index];
         const records = keys.map((key, position) => {
           const record = {};
@@ -186,9 +201,12 @@ _READ_FRAME_STORAGE = """async (options) => {
         };
       });
       if (chars > options.maxChars) {
-        return {name: info.name, truncated: true};
+        return truncated(info);
       }
-      return {name: info.name, version: info.version, stores: stores};
+      return {
+        read: {name: info.name, version: info.version, stores: stores},
+        chars: nameChars + keyPathChars + chars,
+      };
     } finally {
       database.close();
     }
@@ -197,8 +215,30 @@ _READ_FRAME_STORAGE = """async (options) => {
     const databases = (await indexedDB.databases()).filter((info) => info.name
       && !options.excludedNames.includes(info.name)
       && !options.excludedPrefixes.some((prefix) => info.name.startsWith(prefix)));
-    const read = await Promise.all(databases.map(readDatabase));
-    return {...state, indexedDB: read.filter((database) => database !== null)};
+    const read = [];
+    let budget = options.maxReadChars;
+    let complete = true;
+    for (const info of databases) {
+      if (info.name.length > options.maxNameChars) {
+        complete = false;
+        continue;
+      }
+      if (read.length >= options.maxDatabases) {
+        complete = false;
+        break;
+      }
+      const database = await readDatabase(info);
+      if (database === null) {
+        continue;
+      }
+      if (database.chars > budget) {
+        complete = false;
+        break;
+      }
+      budget -= database.chars;
+      read.push(database.read);
+    }
+    return {...state, indexedDB: read, indexedDBComplete: complete};
   } catch (error) {
     return state;
   }
@@ -209,6 +249,10 @@ _READ_FRAME_STORAGE_OPTIONS = {
     "excludedPrefixes": list(NON_LOGIN_INDEXED_DB_NAME_PREFIXES),
     "maxRecords": _LIVE_INDEXED_DB_MAX_RECORDS,
     "maxChars": _LIVE_INDEXED_DB_MAX_CHARS,
+    "maxReadChars": _LIVE_INDEXED_DB_READ_BUDGET_CHARS,
+    "maxDatabases": _LIVE_INDEXED_DB_MAX_DATABASES,
+    "maxStores": _LIVE_INDEXED_DB_MAX_STORES,
+    "maxNameChars": _LIVE_INDEXED_DB_MAX_NAME_CHARS,
 }
 
 
@@ -277,6 +321,7 @@ class _FlowProgress:
     alike, and `last_poll_address` the main-frame address of the poll that last
     read them whole.
     `refused_navigations` holds the refused navigations of the window's main frame.
+    `pending_reads` holds, by origin, a frame read that outlasted its poll and still runs in the page.
     """
 
     site: str
@@ -289,6 +334,7 @@ class _FlowProgress:
     site_indexed_db: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     last_poll_address: str | None = None
     refused_navigations: list[str] = field(default_factory=list)
+    pending_reads: dict[str, asyncio.Future[Any]] = field(default_factory=dict)
 
 
 def _site_cookie_entries(storage_state: dict[str, Any], site: str) -> set[SiteEntry]:
@@ -342,16 +388,24 @@ def _on_site_indexed_db(storage_state: dict[str, Any], site: str) -> dict[str, l
 
 
 def _merged_live_databases(
-    live: list[dict[str, Any]], previous: list[dict[str, Any]]
+    live: list[dict[str, Any]], previous: list[dict[str, Any]], *, complete: bool
 ) -> list[dict[str, Any]]:
-    """The databases of a live frame read, each one the read left out for its size kept as last read."""
-    previous_by_name = {database.get("name"): database for database in previous}
+    """The databases of a live frame read, each one the read left out for its size kept as last read.
 
-    return [
+    An incomplete read, one that stopped at a cap or at its character budget, also keeps every
+    database it did not reach as last read.
+    """
+    previous_by_name = {database.get("name"): database for database in previous}
+    merged = [
         previous_by_name[database.get("name")] if database.get("truncated") else database
         for database in live
         if not database.get("truncated") or database.get("name") in previous_by_name
     ]
+    if complete:
+        return merged
+    reached = {database.get("name") for database in live}
+
+    return [*merged, *(database for database in previous if database.get("name") not in reached)]
 
 
 @dataclass(frozen=True)
@@ -382,14 +436,37 @@ async def _whole_storage_state(context: Any, flow: NoVNCFlow) -> _WholeState:
     return _WholeState(state, indexed_db_read=True)
 
 
-async def _read_frame_storage(frame: Any, flow: NoVNCFlow, *, read_indexed_db: bool) -> dict[str, Any] | None:
-    try:
-        stored: dict[str, Any] | None = await asyncio.wait_for(
-            frame.evaluate(
-                _READ_FRAME_STORAGE, {**_READ_FRAME_STORAGE_OPTIONS, "readIndexedDb": read_indexed_db}
-            ),
-            timeout=settings.NOVNC_COOKIE_SYNC_POLL_SECONDS,
+def _retrieve_outcome(read: asyncio.Future[Any]) -> None:
+    """Take the failure of a frame read nobody awaits any more, so it is never reported as unretrieved."""
+    if not read.cancelled():
+        read.exception()
+
+
+async def _read_frame_storage(
+    frame: Any,
+    flow: NoVNCFlow,
+    origin: str,
+    pending_reads: dict[str, asyncio.Future[Any]],
+    *,
+    read_indexed_db: bool,
+) -> dict[str, Any] | None:
+    """One frame read, left running in *pending_reads* under *origin* when it outlasts the poll interval."""
+    read = asyncio.ensure_future(
+        frame.evaluate(_READ_FRAME_STORAGE, {**_READ_FRAME_STORAGE_OPTIONS, "readIndexedDb": read_indexed_db})
+    )
+    done, _ = await asyncio.wait({read}, timeout=settings.NOVNC_COOKIE_SYNC_POLL_SECONDS)
+    if not done:
+        pending_reads[origin] = read
+        read.add_done_callback(_retrieve_outcome)
+        logger.debug(
+            "NoVNC Strategy: a frame read of flow_id=%s slot=%s still runs, its origin waits for it",
+            flow.flow_id,
+            flow.window.slot,
         )
+
+        return None
+    try:
+        stored: dict[str, Any] | None = read.result()
     except Exception as e:
         logger.debug(
             "NoVNC Strategy: a frame could not be read for flow_id=%s slot=%s: %s",
@@ -409,9 +486,14 @@ def _frame_origin(address: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
-async def _live_site_storage(context: Any, flow: NoVNCFlow, site: str) -> list[dict[str, Any]]:
+async def _live_site_storage(
+    context: Any, flow: NoVNCFlow, site: str, pending_reads: dict[str, asyncio.Future[Any]]
+) -> list[dict[str, Any]]:
     """The localStorage of every live frame on *site*, in every page of the window, popups included,
-    and the IndexedDB of the first readable frame of each origin."""
+    and the IndexedDB of the first readable frame of each origin.
+
+    An origin whose last read still runs in the page is not read again until that read ends.
+    """
     read: list[dict[str, Any]] = []
     indexed_db_origins: set[str] = set()
     for page in context.pages:
@@ -419,7 +501,13 @@ async def _live_site_storage(context: Any, flow: NoVNCFlow, site: str) -> list[d
             if not belongs_to_site(frame.url, site):
                 continue
             origin = _frame_origin(frame.url)
-            stored = await _read_frame_storage(frame, flow, read_indexed_db=origin not in indexed_db_origins)
+            pending = pending_reads.get(origin)
+            if pending is not None and not pending.done():
+                continue
+            pending_reads.pop(origin, None)
+            stored = await _read_frame_storage(
+                frame, flow, origin, pending_reads, read_indexed_db=origin not in indexed_db_origins
+            )
             if stored is None:
                 continue
             if "indexedDB" in stored:
@@ -449,12 +537,14 @@ async def _login_poll_state(
         progress.site_storage = _on_site_storage(whole_state, progress.site)
         progress.site_indexed_db = _on_site_indexed_db(whole_state, progress.site)
         progress.last_poll_address = address
-    for stored in await _live_site_storage(context, flow, progress.site):
+    for stored in await _live_site_storage(context, flow, progress.site, progress.pending_reads):
         origin = str(stored["origin"])
         progress.site_storage[origin] = stored["localStorage"]
         if "indexedDB" in stored:
             progress.site_indexed_db[origin] = _merged_live_databases(
-                stored["indexedDB"], progress.site_indexed_db.get(origin, [])
+                stored["indexedDB"],
+                progress.site_indexed_db.get(origin, []),
+                complete=stored.get("indexedDBComplete") is True,
             )
     site_origins = [
         *progress.site_storage,
@@ -867,12 +957,11 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
         "service_workers": "block",
         "accept_downloads": False,
     }
-    stored_state = await cookie_manager.get_storage_state(flow.url, flow.profile)
-    if stored_state is not None:
-        context_kwargs["storage_state"] = stored_state
-    stored_agent = await cookie_manager.get_user_agent(flow.url, flow.profile, family=BrowserFamily.CHROMIUM)
-    if stored_agent:
-        context_kwargs["user_agent"] = stored_agent
+    replay = await cookie_manager.get_replay(flow.url, flow.profile, family=BrowserFamily.CHROMIUM)
+    if replay.storage_state is not None:
+        context_kwargs["storage_state"] = replay.storage_state
+    if replay.user_agent:
+        context_kwargs["user_agent"] = replay.user_agent
     opened.progress = progress = _FlowProgress(
         site=CookieManager.registrable_domain(flow.url),
         starts_logged_in=await cookie_manager.has_valid_login(flow.url, flow.profile),

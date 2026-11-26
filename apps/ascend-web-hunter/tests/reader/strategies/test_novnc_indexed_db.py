@@ -18,7 +18,9 @@ from src.reader.strategies import novnc_strategy
 from src.reader.strategies.novnc_strategy import (
     _RESOLVED_OUTCOME,
     _FlowProgress,
+    _merged_live_databases,
     _poll_once,
+    _retrieve_outcome,
 )
 
 _SITE = "shop-site.com"
@@ -221,8 +223,13 @@ def _firebase_database() -> dict[str, Any]:
     return database
 
 
-def _live_read(*databases: dict[str, Any]) -> dict[str, Any]:
-    return {"origin": _ORIGIN, "localStorage": [], "indexedDB": list(databases)}
+def _live_read(*databases: dict[str, Any], complete: bool = True) -> dict[str, Any]:
+    return {
+        "origin": _ORIGIN,
+        "localStorage": [],
+        "indexedDB": list(databases),
+        "indexedDBComplete": complete,
+    }
 
 
 def _frame(url: str, *reads: dict[str, Any] | None) -> MagicMock:
@@ -385,6 +392,8 @@ async def test_indexed_db_is_read_once_per_origin_with_the_bounds_and_the_fireba
     assert options[0]["excludedNames"] == sorted(NON_LOGIN_INDEXED_DB_NAMES)
     assert options[0]["excludedPrefixes"] == ["firestore/"]
     assert (options[0]["maxRecords"], options[0]["maxChars"]) == (500, 262_144)
+    assert (options[0]["maxReadChars"], options[0]["maxDatabases"]) == (1_048_576, 64)
+    assert (options[0]["maxStores"], options[0]["maxNameChars"]) == (64, 256)
 
 
 async def test_a_frame_read_that_outlasts_the_poll_interval_keeps_the_storage_last_read(
@@ -487,3 +496,99 @@ async def test_the_login_entries_of_a_poll_are_built_off_the_event_loop() -> Non
     # then
     assert threads
     assert threading.get_ident() not in threads
+
+
+def _named_database(name: str, value: str) -> dict[str, Any]:
+    return {**_app_database({"key": 1, "value": value}), "name": name}
+
+
+def test_an_incomplete_live_read_keeps_every_database_it_did_not_reach_as_last_read() -> None:
+    # given
+    previous = [_named_database("first", "old"), _named_database("second", "old")]
+
+    # when
+    merged = _merged_live_databases([_named_database("first", "new")], previous, complete=False)
+
+    # then
+    assert merged == [_named_database("first", "new"), _named_database("second", "old")]
+
+
+def test_a_complete_live_read_leaves_out_a_database_the_page_no_longer_lists() -> None:
+    # given
+    previous = [_named_database("first", "old"), _named_database("second", "old")]
+
+    # when
+    merged = _merged_live_databases([_named_database("first", "new")], previous, complete=True)
+
+    # then
+    assert merged == [_named_database("first", "new")]
+
+
+async def test_a_live_read_the_page_marks_incomplete_keeps_the_databases_of_the_whole_read() -> None:
+    # given
+    whole = _signed_out_state()
+    whole["origins"][0]["indexedDB"] = [_named_database("first", "old"), _named_database("second", "old")]
+    frame = _frame(_HOME_URL, _live_read(_named_database("first", "new"), complete=False))
+    page = _page(_HOME_URL, _LOGIN_FORM, frames=[frame])
+    context = _context(page, AsyncMock(return_value=whole))
+    progress = _FlowProgress(site=_SITE)
+
+    # when
+    await _poll_once(page, _responses(), context, _flow(_HOME_URL, "login"), progress)
+
+    # then
+    assert progress.site_indexed_db[_ORIGIN] == [
+        _named_database("first", "new"),
+        _named_database("second", "old"),
+    ]
+
+
+async def test_an_origin_whose_last_read_is_still_running_in_the_page_is_not_read_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given a frame read that outlasts the poll interval
+    monkeypatch.setattr(settings, "NOVNC_COOKIE_SYNC_POLL_SECONDS", 0.01)
+    answer: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+    reads = 0
+
+    async def evaluate(_script: str, _options: dict[str, Any]) -> dict[str, Any]:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            return await answer
+        return _live_read(_firebase_database())
+
+    frame = MagicMock()
+    frame.url = _HOME_URL
+    frame.evaluate = evaluate
+    page = _page(_HOME_URL, _ARTICLE, frames=[frame])
+    context = _context(page, AsyncMock(return_value=_signed_out_state()))
+    flow = _flow(_HOME_URL, "login")
+    progress = _FlowProgress(site=_SITE)
+    await _poll_once(page, _responses(), context, flow, progress)
+
+    # when
+    await _poll_once(page, _responses(), context, flow, progress)
+    reads_while_running = reads
+    answer.set_result(_live_read())
+    await asyncio.sleep(0)
+    await _poll_once(page, _responses(), context, flow, progress)
+
+    # then
+    assert (reads_while_running, reads) == (1, 2)
+    assert progress.site_indexed_db[_ORIGIN] == [_firebase_database()]
+
+
+@pytest.mark.parametrize(("cancelled", "retrieved"), [(False, 1), (True, 0)], ids=["failed", "cancelled"])
+def test_a_read_that_ends_after_the_poll_moved_on_has_its_failure_retrieved(
+    cancelled: bool, retrieved: int
+) -> None:
+    # given
+    read = MagicMock()
+    read.cancelled = MagicMock(return_value=cancelled)
+
+    # when
+    _retrieve_outcome(read)
+
+    # then
+    assert read.exception.call_count == retrieved

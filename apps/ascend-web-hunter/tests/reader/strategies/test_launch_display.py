@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.config.config import settings
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.novnc.flow_registry import novnc_flow_registry
 from src.reader.strategies.camoufox_strategy import _launch_kwargs
 from src.reader.strategies.crawlee_strategy import CrawleeStrategy
@@ -172,8 +173,8 @@ async def test_the_crawlee_launch_names_no_screen() -> None:
             new=AsyncMock(return_value=MagicMock()),
         ),
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.crawlee_strategy.ChallengeDetector.is_login_required", return_value=False

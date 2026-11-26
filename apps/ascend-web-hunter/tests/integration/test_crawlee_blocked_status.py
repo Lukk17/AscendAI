@@ -19,6 +19,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 from src.api.exceptions import ChallengeDetectedException
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies.crawlee_strategy import CrawleeStrategy
 from src.validator.url_validator import url_validator
 
@@ -80,8 +81,8 @@ async def test_crawlee_read_of_a_403_wall_records_one_wall_verdict_and_fetches_o
     # when
     with (
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         pytest.raises(ChallengeDetectedException) as exc,
     ):

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.proxy.proxy_provider import ProxyProvider
-from src.session.stored_cookies import StoredCookies
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from tests.reader.crawlee_test_support import final_statistics
 from tests.reader.strategies.conftest import make_streaming
 
@@ -56,12 +56,8 @@ async def test_curl_cffi_fetcher_injects_proxy_when_configured(pinned_public_hos
     # when
     with (
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
-            new=AsyncMock(return_value=StoredCookies()),
-        ),
-        patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.curl_cffi_fetcher.proxy_provider.for_curl_cffi", return_value=proxy_dict
@@ -108,12 +104,8 @@ async def test_curl_cffi_fetcher_injects_proxy_on_redirect_hop(pinned_public_hos
     # when
     with (
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
-            new=AsyncMock(return_value=StoredCookies()),
-        ),
-        patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.curl_cffi_fetcher.proxy_provider.for_curl_cffi", return_value=proxy_dict
@@ -161,8 +153,8 @@ async def test_crawlee_strategy_injects_proxy_when_configured() -> None:
     with (
         patch("src.reader.strategies.crawlee_strategy.AdaptivePlaywrightCrawler") as mock_cls,
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.crawlee_strategy.check_fetch_uri",
@@ -207,12 +199,8 @@ async def test_curl_cffi_fetcher_follows_redirect_without_proxy(pinned_public_ho
     # when
     with (
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
-            new=AsyncMock(return_value=StoredCookies()),
-        ),
-        patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch("src.reader.strategies.curl_cffi_fetcher.proxy_provider.for_curl_cffi", return_value=None),
         patch("src.reader.strategies.curl_cffi_fetcher.requests.AsyncSession", return_value=session),
@@ -252,12 +240,8 @@ async def test_curl_cffi_fetcher_breaks_on_empty_redirect_location(pinned_public
     # when
     with (
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
-            new=AsyncMock(return_value=StoredCookies()),
-        ),
-        patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch("src.reader.strategies.curl_cffi_fetcher.proxy_provider.for_curl_cffi", return_value=None),
         patch("src.reader.strategies.curl_cffi_fetcher.requests.AsyncSession", return_value=session),
@@ -276,7 +260,7 @@ async def test_curl_cffi_fetcher_breaks_on_empty_redirect_location(pinned_public
 
 @pytest.mark.asyncio
 async def test_crawlee_strategy_injects_storage_state_when_present() -> None:
-    """When get_storage_state() returns a state dict, it is passed as
+    """When get_replay() returns a state dict, it is passed as
     browser_new_context_options storage_state."""
     # given
     from src.reader.strategies.crawlee_strategy import CrawleeStrategy
@@ -302,8 +286,8 @@ async def test_crawlee_strategy_injects_storage_state_when_present() -> None:
     with (
         patch("src.reader.strategies.crawlee_strategy.AdaptivePlaywrightCrawler") as mock_cls,
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=stored_state),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay(storage_state=stored_state)),
         ),
         patch(
             "src.reader.strategies.crawlee_strategy.check_fetch_uri",

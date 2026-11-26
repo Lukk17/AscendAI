@@ -10,6 +10,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from src.api.exceptions import ChallengeDetectedException
 from src.reader.cloudflare.challenge_signals import ChallengeVerdict
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies.camoufox_strategy import CamoufoxStrategy
 from src.validator.url_validator import URLValidator
 
@@ -102,8 +103,8 @@ def _base_patches(entered: MagicMock, new_context: MagicMock) -> Any:
         )
         stack.enter_context(
             patch(
-                "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-                new=AsyncMock(return_value=None),
+                "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+                new=AsyncMock(return_value=StoredReplay()),
             )
         )
         stack.enter_context(
@@ -150,12 +151,8 @@ async def test_camoufox_replays_storage_state_without_stored_ua() -> None:
             new=new_context,
         ),
         patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=stored_state),
-        ),
-        patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=_CHROMIUM_UA),
+            "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay(storage_state=stored_state, user_agent=_CHROMIUM_UA)),
         ),
         patch(
             "src.reader.strategies.camoufox_strategy.proxy_provider.for_playwright",
@@ -233,8 +230,8 @@ async def test_camoufox_wall_verdict_raises() -> None:
             new=new_context,
         ),
         patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.camoufox_strategy.proxy_provider.for_playwright",
@@ -282,8 +279,8 @@ async def test_camoufox_login_wall_early_exit_raises() -> None:
             new=new_context,
         ),
         patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.camoufox_strategy.proxy_provider.for_playwright",
@@ -330,8 +327,8 @@ async def test_camoufox_login_redirect_url_raises_before_navigation() -> None:
             new=new_context,
         ),
         patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.camoufox_strategy.proxy_provider.for_playwright",
@@ -434,8 +431,8 @@ async def test_camoufox_late_login_wall_raises() -> None:
             new=new_context,
         ),
         patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.camoufox_strategy.proxy_provider.for_playwright",
@@ -482,8 +479,8 @@ async def test_camoufox_post_render_block_raises() -> None:
             new=new_context,
         ),
         patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.camoufox_strategy.proxy_provider.for_playwright",
@@ -539,8 +536,8 @@ async def test_camoufox_wall_retry_then_deadline_exit_returns_render() -> None:
             new=new_context,
         ),
         patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.camoufox_strategy.proxy_provider.for_playwright",
@@ -595,8 +592,8 @@ async def test_camoufox_zero_budget_skips_poll_and_returns_render() -> None:
             new=new_context,
         ),
         patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.camoufox_strategy.proxy_provider.for_playwright",
@@ -673,8 +670,8 @@ async def test_camoufox_passes_proxy_to_context() -> None:
             new=new_context,
         ),
         patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.camoufox_strategy.proxy_provider.for_playwright",
@@ -748,8 +745,8 @@ async def test_camoufox_refused_navigation_raises_unsafe_uri() -> None:
             new=new_context,
         ),
         patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.camoufox_strategy.proxy_provider.for_playwright",
@@ -818,8 +815,8 @@ async def test_camoufox_recorded_navigation_raises_post_render() -> None:
             new=new_context,
         ),
         patch(
-            "src.reader.strategies.camoufox_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.camoufox_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.camoufox_strategy.proxy_provider.for_playwright",

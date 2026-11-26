@@ -181,10 +181,10 @@ async def fetch_with_curl_cffi(
         logger.warning("%s: SSRF guard refused %s", strategy_label, safe_url)
         return ""
 
-    stored_cookies = await cookie_manager.get_stored_cookies(url, profile)
-    stored_ua = await cookie_manager.get_user_agent(url, profile, family=BrowserFamily.CHROMIUM)
+    replay = await cookie_manager.get_replay(url, profile, family=BrowserFamily.CHROMIUM)
+    stored_cookies = replay.cookies
 
-    headers: dict[str, str] = {"User-Agent": stored_ua or user_agent_provider()}
+    headers: dict[str, str] = {"User-Agent": replay.user_agent or user_agent_provider()}
 
     curl_proxies = proxy_provider.for_curl_cffi()
 

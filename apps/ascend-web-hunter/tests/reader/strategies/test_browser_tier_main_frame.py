@@ -12,6 +12,7 @@ from playwright.async_api import Error as PlaywrightError
 from src.api.exceptions import ChallengeDetectedException
 from src.config.config import settings
 from src.reader.browser_guard import browser_tunnel
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies import browser_read
 from src.reader.strategies.base_strategy import FetchedHtml
 from src.reader.strategies.browser_read import PageNotMeasuredError, PageTooLargeError
@@ -85,10 +86,7 @@ def _playwright_wiring(context: MagicMock) -> Iterator[None]:
             patch(f"{module}.Stealth", return_value=MagicMock(apply_stealth_async=AsyncMock()))
         )
         stack.enter_context(
-            patch(f"{module}.cookie_manager.get_storage_state", new=AsyncMock(return_value=None))
-        )
-        stack.enter_context(
-            patch(f"{module}.cookie_manager.get_user_agent", new=AsyncMock(return_value=None))
+            patch(f"{module}.cookie_manager.get_replay", new=AsyncMock(return_value=StoredReplay()))
         )
         stack.enter_context(patch(f"{module}.proxy_provider.for_playwright", return_value=None))
         yield
@@ -108,10 +106,7 @@ def _patchright_wiring(context: MagicMock) -> Iterator[None]:
     with ExitStack() as stack:
         stack.enter_context(patch(f"{module}.async_playwright", return_value=entered))
         stack.enter_context(
-            patch(f"{module}.cookie_manager.get_storage_state", new=AsyncMock(return_value=None))
-        )
-        stack.enter_context(
-            patch(f"{module}.cookie_manager.get_user_agent", new=AsyncMock(return_value=None))
+            patch(f"{module}.cookie_manager.get_replay", new=AsyncMock(return_value=StoredReplay()))
         )
         stack.enter_context(patch(f"{module}.proxy_provider.for_playwright", return_value=None))
         yield
@@ -127,7 +122,7 @@ def _camoufox_wiring(context: MagicMock) -> Iterator[None]:
         stack.enter_context(patch(f"{module}.AsyncCamoufox", return_value=entered))
         stack.enter_context(patch(f"{module}.AsyncNewContext", new=AsyncMock(return_value=context)))
         stack.enter_context(
-            patch(f"{module}.cookie_manager.get_storage_state", new=AsyncMock(return_value=None))
+            patch(f"{module}.cookie_manager.get_replay", new=AsyncMock(return_value=StoredReplay()))
         )
         stack.enter_context(patch(f"{module}.proxy_provider.for_playwright", return_value=None))
         yield

@@ -103,10 +103,9 @@ def _seconds_left(deadline: float) -> float:
 
 async def _download_context(browser: Browser, url: str, profile: str | None) -> BrowserContext:
     fingerprint = get_default_fingerprint()
-    stored_state = await cookie_manager.get_storage_state(url, profile)
-    stored_agent = await cookie_manager.get_user_agent(url, profile, family=BrowserFamily.CHROMIUM)
+    replay = await cookie_manager.get_replay(url, profile, family=BrowserFamily.CHROMIUM)
     options: dict[str, Any] = {
-        "user_agent": stored_agent or fingerprint.user_agent,
+        "user_agent": replay.user_agent or fingerprint.user_agent,
         "viewport": {"width": fingerprint.viewport_width, "height": fingerprint.viewport_height},
         "locale": fingerprint.locale,
         "timezone_id": fingerprint.timezone_id,
@@ -114,8 +113,8 @@ async def _download_context(browser: Browser, url: str, profile: str | None) -> 
         "accept_downloads": True,
         "proxy": browser_tunnel.download_proxy(proxy_provider.for_playwright()),
     }
-    if stored_state is not None:
-        options["storage_state"] = stored_state
+    if replay.storage_state is not None:
+        options["storage_state"] = replay.storage_state
     return await browser.new_context(**options)
 
 

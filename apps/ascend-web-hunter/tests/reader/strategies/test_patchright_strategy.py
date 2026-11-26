@@ -10,6 +10,7 @@ from patchright.async_api import Error as PatchrightError
 
 from src.api.exceptions import ChallengeDetectedException
 from src.reader.cloudflare.challenge_signals import ChallengeVerdict
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies.patchright_strategy import PatchrightStrategy
 from src.validator.url_validator import URLValidator
 
@@ -99,14 +100,8 @@ def _base_patches(browser: MagicMock, entered: MagicMock) -> Any:
         )
         stack.enter_context(
             patch(
-                "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-                new=AsyncMock(return_value=None),
-            )
-        )
-        stack.enter_context(
-            patch(
-                "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-                new=AsyncMock(return_value=None),
+                "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+                new=AsyncMock(return_value=StoredReplay()),
             )
         )
         stack.enter_context(
@@ -149,12 +144,8 @@ async def test_patchright_replays_storage_state_and_returns_html() -> None:
             return_value=entered,
         ),
         patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=stored_state),
-        ),
-        patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value="UA/1.0"),
+            "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay(storage_state=stored_state, user_agent="UA/1.0")),
         ),
         patch(
             "src.reader.strategies.patchright_strategy.proxy_provider.for_playwright",
@@ -215,12 +206,8 @@ async def test_patchright_wall_verdict_raises() -> None:
             return_value=entered,
         ),
         patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.patchright_strategy.proxy_provider.for_playwright",
@@ -256,12 +243,8 @@ async def test_patchright_login_wall_early_exit_raises() -> None:
             return_value=entered,
         ),
         patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.patchright_strategy.proxy_provider.for_playwright",
@@ -296,12 +279,8 @@ async def test_patchright_login_redirect_url_raises_before_navigation() -> None:
             return_value=entered,
         ),
         patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.patchright_strategy.proxy_provider.for_playwright",
@@ -376,12 +355,8 @@ async def test_patchright_late_login_wall_raises() -> None:
             return_value=entered,
         ),
         patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.patchright_strategy.proxy_provider.for_playwright",
@@ -416,12 +391,8 @@ async def test_patchright_post_render_block_raises() -> None:
             return_value=entered,
         ),
         patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.patchright_strategy.proxy_provider.for_playwright",
@@ -474,12 +445,8 @@ async def test_patchright_passes_proxy_to_context() -> None:
             return_value=entered,
         ),
         patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.patchright_strategy.proxy_provider.for_playwright",
@@ -524,12 +491,8 @@ async def test_patchright_wall_retry_then_deadline_exit_returns_render() -> None
             return_value=entered,
         ),
         patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.patchright_strategy.proxy_provider.for_playwright",
@@ -572,12 +535,8 @@ async def test_patchright_zero_budget_skips_poll_and_returns_render() -> None:
             return_value=entered,
         ),
         patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.patchright_strategy.proxy_provider.for_playwright",
@@ -633,12 +592,8 @@ async def test_patchright_refused_navigation_raises_unsafe_uri() -> None:
             return_value=entered,
         ),
         patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.patchright_strategy.proxy_provider.for_playwright",
@@ -687,12 +642,8 @@ async def test_patchright_recorded_navigation_raises_post_render() -> None:
             return_value=entered,
         ),
         patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.patchright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.patchright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
             "src.reader.strategies.patchright_strategy.proxy_provider.for_playwright",

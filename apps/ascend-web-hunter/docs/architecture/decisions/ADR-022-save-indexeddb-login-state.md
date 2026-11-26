@@ -3,7 +3,8 @@
 ## Status
 
 Accepted, 2026-11-26. Change `save-indexeddb-login-state` (owner decision 142 of 2026-11-24: the service keeps a user
-logged in wherever a real site keeps its login).
+logged in wherever a real site keeps its login). Amended the same day after a security review of commit `d7a89e7`: the
+user agent rule of D7, the replay of D8, the IndexedDB import rules of D2 and the read budget of D1.
 
 ## Context
 
@@ -73,23 +74,34 @@ Every poll of a login window also reads the IndexedDB of each live frame on the 
 localStorage, so a login that writes only IndexedDB and never changes the address resolves the window at the next
 poll, a sign in inside a frame or a popup included. A whole read still happens only once per main frame address,
 because it opens a helper tab for an origin no page shows, and the spec allows no extra tab while a window waits. The
-cost of the live read is bounded four ways. It reads one frame per origin each poll. It skips the Firebase databases
+cost of the live read is bounded these ways. It reads one frame per origin each poll. It skips the Firebase databases
 of D3 that hold no login, the Firestore cache among them. A database of more than 500 records (`_LIVE_INDEXED_DB_MAX_RECORDS`)
 is counted with `count()` and never read, and one whose records pass 262144 characters of JSON
 (`_LIVE_INDEXED_DB_MAX_CHARS`) is dropped from the answer. Such a database is judged as the last whole read left it, so
 a change only inside it is seen at the next address change. The live read marks a key or value that is not plain JSON
 as encoded instead of copying Playwright's encoding, and the login check marks the encoded parts of a whole read the
-same way, so the two reads of one record compare equal. Each frame read is cut off after
-`NOVNC_COOKIE_SYNC_POLL_SECONDS`, and the poll then keeps the storage it last read. The script opens each database
+same way, so the two reads of one record compare equal. The script opens each database
 with an upgrade handler that aborts the upgrade, so a database the site deleted between listing and reading is skipped
 and never created again. The login entries of a poll are built off the event loop with `asyncio.to_thread`.
+
+One live read of an origin also has one budget over all its databases, because the bounds per database alone let a
+page with many databases answer with any size. The databases are read one after the other. The read spends at most
+1048576 characters (`_LIVE_INDEXED_DB_READ_BUDGET_CHARS`), counting the names of databases and stores, the key paths
+and the records, reads at most 64 databases (`_LIVE_INDEXED_DB_MAX_DATABASES`), marks a database of more than 64
+stores (`_LIVE_INDEXED_DB_MAX_STORES`) or with a store name above 256 characters (`_LIVE_INDEXED_DB_MAX_NAME_CHARS`) as
+left out, and skips a database whose name is above 256 characters. It stops at the first database that does not fit
+in what is left of the budget. A read that stopped or skipped anything says so with `indexedDBComplete` false, and
+every database it did not reach is then judged as last read, so a cap never makes a stored database look deleted. A
+frame read that does not answer within `NOVNC_COOKIE_SYNC_POLL_SECONDS` is left running in the page, the poll keeps the
+storage it last read, and the origin is not read again until that read ends, so slow reads never pile up in the page.
+A late failure of such a read is taken by a done callback, so it is never reported as unretrieved.
 
 The state the window saves is always a whole read. When the browser cannot serialize the IndexedDB, the window logs a
 warning and reads cookies and localStorage only, so an unreadable database never loses a login that worked before. A
 login window whose new login entry is only in IndexedDB then saves without replacing the stored login, does not
 resolve, and polls on, because the fallback save does not hold that entry. A login the fallback still holds in a
 cookie or a localStorage entry resolves as before. A browser gone error is raised as before and is not tried again. The clearance an automatic browser tier saves stays its WAF cookies only (ADR-010,
-amendment of 2026-11-09), so it gains no IndexedDB.
+amendment of 2026-11-09), so it gains no IndexedDB. It is stored with the user agent of D7.
 
 ### D2, the import keeps IndexedDB in Playwright's own shape
 
@@ -107,9 +119,34 @@ The import also refuses what the installed `playwright==1.60.0` cannot restore, 
   which accepts a field only when it is left out, so the driver refuses a null key path. A null encoded key would
   restore as a null key, which `objectStore.add` refuses.
 
-Everything Playwright's own capture writes is accepted. It writes no `value` and no `valueEncoded` for a falsy value
-(`0`, `false`, an empty string or `null`), and no `key` and no `keyEncoded` for a falsy key, so a record may carry
-neither, as a NoVNC capture stores it.
+Playwright's own capture writes no `value` and no `valueEncoded` for a falsy value (`0`, `false`, an empty string or
+`null`), and no `key` and no `keyEncoded` for a falsy key, so a record may carry neither, as a NoVNC capture stores it.
+
+The import also refuses, with `validation` and before anything is stored, these shapes, each checked by a fixed model
+rule and never by a trial restore in a browser, read in `_restoreDB` of `driver/package/lib/coreBundle.js`:
+
+- An `origin` that is not exactly `scheme://host` or `scheme://host:port` with scheme `http` or `https`.
+- A `version` above 9007199254740991, the largest whole number JavaScript holds exactly.
+- Two databases of one name in an origin, two stores of one name in a database, two indexes of one name in a store.
+  The restore creates each by its name and fails on the second.
+- A `key` or `keyEncoded` in a store with `keyPath` or `keyPathArray`, a record with neither in a store with no key
+  path and `autoIncrement` false, a record of a store with a key path and `autoIncrement` false whose plain `value`
+  holds no valid key at that path, or that carries no value at all, and two records of one store with the same key,
+  all refused by `objectStore.add`. Two keys are the same when IndexedDB compares them equal, so `1` and `1.0` are
+  one key. A record that carries `valueEncoded` is not read for its in-line key.
+- A `key` that is not a number, a string or an array of those, and an invalid key path. An empty key path together
+  with `autoIncrement`, `autoIncrement` together with `keyPathArray`, and `multiEntry` together with an index
+  `keyPathArray` are refused too, because `createObjectStore` and `createIndex` throw for them.
+- A `keyEncoded` or `valueEncoded` that is not a value of the serializer the capture writes and
+  `parseEvaluationResultValue` reads, and a `keyEncoded` that does not decode to a valid key. `protocol.yml` types both
+  fields only as `json`, so the shape was read in the serializer of the utility script: a plain value, `{v}` for the
+  special values, `{d}` a date, `{u}` an address, `{bi}` a big integer, `{e}` an error, `{r}` a regular expression,
+  `{ta}` a typed array, `{ab}` an array buffer, `{ref}`, `{a, id}` an array and `{o, id}` an object.
+
+A record Playwright's capture writes for a falsy key in a store with no key path and `autoIncrement` false is refused,
+because its own restore fails on that record too. Every other record shape the capture writes stays accepted. Not
+checked: a value that breaks a unique index, the in-line key of a `valueEncoded` value or of an `autoIncrement` store,
+and the pattern of a regular expression. The restore fails on those and the read then runs without a stored session.
 
 ### D3, an IndexedDB record of the site is login state
 
@@ -148,7 +185,7 @@ with a stored user agent the Crawlee tier turns its fingerprint generator off, s
 `User-Agent` header otherwise. A read without a stored session keeps the drawn fingerprint.
 
 The stored login and the stored WAF clearance each keep the browser family, `chromium` or `firefox`, next to their user
-agent. `cookie_manager.get_user_agent` takes the family of the asking tier and hands out only an agent of that family,
+agent. `cookie_manager.get_replay` (D8) takes the family of the asking tier and hands out only an agent of that family,
 so the Firefox agent of a clearance `4b-camoufox` earned never reaches a Chromium tier. While the WAF clearance is
 valid its agent wins over the agent of the login, because `cf_clearance` is bound to the agent that earned it. A record
 saved before the family was stored, and an imported session, count as `firefox` when the agent names `Firefox/` and not
@@ -161,6 +198,29 @@ fingerprint would break the match between the agent, the browser features and th
 keep, and the pass would still not be valid. The tier still restores the stored cookies, localStorage and IndexedDB
 through `AsyncNewContext`, so a login cookie or token that is not bound to the browser works there, checked in a real
 Camoufox by `tests/integration/test_camoufox_stored_session_restore.py`.
+
+### D7, a stored user agent fits in one header line
+
+One rule in `src/reader/cloudflare/cookie_manager.py`, `is_sendable_user_agent`, decides whether a user agent may be
+stored and sent: printable ASCII from 0x20 to 0x7E, 1 to 512 characters (`USER_AGENT_MAX_CHARS`), and no space at
+either end. curl_cffi writes every header as one line with no check, so an agent with a line break would add header
+lines of the page's choice to every replayed request. A browser capture whose agent breaks the rule is saved without an
+agent and logs a warning, so the login is never lost. An agent saved before the rule that breaks it is never handed
+out. The import refuses such an agent with `validation`, and also refuses one that names neither `Chrome/` nor
+`Firefox/` (`is_browser_user_agent`), because every tier that replays an agent is a Chromium or a Firefox browser.
+
+The agent a browser tier stores with the clearance it earned is the one it set on its context: the stored agent it
+replays, or the fingerprint agent of `4-playwright_stealth`. Only a tier that set none, `4a-patchright` without a
+stored agent and `4b-camoufox`, reads `navigator.userAgent` from the page, so a page cannot choose the stored agent of
+a tier that set one. The rule above applies either way.
+
+### D8, one replay reads one record
+
+`cookie_manager.get_replay(url, profile, family=...)` loads the session record once and returns a `StoredReplay`, the
+storage state and the user agent a browser of that family replays. The WAF cookies of an entry another family saved
+are left out together with its agent, so the cookies and the agent of one replay always come from one record and one
+family. Every tier, the crawl fetches and both download steps use it, and `get_stored_cookies` and `get_user_agent`
+are gone. `get_storage_state` stays for the two checks that only ask whether a session is stored.
 
 ## Consequences
 
@@ -181,6 +241,12 @@ Camoufox by `tests/integration/test_camoufox_stored_session_restore.py`.
   or its own.
 - With a stored user agent the Crawlee tier reads with Chromium's own fingerprint and that user agent, not a drawn one.
 - The live check with a real Firebase login runs in the combined run of the change.
+- A page whose database list holds a name of 10 MB makes Chromium's own `indexedDB.databases()` take 8.9 seconds and
+  the whole page read 14.9 seconds, measured on 2026-11-26 in the installed Patchright Chromium with 1000 small
+  databases beside it. Such an origin is read at most once in that time and its IndexedDB login is seen that much
+  later. The answer stays under the budget and the poll is not held up.
+- A cleared wall in `4-playwright_stealth` now stores its fingerprint agent, which the browser sends, and no longer the
+  agent the page reports.
 
 ## Alternatives considered
 

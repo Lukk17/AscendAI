@@ -5,16 +5,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies import curl_cffi_fetcher as fetcher
-from src.session.stored_cookies import StoredCookies
 
 
 class _NoCookies:
-    async def get_stored_cookies(self, _url: str, _profile: str | None) -> StoredCookies:
-        return StoredCookies()
-
-    async def get_user_agent(self, _url: str, _profile: str | None, *, family: str) -> None:
-        return None
+    async def get_replay(self, _url: str, _profile: str | None, *, family: str) -> StoredReplay:
+        return StoredReplay()
 
 
 @pytest.mark.asyncio

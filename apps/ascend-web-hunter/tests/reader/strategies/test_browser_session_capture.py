@@ -12,7 +12,8 @@ from src.api.exceptions import ChallengeDetectedException
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.challenge_signals import ChallengeVerdict
-from src.reader.cloudflare.cookie_manager import cookie_manager
+from src.reader.cloudflare.cookie_manager import StoredReplay, cookie_manager
+from src.reader.fingerprint import get_default_fingerprint
 from src.reader.strategies import browser_read
 from tests.reader.strategies.test_browser_tier_main_frame import (
     _TIERS,
@@ -40,18 +41,39 @@ _SITE_COOKIE: dict[str, Any] = {"name": "visitor", "value": "v", "domain": ".exa
 _LOGIN_COOKIE: dict[str, Any] = {"name": "session", "value": "s", "domain": ".example.com", "path": "/"}
 _OTHER_SITE_CLEARANCE: dict[str, Any] = {**_CLEARANCE, "domain": ".other.example.org"}
 
+_FINGERPRINT_USER_AGENT = get_default_fingerprint().user_agent
+_REPLAYED_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) Chrome/147.0.0.0 replayed/1.0"
+
 _PRODUCER_TIERS: list[Any] = [
     pytest.param(
         _playwright_wiring,
         _playwright_read,
         "4-playwright_stealth",
         BrowserFamily.CHROMIUM,
-        id="4-playwright_stealth",
+        _FINGERPRINT_USER_AGENT,
+        id="4-playwright_stealth-sets-the-fingerprint-agent",
     ),
     pytest.param(
-        _patchright_wiring, _patchright_read, "4a-patchright", BrowserFamily.CHROMIUM, id="4a-patchright"
+        _patchright_wiring,
+        _patchright_read,
+        "4a-patchright",
+        BrowserFamily.CHROMIUM,
+        _REAL_USER_AGENT,
+        id="4a-patchright-sets-no-agent",
     ),
-    pytest.param(_camoufox_wiring, _camoufox_read, "4b-camoufox", BrowserFamily.FIREFOX, id="4b-camoufox"),
+    pytest.param(
+        _camoufox_wiring,
+        _camoufox_read,
+        "4b-camoufox",
+        BrowserFamily.FIREFOX,
+        _REAL_USER_AGENT,
+        id="4b-camoufox-sets-no-agent",
+    ),
+]
+
+_REPLAYING_TIERS: list[Any] = [
+    pytest.param(_playwright_wiring, _playwright_read, "playwright_strategy", id="4-playwright_stealth"),
+    pytest.param(_patchright_wiring, _patchright_read, "patchright_strategy", id="4a-patchright"),
 ]
 
 Wiring = Callable[[MagicMock], Any]
@@ -100,9 +122,9 @@ def _wired_read(wiring: Wiring, context: MagicMock) -> Iterator[AsyncMock]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("wiring", "read", "producer", "family"), _PRODUCER_TIERS)
-async def test_a_read_that_clears_a_wall_stores_its_clearance_under_the_tier_with_the_real_user_agent(
-    wiring: Wiring, read: Read, producer: str, family: BrowserFamily
+@pytest.mark.parametrize(("wiring", "read", "producer", "family", "stored_agent"), _PRODUCER_TIERS)
+async def test_a_read_that_clears_a_wall_stores_its_clearance_with_the_agent_the_tier_set_else_the_page_agent(
+    wiring: Wiring, read: Read, producer: str, family: BrowserFamily, stored_agent: str
 ) -> None:
     # given a page judged a wall once, then an accepted page holding a clearance
     _, context = _capturing_page([_WALL_HTML, _PAGE_HTML], [_CLEARANCE, _BOT_COOKIE, _SITE_COOKIE])
@@ -116,10 +138,35 @@ async def test_a_read_that_clears_a_wall_stores_its_clearance_under_the_tier_wit
     save.assert_awaited_once_with(
         _URL,
         {"cookies": [_CLEARANCE, _BOT_COOKIE], "origins": []},
-        _REAL_USER_AGENT,
+        stored_agent,
         None,
         producer,
         browser_family=family,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("wiring", "read", "module"), _REPLAYING_TIERS)
+async def test_a_tier_that_replays_a_stored_agent_stores_that_agent_and_never_asks_the_page(
+    wiring: Wiring, read: Read, module: str
+) -> None:
+    # given a stored agent the tier sets on its context, and a page that reports another one
+    _, context = _capturing_page([_WALL_HTML, _PAGE_HTML], [_CLEARANCE])
+    replay = AsyncMock(return_value=StoredReplay(user_agent=_REPLAYED_USER_AGENT))
+
+    # when
+    with (
+        _wired_read(wiring, context) as save,
+        patch(f"src.reader.strategies.{module}.cookie_manager.get_replay", new=replay),
+    ):
+        await read(_URL)
+
+    # then
+    assert save.await_args is not None
+    assert save.await_args.args[2] == _REPLAYED_USER_AGENT
+    assert all(
+        call.args[0] != "navigator.userAgent"
+        for call in context.new_page.return_value.evaluate.await_args_list
     )
 
 
@@ -210,7 +257,9 @@ async def test_a_stored_login_survives_a_clearance_capture(monkeypatch: pytest.M
     assert await cookie_manager.has_valid_login(_URL)
     assert stored is not None
     assert {cookie["name"] for cookie in stored["cookies"]} == {"session", "cf_clearance"}
-    assert await cookie_manager.get_user_agent(_URL, family=BrowserFamily.CHROMIUM) == _REAL_USER_AGENT
+    assert (
+        await cookie_manager.get_replay(_URL, family=BrowserFamily.CHROMIUM)
+    ).user_agent == _REAL_USER_AGENT
 
 
 @pytest.mark.asyncio
@@ -233,4 +282,6 @@ async def test_a_clearance_capture_does_not_make_the_site_look_logged_in(
     record = await cookie_manager._load_record(cookie_manager.registrable_domain(_URL), "default")
     assert record is not None
     assert record["waf"]["produced_by"] == "4a-patchright"
-    assert await cookie_manager.get_user_agent(_URL, family=BrowserFamily.CHROMIUM) == _REAL_USER_AGENT
+    assert (
+        await cookie_manager.get_replay(_URL, family=BrowserFamily.CHROMIUM)
+    ).user_agent == _REAL_USER_AGENT

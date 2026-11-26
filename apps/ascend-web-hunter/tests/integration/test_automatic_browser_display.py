@@ -19,7 +19,7 @@ from Xlib.display import Display
 from Xlib.error import XError
 
 from src.config.config import settings
-from src.reader.cloudflare.cookie_manager import cookie_manager
+from src.reader.cloudflare.cookie_manager import StoredReplay, cookie_manager
 from src.reader.novnc.flow_registry import novnc_flow_registry
 from src.reader.strategies import novnc_strategy
 from src.reader.strategies.camoufox_strategy import CamoufoxStrategy
@@ -334,7 +334,7 @@ def _handler() -> type[BaseHTTPRequestHandler]:
 def article_url(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _handler())
     monkeypatch.setattr(settings, "ALLOWED_PRIVATE_HOSTS", (_HOST,))
-    monkeypatch.setattr(cookie_manager, "get_storage_state", AsyncMock(return_value=None))
+    monkeypatch.setattr(cookie_manager, "get_replay", AsyncMock(return_value=StoredReplay()))
     monkeypatch.setattr(cookie_manager, "has_valid_login", AsyncMock(return_value=False))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://{_HOST}:{server.server_address[1]}{_ARTICLE_PATH}"

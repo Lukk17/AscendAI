@@ -5,7 +5,17 @@ from urllib.parse import urlparse
 
 from ascend_python_common.uri_guard import UnsafeUriError, check_fetch_uri
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, HttpUrl, JsonValue
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    JsonValue,
+    ValidationInfo,
+    field_validator,
+)
 
 from src.api.exceptions import (
     FormatCombinationError,
@@ -16,13 +26,26 @@ from src.reader.browser_guard import web_hunter_fetch_policy
 from src.reader.cache_purge import publish_purge
 from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_IMPORT,
+    USER_AGENT_MAX_CHARS,
     cookie_manager,
     holds_login_state,
+    is_browser_user_agent,
     is_waf_cookie,
 )
 from src.reader.novnc.flow_registry import flow_shape, novnc_flow_registry
 from src.reader.web_reader import OutputFormat, TierName, WebReader
 from src.search.search_client import SearxngClient
+from src.session.indexed_db_shape import (
+    MAX_INDEXED_DB_VERSION,
+    KeyIdentity,
+    encoded_key_identity,
+    in_line_key_identity,
+    is_key_path,
+    is_key_path_array,
+    is_serialized_value,
+    is_web_origin,
+    plain_key_identity,
+)
 from src.session.profile import Profile, SessionHttpUrl, check_profile
 from src.session.session_manager import session_manager
 from src.session.site import registrable_site
@@ -110,18 +133,87 @@ def _refuse_null(value: object) -> object:
     return value
 
 
-type _OmittableKeyPath = Annotated[str | None, BeforeValidator(_refuse_null)]
-type _OmittableKeyPathArray = Annotated[list[str] | None, BeforeValidator(_refuse_null)]
-type _OmittableEncoded = Annotated[JsonValue, BeforeValidator(_refuse_null)]
+def _require_key_path(path: str | None) -> str | None:
+    if path is not None and not is_key_path(path):
+        raise ValueError("must be empty or identifiers joined by dots")
+
+    return path
+
+
+def _require_key_path_array(paths: list[str] | None) -> list[str] | None:
+    if paths is not None and not is_key_path_array(paths):
+        raise ValueError("must be a non-empty list of key paths")
+
+    return paths
+
+
+def _require_plain_key(key: JsonValue) -> JsonValue:
+    if key is not None and plain_key_identity(key) is None:
+        raise ValueError("must be a number, a string or an array of those")
+
+    return key
+
+
+def _require_encoded_key(encoded: JsonValue) -> JsonValue:
+    if encoded is not None and encoded_key_identity(encoded) is None:
+        raise ValueError("must be a serialized Playwright value that is a valid IndexedDB key")
+
+    return encoded
+
+
+def _require_serialized_value(encoded: JsonValue) -> JsonValue:
+    if encoded is not None and not is_serialized_value(encoded):
+        raise ValueError("must be a serialized Playwright value")
+
+    return encoded
+
+
+def _require_web_origin(origin: str) -> str:
+    if not is_web_origin(origin):
+        raise ValueError("must be exactly scheme://host or scheme://host:port, with scheme http or https")
+
+    return origin
+
+
+def _refuse_repeated_names[NamedT: BaseModel](items: list[NamedT], what: str) -> list[NamedT]:
+    names = [getattr(item, "name", None) for item in items]
+    if len(set(names)) != len(names):
+        raise ValueError(f"must not hold two {what} of one name")
+
+    return items
+
+
+type _OmittableKeyPath = Annotated[
+    str | None, BeforeValidator(_refuse_null), AfterValidator(_require_key_path)
+]
+type _OmittableKeyPathArray = Annotated[
+    list[str] | None, BeforeValidator(_refuse_null), AfterValidator(_require_key_path_array)
+]
+type _OmittableEncodedKey = Annotated[
+    JsonValue, BeforeValidator(_refuse_null), AfterValidator(_require_encoded_key)
+]
+type _OmittableEncodedValue = Annotated[
+    JsonValue, BeforeValidator(_refuse_null), AfterValidator(_require_serialized_value)
+]
 
 
 class PlaywrightIndexedDbRecord(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    key: JsonValue = None
-    key_encoded: _OmittableEncoded = Field(default=None, alias="keyEncoded")
+    key: Annotated[JsonValue, AfterValidator(_require_plain_key)] = None
+    key_encoded: _OmittableEncodedKey = Field(default=None, alias="keyEncoded")
     value: JsonValue = None
-    value_encoded: _OmittableEncoded = Field(default=None, alias="valueEncoded")
+    value_encoded: _OmittableEncodedValue = Field(default=None, alias="valueEncoded")
+
+    @property
+    def carries_key(self) -> bool:
+        return self.key is not None or self.key_encoded is not None
+
+    def out_of_line_key(self) -> KeyIdentity | None:
+        if self.key is not None:
+            return plain_key_identity(self.key)
+
+        return encoded_key_identity(self.key_encoded) if self.key_encoded is not None else None
 
 
 class PlaywrightIndexedDbIndex(BaseModel):
@@ -132,6 +224,14 @@ class PlaywrightIndexedDbIndex(BaseModel):
     key_path_array: _OmittableKeyPathArray = Field(default=None, alias="keyPathArray")
     multi_entry: bool = Field(alias="multiEntry")
     unique: bool
+
+    @field_validator("multi_entry")
+    @classmethod
+    def _refuse_multi_entry_over_an_array(cls, multi_entry: bool, info: ValidationInfo) -> bool:
+        if multi_entry and info.data.get("key_path_array") is not None:
+            raise ValueError("a multiEntry index cannot have a keyPathArray")
+
+        return multi_entry
 
 
 class PlaywrightIndexedDbStore(BaseModel):
@@ -144,21 +244,100 @@ class PlaywrightIndexedDbStore(BaseModel):
     records: list[PlaywrightIndexedDbRecord]
     indexes: list[PlaywrightIndexedDbIndex]
 
+    @field_validator("key_path")
+    @classmethod
+    def _refuse_auto_increment_over_an_empty_path(
+        cls, key_path: str | None, info: ValidationInfo
+    ) -> str | None:
+        if key_path == "" and info.data.get("auto_increment"):
+            raise ValueError("an autoIncrement store cannot have an empty keyPath")
+
+        return key_path
+
+    @field_validator("key_path_array")
+    @classmethod
+    def _refuse_auto_increment_over_an_array(
+        cls, key_path_array: list[str] | None, info: ValidationInfo
+    ) -> list[str] | None:
+        if key_path_array is not None and info.data.get("auto_increment"):
+            raise ValueError("an autoIncrement store cannot have a keyPathArray")
+
+        return key_path_array
+
+    @field_validator("records")
+    @classmethod
+    def _require_restorable_keys(
+        cls, records: list[PlaywrightIndexedDbRecord], info: ValidationInfo
+    ) -> list[PlaywrightIndexedDbRecord]:
+        if not {"auto_increment", "key_path", "key_path_array"} <= info.data.keys():
+            return records
+        key_path = info.data["key_path_array"] or info.data["key_path"]
+        in_line = key_path is not None
+        if in_line and any(record.carries_key for record in records):
+            raise ValueError("a store with a key path takes no key and no keyEncoded")
+        if (
+            not in_line
+            and not info.data["auto_increment"]
+            and not all(record.carries_key for record in records)
+        ):
+            raise ValueError(
+                "a store with no key path and no autoIncrement needs a key or keyEncoded in every record"
+            )
+        keys = [
+            in_line_key_identity(record.value, key_path) if in_line else record.out_of_line_key()
+            for record in records
+        ]
+        if (
+            in_line
+            and not info.data["auto_increment"]
+            and any(
+                key is None and record.value_encoded is None
+                for key, record in zip(keys, records, strict=True)
+            )
+        ):
+            raise ValueError("a store with a key path and no autoIncrement needs a valid key in every value")
+        known = [key for key in keys if key is not None]
+        if len(set(known)) != len(known):
+            raise ValueError("must not hold two records of one key")
+
+        return records
+
+    @field_validator("indexes")
+    @classmethod
+    def _refuse_repeated_indexes(
+        cls, indexes: list[PlaywrightIndexedDbIndex]
+    ) -> list[PlaywrightIndexedDbIndex]:
+        return _refuse_repeated_names(indexes, "indexes")
+
 
 class PlaywrightIndexedDb(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    version: int = Field(ge=1)
+    version: int = Field(ge=1, le=MAX_INDEXED_DB_VERSION)
     stores: list[PlaywrightIndexedDbStore]
+
+    @field_validator("stores")
+    @classmethod
+    def _refuse_repeated_stores(
+        cls, stores: list[PlaywrightIndexedDbStore]
+    ) -> list[PlaywrightIndexedDbStore]:
+        return _refuse_repeated_names(stores, "stores")
 
 
 class PlaywrightOrigin(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    origin: str
+    origin: Annotated[str, AfterValidator(_require_web_origin)]
     local_storage: list[PlaywrightLocalStorageItem] = Field(default_factory=list, alias="localStorage")
     indexed_db: list[PlaywrightIndexedDb] | None = Field(default=None, alias="indexedDB")
+
+    @field_validator("indexed_db")
+    @classmethod
+    def _refuse_repeated_databases(
+        cls, databases: list[PlaywrightIndexedDb] | None
+    ) -> list[PlaywrightIndexedDb] | None:
+        return None if databases is None else _refuse_repeated_names(databases, "databases")
 
     def to_storage_state(self) -> dict[str, Any]:
         """The origin as Playwright restores it, each IndexedDB field only when the import carried it."""
@@ -178,13 +357,23 @@ class PlaywrightStorageState(BaseModel):
     origins: list[PlaywrightOrigin] = Field(default_factory=list)
 
 
+def _require_browser_agent(user_agent: str | None) -> str | None:
+    if user_agent is not None and not is_browser_user_agent(user_agent):
+        raise ValueError(
+            f"must name Chrome/ or Firefox/ and be printable ASCII of at most {USER_AGENT_MAX_CHARS} "
+            "characters with no space at either end"
+        )
+
+    return user_agent
+
+
 class SessionImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: SessionHttpUrl
     profile: Profile | None = None
     storage_state: PlaywrightStorageState
-    user_agent: str | None = None
+    user_agent: Annotated[str | None, AfterValidator(_require_browser_agent)] = None
 
 
 def _belongs_to_domain(host: str, domain: str) -> bool:

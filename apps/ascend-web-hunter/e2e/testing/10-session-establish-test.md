@@ -253,13 +253,13 @@ logged in for that profile.
 PowerShell:
 
 ```powershell
-curl.exe -fsS -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://example.net/","profile":"e2e-establish-auth","user_agent":"e2e-session-establish-test/1.0","storage_state":{"cookies":[{"domain":".example.net","expires":-1,"httpOnly":false,"name":"e2e-establish-login","path":"/","sameSite":"Lax","secure":true,"value":"CANARY-DELTA-4402"}],"origins":[]}}'
+curl.exe -fsS -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://example.net/","profile":"e2e-establish-auth","user_agent":"Mozilla/5.0 Chrome/148.0.0.0 e2e-session-establish-test/1.0","storage_state":{"cookies":[{"domain":".example.net","expires":-1,"httpOnly":false,"name":"e2e-establish-login","path":"/","sameSite":"Lax","secure":true,"value":"CANARY-DELTA-4402"}],"origins":[]}}'
 ```
 
 Unix:
 
 ```bash
-curl -fsS -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://example.net/","profile":"e2e-establish-auth","user_agent":"e2e-session-establish-test/1.0","storage_state":{"cookies":[{"domain":".example.net","expires":-1,"httpOnly":false,"name":"e2e-establish-login","path":"/","sameSite":"Lax","secure":true,"value":"CANARY-DELTA-4402"}],"origins":[]}}'
+curl -fsS -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://example.net/","profile":"e2e-establish-auth","user_agent":"Mozilla/5.0 Chrome/148.0.0.0 e2e-session-establish-test/1.0","storage_state":{"cookies":[{"domain":".example.net","expires":-1,"httpOnly":false,"name":"e2e-establish-login","path":"/","sameSite":"Lax","secure":true,"value":"CANARY-DELTA-4402"}],"origins":[]}}'
 ```
 
 Step 7 - open a login window for the same site under that profile.

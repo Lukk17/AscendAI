@@ -7,7 +7,7 @@ import pytest
 
 from src.config.config import settings
 from src.reader.cloudflare.challenge_signals import ChallengeVerdict
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC
+from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, StoredReplay
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies.main_frame_response import MainFrameResponses
@@ -402,8 +402,8 @@ async def test_a_window_on_a_stored_clearance_stays_open_while_the_page_is_a_wal
     with (
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=mock_p),
         patch(
-            "src.reader.strategies.novnc_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=stored_state),
+            "src.reader.strategies.novnc_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay(storage_state=stored_state)),
         ),
         patch(
             "src.reader.strategies.novnc_strategy.cookie_manager.has_valid_login",

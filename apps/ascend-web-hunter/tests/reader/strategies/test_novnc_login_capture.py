@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.config.config import settings
+from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_IMPORT,
     PRODUCED_BY_LOGIN_SEED,
@@ -213,7 +214,9 @@ async def _store_login(url: str, profile: str, value: str = "LOGGED-IN") -> None
 
 
 async def _stored_cookies(url: str, profile: str) -> dict[str, str]:
-    return cookie_values(await cookie_manager.get_stored_cookies(url, profile))
+    return cookie_values(
+        (await cookie_manager.get_replay(url, profile, family=BrowserFamily.CHROMIUM)).cookies
+    )
 
 
 async def _run_monitor(flow: NoVNCFlow, scripted: _ScriptedBrowser, timeout_seconds: float = 0.5) -> None:

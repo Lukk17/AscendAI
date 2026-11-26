@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.fingerprint import Fingerprint, get_default_fingerprint
 from src.reader.strategies.playwright_strategy import PlaywrightStrategy
 from src.validator.url_validator import URLValidator
@@ -90,12 +91,8 @@ async def test_playwright_uses_fingerprint_locale_and_timezone() -> None:
             new=AsyncMock(return_value=browser),
         ),
         patch(
-            "src.reader.strategies.playwright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.playwright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.playwright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch("src.reader.strategies.playwright_strategy.Stealth.apply_stealth_async", new=AsyncMock()),
         patch(
@@ -128,12 +125,8 @@ async def test_playwright_no_proxy_when_unconfigured() -> None:
             new=AsyncMock(return_value=browser),
         ),
         patch(
-            "src.reader.strategies.playwright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.playwright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.playwright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch("src.reader.strategies.playwright_strategy.Stealth.apply_stealth_async", new=AsyncMock()),
         patch(
@@ -165,12 +158,8 @@ async def test_playwright_passes_proxy_when_configured() -> None:
             new=AsyncMock(return_value=browser),
         ),
         patch(
-            "src.reader.strategies.playwright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.playwright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.playwright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch("src.reader.strategies.playwright_strategy.Stealth.apply_stealth_async", new=AsyncMock()),
         patch(

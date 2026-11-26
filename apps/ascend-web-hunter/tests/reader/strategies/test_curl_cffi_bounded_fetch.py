@@ -17,9 +17,9 @@ from curl_cffi import CurlOpt
 
 from src.config.config import settings
 from src.crawl.robots import _unpack_sitemap
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies import curl_cffi_fetcher as fetcher
 from src.reader.strategies.base_strategy import FetchedHtml
-from src.session.stored_cookies import StoredCookies
 from tests.reader.strategies.conftest import HostileCodec
 
 _PUBLIC = "93.184.216.34"
@@ -29,8 +29,7 @@ _HOP_URL = "https://hop.example/sitemap.xml"
 _CHECK = "src.reader.strategies.curl_cffi_fetcher.check_fetch_uri"
 _LIBRARY_CHECK = "ascend_python_common.uri_guard.check_fetch_uri"
 _SESSION = "src.reader.strategies.curl_cffi_fetcher.requests.AsyncSession"
-_COOKIES = "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies"
-_USER_AGENT = "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent"
+_REPLAY = "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_replay"
 
 
 class _StreamedResponse:
@@ -101,8 +100,7 @@ async def _fetch(session: _FakeSession, max_bytes: int) -> str:
         patch(_CHECK, side_effect=_pinned_check),
         patch(_LIBRARY_CHECK, side_effect=_pinned_check),
         patch(_SESSION, return_value=session),
-        patch(_COOKIES, new=AsyncMock(return_value=StoredCookies())),
-        patch(_USER_AGENT, new=AsyncMock(return_value=None)),
+        patch(_REPLAY, new=AsyncMock(return_value=StoredReplay())),
     ):
         return await fetcher.fetch_with_curl_cffi(
             _START_URL, lambda: "UA", "crawl-sitemap", max_bytes=max_bytes
@@ -270,8 +268,7 @@ async def test_capped_body_passes_through_the_unpack_step_before_decoding() -> N
         patch(_CHECK, side_effect=_pinned_check),
         patch(_LIBRARY_CHECK, side_effect=_pinned_check),
         patch(_SESSION, return_value=session),
-        patch(_COOKIES, new=AsyncMock(return_value=StoredCookies())),
-        patch(_USER_AGENT, new=AsyncMock(return_value=None)),
+        patch(_REPLAY, new=AsyncMock(return_value=StoredReplay())),
     ):
         body = await fetcher.fetch_with_curl_cffi(
             _START_URL, lambda: "UA", "crawl-sitemap", max_bytes=100, unpack=unpack
@@ -312,8 +309,7 @@ async def _read_page(session: _FakeSession) -> str:
         patch(_CHECK, side_effect=_pinned_check),
         patch(_LIBRARY_CHECK, side_effect=_pinned_check),
         patch(_SESSION, return_value=session),
-        patch(_COOKIES, new=AsyncMock(return_value=StoredCookies())),
-        patch(_USER_AGENT, new=AsyncMock(return_value=None)),
+        patch(_REPLAY, new=AsyncMock(return_value=StoredReplay())),
     ):
         return await fetcher.fetch_with_curl_cffi(_PAGE_URL, lambda: "UA", "page-read")
 
@@ -412,8 +408,7 @@ async def test_a_sitemap_gzipped_as_a_file_and_as_a_transfer_is_unpacked_twice(
         patch(_CHECK, side_effect=_pinned_check),
         patch(_LIBRARY_CHECK, side_effect=_pinned_check),
         patch(_SESSION, return_value=session),
-        patch(_COOKIES, new=AsyncMock(return_value=StoredCookies())),
-        patch(_USER_AGENT, new=AsyncMock(return_value=None)),
+        patch(_REPLAY, new=AsyncMock(return_value=StoredReplay())),
     ):
         body = await fetcher.fetch_with_curl_cffi(
             _START_URL, lambda: "UA", "crawl-sitemap", max_bytes=1024, unpack=_unpack_sitemap

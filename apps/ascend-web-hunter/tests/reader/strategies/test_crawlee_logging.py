@@ -10,6 +10,7 @@ import pytest
 from crawlee.crawlers import AdaptivePlaywrightCrawler
 
 from src.api.exceptions import ChallengeDetectedException, ExtractionFailedError
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies.crawlee_strategy import CrawleeStrategy
 from tests.reader.crawlee_test_support import final_statistics
 
@@ -78,8 +79,8 @@ async def _read_with_a_real_crawler() -> Any:
     with (
         patch(_CRAWLER_FACTORY_PATH, side_effect=build_real_crawler),
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch("src.reader.strategies.crawlee_strategy.check_fetch_uri", new=AsyncMock()),
     ):
@@ -145,8 +146,8 @@ def _crawler_reporting(requests_finished: int, page: MagicMock | None = None) ->
 def _hermetic_read() -> Any:
     return (
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch("src.reader.strategies.crawlee_strategy.check_fetch_uri", new=AsyncMock()),
     )

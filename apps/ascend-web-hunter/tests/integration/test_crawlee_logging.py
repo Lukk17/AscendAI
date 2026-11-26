@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies.crawlee_strategy import CrawleeStrategy
 from src.validator.url_validator import url_validator
 
@@ -115,8 +116,8 @@ async def test_a_real_crawlee_read_leaves_the_process_logging_unchanged(
 
     # when
     with patch(
-        "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-        new=AsyncMock(return_value=None),
+        "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+        new=AsyncMock(return_value=StoredReplay()),
     ):
         html = await CrawleeStrategy(url_validator).get_html(f"{web_server}/article")
 

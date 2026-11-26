@@ -113,7 +113,7 @@ sequenceDiagram
     note over WR,CV: Happy path - strategy 1 succeeds
 
     WR->>S1: extract(url)
-    S1->>Redis: get_stored_cookies("https://target.com/...") → no cookies
+    S1->>Redis: get_replay("https://target.com/...", family=chromium) → no session
     S1->>S1: curl_cffi GET, impersonate=chrome120
     S1-->>WR: plain text (no challenge detected)
     WR->>CV: validate(text) → True

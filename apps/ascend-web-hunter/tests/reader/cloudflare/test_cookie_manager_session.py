@@ -474,12 +474,12 @@ async def test_get_storage_state_returns_none_when_both_ttls_expired() -> None:
 
 
 # ---------------------------------------------------------------------------
-# get_stored_cookies: the stored cookies with their domain, path and secure flag
+# get_replay: the stored cookies with their domain, path and secure flag
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_get_stored_cookies_keeps_the_attributes_of_each_cookie() -> None:
+async def test_a_replay_keeps_the_attributes_of_each_cookie() -> None:
     # given
     m = _fresh()
     secure = {
@@ -492,7 +492,7 @@ async def test_get_stored_cookies_keeps_the_attributes_of_each_cookie() -> None:
     await m.save_storage_state("https://example.com", state, "UA")
 
     # when
-    result = await m.get_stored_cookies("https://example.com")
+    result = (await m.get_replay("https://example.com", family=BrowserFamily.CHROMIUM)).cookies
 
     # then
     assert result.cookies == (
@@ -502,25 +502,25 @@ async def test_get_stored_cookies_keeps_the_attributes_of_each_cookie() -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_stored_cookies_is_empty_when_no_state() -> None:
+async def test_a_replay_holds_no_cookies_when_no_state() -> None:
     # given
     m = _fresh()
 
     # when
-    result = await m.get_stored_cookies("https://nothere.example.com")
+    result = (await m.get_replay("https://nothere.example.com", family=BrowserFamily.CHROMIUM)).cookies
 
     # then
     assert result == StoredCookies()
 
 
 # ---------------------------------------------------------------------------
-# get_user_agent: no auth/waf entry in record → returns None (line 194)
+# get_replay: no auth/waf entry in record → no user agent
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_get_user_agent_returns_none_when_no_auth_entry() -> None:
-    """When the stored record has no auth or waf sub-entry, get_user_agent returns None."""
+async def test_a_replay_has_no_user_agent_when_no_auth_entry() -> None:
+    """When the stored record has no auth or waf sub-entry, the replay carries no user agent."""
     # given
     m = _fresh()
     # Save a record with neither auth nor waf (edge case: empty record)
@@ -528,7 +528,7 @@ async def test_get_user_agent_returns_none_when_no_auth_entry() -> None:
     m._memory_store[f"{domain}:default"] = {}  # no auth, no waf keys
 
     # when
-    result = await m.get_user_agent("https://example.com", family=BrowserFamily.CHROMIUM)
+    result = (await m.get_replay("https://example.com", family=BrowserFamily.CHROMIUM)).user_agent
 
     # then
     assert result is None
@@ -672,7 +672,9 @@ async def test_save_without_the_stored_login_cookies_keeps_the_valid_login() -> 
 
     # then
     assert await _stored_auth_names(m, "https://example.com", "work") == {"li_at"}
-    flat = cookie_values(await m.get_stored_cookies("https://example.com", "work"))
+    flat = cookie_values(
+        (await m.get_replay("https://example.com", "work", family=BrowserFamily.CHROMIUM)).cookies
+    )
     assert flat["li_at"] == "LOGIN"
     assert flat["cf_clearance"] == "fresh"
 
@@ -688,7 +690,12 @@ async def test_save_with_no_cookies_keeps_the_valid_login() -> None:
 
     # then
     assert await m.has_auth_state("https://example.com") is True
-    assert cookie_values(await m.get_stored_cookies("https://example.com"))["li_at"] == "LOGIN"
+    assert (
+        cookie_values((await m.get_replay("https://example.com", family=BrowserFamily.CHROMIUM)).cookies)[
+            "li_at"
+        ]
+        == "LOGIN"
+    )
 
 
 @pytest.mark.asyncio
@@ -727,7 +734,7 @@ async def test_a_superset_of_the_stored_login_is_saved() -> None:
     )
 
     # then
-    flat = cookie_values(await m.get_stored_cookies("https://example.com"))
+    flat = cookie_values((await m.get_replay("https://example.com", family=BrowserFamily.CHROMIUM)).cookies)
     assert flat == {"li_at": "ROTATED", "lang": "en"}
 
 
@@ -854,7 +861,9 @@ async def test_a_captcha_capture_that_keeps_every_login_cookie_stays_a_valid_log
     )
 
     # then
-    assert cookie_values(await m.get_stored_cookies("https://example.com", "work")) == {
+    assert cookie_values(
+        (await m.get_replay("https://example.com", "work", family=BrowserFamily.CHROMIUM)).cookies
+    ) == {
         "li_at": "ROTATED",
         "cf_clearance": "fresh",
     }
@@ -983,8 +992,8 @@ async def test_a_session_stored_for_one_owner_of_a_private_suffix_is_not_found_f
     await m.save_storage_state("https://victim.github.io/", _state([victim]), "UA")
 
     # when
-    attacker = await m.get_stored_cookies("https://attacker.github.io/")
-    own = await m.get_stored_cookies("https://victim.github.io/repo")
+    attacker = (await m.get_replay("https://attacker.github.io/", family=BrowserFamily.CHROMIUM)).cookies
+    own = (await m.get_replay("https://victim.github.io/repo", family=BrowserFamily.CHROMIUM)).cookies
 
     # then
     assert m.registrable_domain("https://victim.github.io/") != m.registrable_domain(
@@ -1000,7 +1009,7 @@ async def test_a_flat_cookie_is_stored_as_a_cookie_of_the_whole_site() -> None:
     await m.save_flat_cookies("https://login.example.com/", {"cf_clearance": "w"}, "UA")
 
     # when
-    cookies = await m.get_stored_cookies("https://files.example.com/a.pdf")
+    cookies = (await m.get_replay("https://files.example.com/a.pdf", family=BrowserFamily.CHROMIUM)).cookies
     assert [cookie.name for cookie in cookies.for_url("https://files.example.com/a.pdf")] == ["cf_clearance"]
     # then
     assert cookie_values(StoredCookies(cookies.for_url("https://files.example.com/a.pdf"))) == {
@@ -1018,14 +1027,16 @@ async def test_inside_the_block_of_another_tenant_nothing_is_loaded_saved_or_cle
     with stored_sessions_for("e2e-dl-b"):
         await m.save_storage_state("https://other.example.org", _state([_cookie("li_at", "B")]), "UA/b")
         seen = (
-            await m.get_stored_cookies("https://example.com"),
+            (await m.get_replay("https://example.com", family=BrowserFamily.CHROMIUM)).cookies,
             await m.get_storage_state("https://example.com"),
-            await m.get_user_agent("https://example.com", family=BrowserFamily.CHROMIUM),
+            (await m.get_replay("https://example.com", family=BrowserFamily.CHROMIUM)).user_agent,
             await m.has_auth_state("https://example.com"),
             await m.clear_session("https://example.com"),
         )
 
     # then
     assert seen == (StoredCookies(), None, None, False, False)
-    assert cookie_values(await m.get_stored_cookies("https://example.com")) == {"li_at": "DEFAULT"}
+    assert cookie_values(
+        (await m.get_replay("https://example.com", family=BrowserFamily.CHROMIUM)).cookies
+    ) == {"li_at": "DEFAULT"}
     assert await m.get_storage_state("https://other.example.org") is None

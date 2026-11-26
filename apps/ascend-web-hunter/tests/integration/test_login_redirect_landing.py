@@ -18,9 +18,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.api.exceptions import ChallengeDetectedException
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies.curl_cffi_fetcher import fetch_with_curl_cffi
 from src.reader.strategies.playwright_strategy import PlaywrightStrategy
-from src.session.stored_cookies import StoredCookies
 from src.validator.url_validator import url_validator
 
 _UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -80,20 +80,12 @@ def allow_localhost(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
     with (
         patch(
-            "src.reader.strategies.playwright_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.playwright_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch(
-            "src.reader.strategies.playwright_strategy.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies",
-            new=AsyncMock(return_value=StoredCookies()),
-        ),
-        patch(
-            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
     ):
         yield

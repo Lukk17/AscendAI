@@ -366,14 +366,13 @@ class Downloader:
         """The file, or None when a wall stopped the fetch."""
         url = attempt.url
         profile = attempt.request.profile
-        cookies = await cookie_manager.get_stored_cookies(url, profile)
-        agent = await cookie_manager.get_user_agent(url, profile, family=BrowserFamily.CHROMIUM)
+        replay = await cookie_manager.get_replay(url, profile, family=BrowserFamily.CHROMIUM)
         result = await stream_to_file(
             url,
             attempt.allowance.max_bytes,
             policy=web_hunter_fetch_policy(),
-            headers={USER_AGENT_HEADER: agent} if agent else None,
-            cookies=cookies,
+            headers={USER_AGENT_HEADER: replay.user_agent} if replay.user_agent else None,
+            cookies=replay.cookies,
             timeout_seconds=attempt.seconds_left(),
             first_bytes_check=FirstBytesRefusal(settings.DOWNLOAD_ALLOWED_FAMILIES),
             directory=download_folder(),

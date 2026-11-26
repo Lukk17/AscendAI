@@ -61,11 +61,123 @@ When a login window saw the login only in IndexedDB and the save then falls back
 - **WHEN** a login window saw a new login cookie of the site, and the save falls back to no IndexedDB
 - **THEN** the window resolves and the stored login is replaced by the saved cookies and localStorage
 
+### Requirement: A stored user agent fits in one header line
+
+The service SHALL store and send a user agent only when it is printable ASCII, 0x20 to 0x7E, of 1 to 512 characters, with no space at either end. A browser capture whose user agent breaks this rule SHALL still be saved, without a user agent. A stored user agent that breaks the rule, saved before the rule existed, SHALL NOT be sent, and the tier SHALL send its own user agent instead.
+
+#### Scenario: A capture whose user agent holds a line break
+
+- **WHEN** a browser tier saves a session whose user agent holds `\r\n`
+- **THEN** the session is saved with its cookies and without a user agent
+
+#### Scenario: A stored user agent with a line break on the fast tier
+
+- **WHEN** a record saved before the rule holds a user agent with `\r\n` followed by a header line, and a read reaches the curl_cffi tier
+- **THEN** the request carries the drawn user agent and no extra header line
+
+### Requirement: The import accepts only a browser user agent
+
+`POST /api/v2/web/session/import` SHALL refuse with `400 validation`, before it stores anything, a `user_agent` that breaks the one header line rule or that names neither `Chrome/` nor `Firefox/`. An import without a `user_agent` SHALL stay accepted.
+
+#### Scenario: A user agent the import refuses
+
+- **WHEN** an import carries a `user_agent` with `\r\n` inside, with `\n` at the end, of only spaces, of more than 512 characters, or of Safari
+- **THEN** the answer is `400` with code `validation`
+- **AND** the stored record is unchanged
+
+#### Scenario: A Chrome user agent of exactly 512 characters
+
+- **WHEN** an import carries a `user_agent` of exactly 512 characters that names `Chrome/`
+- **THEN** the answer is `200` and the user agent is stored
+
+### Requirement: A cleared wall keeps the user agent the tier set
+
+When a browser tier saves the clearance it earned, the user agent stored with it SHALL be the one the tier set on its browser context. Only a tier that set none SHALL read the user agent its page reports. The one header line rule SHALL apply either way, so a page cannot choose the stored user agent of a tier that set one.
+
+#### Scenario: A page that reports another user agent
+
+- **WHEN** a `4-playwright_stealth` read meets a Cloudflare wall whose page overrides `navigator.userAgent`, sets `cf_clearance` and moves on to content
+- **THEN** the stored WAF entry holds the user agent the tier set on its context, never the one the page reported
+
+### Requirement: One replay reads one record of one browser family
+
+A tier SHALL take the cookies, the localStorage, the IndexedDB and the user agent it replays from one load of the stored record. WAF cookies a browser of the other family saved SHALL be left out together with their user agent, so the cookies and the user agent of one replay always come from one record and one family.
+
+#### Scenario: A Firefox clearance beside a Chromium login
+
+- **WHEN** the record holds a `cf_clearance` saved by `4b-camoufox` and a login saved by a Chromium browser, and a Chromium tier replays it
+- **THEN** the tier gets the login cookies and the login user agent and no `cf_clearance`
+- **AND** the record is loaded once
+
+### Requirement: The import refuses an IndexedDB structure Playwright cannot restore
+
+An imported `origin` SHALL be exactly `scheme://host` or `scheme://host:port` with scheme `http` or `https`. A database `version` SHALL be at most 9007199254740991. Database names in one origin, store names in one database and index names in one store SHALL be unique. A break of any of these SHALL answer `400 validation` and store nothing.
+
+#### Scenario: Two stores of one name
+
+- **WHEN** a database of the import holds two stores named `items`
+- **THEN** the answer is `400` with code `validation`
+- **AND** the stored record is unchanged
+
+#### Scenario: An origin with a path
+
+- **WHEN** an imported origin is `https://www.example.net/account`
+- **THEN** the answer is `400` with code `validation`
+
+### Requirement: The import refuses an IndexedDB key Playwright cannot restore
+
+A record SHALL NOT carry a key in a store with a key path, and SHALL carry one in a store with no key path and no `autoIncrement`. In a store with a key path and no `autoIncrement`, a plain `value` SHALL hold a valid key at that path. No two records of a store SHALL share a key. A `key` SHALL be a number, a string or an array of those, a key path SHALL be valid, and `autoIncrement` SHALL NOT go with `keyPathArray`. A break SHALL answer `400 validation`.
+
+#### Scenario: Two records of one key
+
+- **WHEN** two records of one store carry the key `1`
+- **THEN** the answer is `400` with code `validation`
+- **AND** the stored record is unchanged
+
+#### Scenario: A key in a store with a key path
+
+- **WHEN** a record carries `key` in a store whose `keyPath` is `id`
+- **THEN** the answer is `400` with code `validation`
+
+#### Scenario: A value without its key
+
+- **WHEN** a store has the `keyPath` `fbase_key` and no `autoIncrement`, and a record's `value` holds no `fbase_key`
+- **THEN** the answer is `400` with code `validation`
+
+### Requirement: The import refuses an encoded IndexedDB value Playwright cannot read
+
+A `keyEncoded` or `valueEncoded` SHALL be a value in the format of the serializer Playwright's capture writes and its restore parses, and a `keyEncoded` SHALL also decode to a valid IndexedDB key. A break SHALL answer `400 validation` and store nothing. Every record shape Playwright's capture writes and its restore accepts SHALL stay accepted.
+
+#### Scenario: An encoded value of an unknown shape
+
+- **WHEN** a record carries `valueEncoded` `{"h": 1}`
+- **THEN** the answer is `400` with code `validation`
+
+#### Scenario: Every shape Playwright writes
+
+- **WHEN** a record carries an encoded date, an encoded array, a typed array or a plain value, as Playwright's capture writes them
+- **THEN** the answer is `200` and the record is stored as sent
+
+### Requirement: A live IndexedDB read has one budget per origin
+
+One live read of an origin in a NoVNC login window SHALL spend at most 1048576 characters over all its databases, names counted, read at most 64 databases of at most 64 stores, and skip any database or store name above 256 characters. The read SHALL stop once its budget is spent, and a database it did not reach SHALL be judged as last read. An origin SHALL NOT be read again while its last read still runs in the page.
+
+#### Scenario: A thousand databases and a ten megabyte name
+
+- **WHEN** a frame of the site holds 1000 small databases and one database with a name of 10 MB
+- **THEN** the poll answers within `NOVNC_COOKIE_SYNC_POLL_SECONDS` and the origin is not read twice at once
+- **AND** the read returns 64 databases, never the long name, in under 1048576 characters
+
+#### Scenario: Databases above the budget together
+
+- **WHEN** a frame holds eight databases of 200000 characters each
+- **THEN** the read stops before the eighth and stays within its budget
+
 ## MODIFIED Requirements
 
 ### Requirement: Captured session includes full browser storage state
 
-When a session is captured by the NoVNC login monitor, the service SHALL persist the full Playwright `storage_state`, meaning cookies including httpOnly cookies, per-origin localStorage AND per-origin IndexedDB, not only `context.cookies()`. The persisted blob SHALL be sufficient to reconstruct an authenticated browser context. The Playwright, Patchright and Camoufox tiers replay a stored session. When a read of one of them was judged a wall, ends on an accepted verdict and holds a `cf_clearance` cookie of the site, that tier SHALL save only the WAF cookies, with the user agent of its page and the browser family of the tier, and SHALL NOT write login state. A stored login stays.
+When a session is captured by the NoVNC login monitor, the service SHALL persist the full Playwright `storage_state`, meaning cookies including httpOnly cookies, per-origin localStorage AND per-origin IndexedDB, not only `context.cookies()`. The persisted blob SHALL be sufficient to reconstruct an authenticated browser context. The Playwright, Patchright and Camoufox tiers replay a stored session. When a read of one of them was judged a wall, ends on an accepted verdict and holds a `cf_clearance` cookie of the site, that tier SHALL save only the WAF cookies, with the user agent the tier set on its context, else the one its page reports, and the browser family of the tier, and SHALL NOT write login state. A stored login stays.
 
 While a NoVNC login window waits, every poll SHALL read the localStorage and the IndexedDB of each live frame on the site, the IndexedDB once per origin. A database of more than 500 records, or whose read records pass 262144 characters of JSON, SHALL be left out of that poll and judged as last read whole. A frame whose read does not answer within `NOVNC_COOKIE_SYNC_POLL_SECONDS` SHALL be judged as last read. The live read SHALL never create a database: a database the site deleted after it was listed SHALL be left out. The whole state SHALL still be read only once per main-frame address, so a poll opens no extra tab.
 
@@ -95,7 +207,7 @@ A database the Firebase JavaScript SDK keeps that holds no login SHALL NOT count
 #### Scenario: A browser tier saves the clearance it earned
 
 - **WHEN** a read of `4a-patchright` was judged a Cloudflare wall, ends on an accepted verdict and the context holds `cf_clearance`
-- **THEN** the tier saves `cf_clearance` as WAF state with the user agent of its page and the family `chromium`
+- **THEN** the tier saves `cf_clearance` as WAF state with the user agent it set on its context, or the one its page reports when it set none, and the family `chromium`
 - **AND** no site cookie, localStorage entry or IndexedDB record is written as login state
 
 ### Requirement: Stored session is replayed into every fetch tier
@@ -241,7 +353,7 @@ ascend-web-hunter SHALL expose `POST /api/v2/web/session/import` accepting `url`
 
 #### Scenario: A record Playwright wrote for a falsy value is accepted
 
-- **WHEN** a record carries only `key`, or nothing at all, as Playwright's own capture writes a record whose value is `0`, `false` or an empty string
+- **WHEN** a record carries only `key`, or nothing at all in a store with a key path or `autoIncrement`, as Playwright's own capture writes a record whose value is `0`, `false` or an empty string
 - **THEN** the answer is `200` and the record is stored as sent
 
 #### Scenario: A misspelt origin field is refused

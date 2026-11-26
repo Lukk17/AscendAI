@@ -75,6 +75,7 @@ class CamoufoxStrategy(BaseStrategy):
                     producer=PRODUCED_BY_CAMOUFOX,
                     family=BrowserFamily.FIREFOX,
                     profile=self.profile,
+                    context_user_agent=None,
                 )
             finally:
                 await context.close()
@@ -82,7 +83,7 @@ class CamoufoxStrategy(BaseStrategy):
     async def _create_context(self, browser: Any, url: str, proxy: dict[str, str] | None) -> BrowserContext:
         """A Camoufox context with the stored storage_state and no stored user agent."""
         fp = self.fingerprint
-        stored_state = await cookie_manager.get_storage_state(url, self.profile)
+        replay = await cookie_manager.get_replay(url, self.profile, family=BrowserFamily.FIREFOX)
 
         context_kwargs: dict[str, Any] = {
             "locale": fp.locale,
@@ -95,8 +96,8 @@ class CamoufoxStrategy(BaseStrategy):
             "service_workers": "block",
             "accept_downloads": False,
         }
-        if stored_state is not None:
-            context_kwargs["storage_state"] = stored_state
+        if replay.storage_state is not None:
+            context_kwargs["storage_state"] = replay.storage_state
 
         chained = browser_tunnel.chained_proxy(proxy) if proxy is not None else None
 

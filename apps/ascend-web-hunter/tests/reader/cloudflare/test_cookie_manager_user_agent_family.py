@@ -60,8 +60,8 @@ async def _store_clearance(manager: CookieManager, agent: str, family: BrowserFa
 
 async def _agents(manager: CookieManager) -> tuple[str | None, str | None]:
     return (
-        await manager.get_user_agent(_URL, None, family=BrowserFamily.CHROMIUM),
-        await manager.get_user_agent(_URL, None, family=BrowserFamily.FIREFOX),
+        (await manager.get_replay(_URL, None, family=BrowserFamily.CHROMIUM)).user_agent,
+        (await manager.get_replay(_URL, None, family=BrowserFamily.FIREFOX)).user_agent,
     )
 
 
@@ -161,7 +161,7 @@ async def test_a_save_that_names_no_family_classifies_the_agent_it_was_given(
 
     # then
     assert _record(manager)["auth"]["browser_family"] == family
-    assert await manager.get_user_agent(_URL, None, family=family) == agent
+    assert (await manager.get_replay(_URL, None, family=family)).user_agent == agent
 
 
 @pytest.mark.parametrize(
@@ -187,8 +187,8 @@ async def test_a_record_saved_before_the_family_was_stored_is_classified_by_its_
 
     # when
     agents = (
-        await manager.get_user_agent(_URL, None, family=family),
-        await manager.get_user_agent(_URL, None, family=other),
+        (await manager.get_replay(_URL, None, family=family)).user_agent,
+        (await manager.get_replay(_URL, None, family=other)).user_agent,
     )
 
     # then

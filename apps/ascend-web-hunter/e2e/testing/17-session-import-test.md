@@ -117,13 +117,13 @@ value that the `https://www.example.net` origin holds.
 PowerShell:
 
 ```powershell
-curl.exe -sS -i -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://www.example.net/","profile":"e2e-import","user_agent":"e2e-session-import-test/1.0","storage_state":{"cookies":[],"origins":[{"origin":"https://www.example.net","localStorage":[{"name":"e2e-canary-token","value":"CANARY-GAMMA-5517"}]}]}}'
+curl.exe -sS -i -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://www.example.net/","profile":"e2e-import","user_agent":"Mozilla/5.0 Chrome/148.0.0.0 e2e-session-import-test/1.0","storage_state":{"cookies":[],"origins":[{"origin":"https://www.example.net","localStorage":[{"name":"e2e-canary-token","value":"CANARY-GAMMA-5517"}]}]}}'
 ```
 
 Unix:
 
 ```bash
-curl -sS -i -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://www.example.net/","profile":"e2e-import","user_agent":"e2e-session-import-test/1.0","storage_state":{"cookies":[],"origins":[{"origin":"https://www.example.net","localStorage":[{"name":"e2e-canary-token","value":"CANARY-GAMMA-5517"}]}]}}'
+curl -sS -i -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://www.example.net/","profile":"e2e-import","user_agent":"Mozilla/5.0 Chrome/148.0.0.0 e2e-session-import-test/1.0","storage_state":{"cookies":[],"origins":[{"origin":"https://www.example.net","localStorage":[{"name":"e2e-canary-token","value":"CANARY-GAMMA-5517"}]}]}}'
 ```
 
 Call 5 - read back the localStorage-only session's lifecycle state.
@@ -160,13 +160,13 @@ analytics key `_ga`, and the other entry sits on the `example.org` origin.
 PowerShell:
 
 ```powershell
-curl.exe -sS -i -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://www.example.net/","profile":"e2e-import","user_agent":"e2e-session-import-test/1.0","storage_state":{"cookies":[{"domain":".example.org","expires":-1,"httpOnly":false,"name":"e2e-canary-foreign","path":"/","sameSite":"Lax","secure":true,"value":"CANARY-FOREIGN-1199"}],"origins":[{"origin":"https://www.example.net","localStorage":[{"name":"_ga","value":"GA1.1.e2e"}]},{"origin":"https://www.example.org","localStorage":[{"name":"e2e-canary-foreign-token","value":"CANARY-FOREIGN-3361"}]}]}}'
+curl.exe -sS -i -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://www.example.net/","profile":"e2e-import","user_agent":"Mozilla/5.0 Chrome/148.0.0.0 e2e-session-import-test/1.0","storage_state":{"cookies":[{"domain":".example.org","expires":-1,"httpOnly":false,"name":"e2e-canary-foreign","path":"/","sameSite":"Lax","secure":true,"value":"CANARY-FOREIGN-1199"}],"origins":[{"origin":"https://www.example.net","localStorage":[{"name":"_ga","value":"GA1.1.e2e"}]},{"origin":"https://www.example.org","localStorage":[{"name":"e2e-canary-foreign-token","value":"CANARY-FOREIGN-3361"}]}]}}'
 ```
 
 Unix:
 
 ```bash
-curl -sS -i -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://www.example.net/","profile":"e2e-import","user_agent":"e2e-session-import-test/1.0","storage_state":{"cookies":[{"domain":".example.org","expires":-1,"httpOnly":false,"name":"e2e-canary-foreign","path":"/","sameSite":"Lax","secure":true,"value":"CANARY-FOREIGN-1199"}],"origins":[{"origin":"https://www.example.net","localStorage":[{"name":"_ga","value":"GA1.1.e2e"}]},{"origin":"https://www.example.org","localStorage":[{"name":"e2e-canary-foreign-token","value":"CANARY-FOREIGN-3361"}]}]}}'
+curl -sS -i -X POST http://127.0.0.1:7021/api/v2/web/session/import -H "Content-Type: application/json" -d '{"url":"https://www.example.net/","profile":"e2e-import","user_agent":"Mozilla/5.0 Chrome/148.0.0.0 e2e-session-import-test/1.0","storage_state":{"cookies":[{"domain":".example.org","expires":-1,"httpOnly":false,"name":"e2e-canary-foreign","path":"/","sameSite":"Lax","secure":true,"value":"CANARY-FOREIGN-1199"}],"origins":[{"origin":"https://www.example.net","localStorage":[{"name":"_ga","value":"GA1.1.e2e"}]},{"origin":"https://www.example.org","localStorage":[{"name":"e2e-canary-foreign-token","value":"CANARY-FOREIGN-3361"}]}]}}'
 ```
 
 ## Expected
@@ -259,7 +259,7 @@ Expect `0`.
 
 [fixtures/session-import-mixed.json](../fixtures/session-import-mixed.json) - the full import request body:
 the `url` `https://www.example.net/`, the `profile` `e2e-import`, a fixed `user_agent`
-(`e2e-session-import-test/1.0`) so the run is deterministic, and a Playwright `storage_state` with two
+(`Mozilla/5.0 Chrome/148.0.0.0 e2e-session-import-test/1.0`, which names `Chrome/` as the import requires) so the run is deterministic, and a Playwright `storage_state` with two
 `example.net` cookies carrying canary values (`CANARY-ALPHA-7741`, `CANARY-BETA-8823`), one `example.org` cookie
 (`CANARY-FOREIGN-1199`) and an empty `origins` list. Bruno does not read this file. The request file
 `docs/api/request/AscendAI/web-hunter/testing/session-import/import-mixed.yml` carries the same body inline, so a

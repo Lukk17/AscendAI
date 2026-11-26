@@ -40,7 +40,7 @@ from src.reader.cloudflare.challenge_signals import (
     log_verdict,
     record_verdict,
 )
-from src.reader.cloudflare.cookie_manager import cookie_manager
+from src.reader.cloudflare.cookie_manager import StoredReplay, cookie_manager
 from src.reader.fingerprint import Fingerprint, get_default_fingerprint
 from src.reader.strategies.base_strategy import BaseStrategy, FetchedHtml
 from src.reader.strategies.browser_read import PageContentError, bounded_page_content
@@ -88,7 +88,7 @@ class CrawleeStrategy(BaseStrategy):
 
         return extracted or ""
 
-    async def _playwright_kwargs(self, url: str, storage_state: dict[str, Any] | None) -> Any:
+    def _playwright_kwargs(self, replay: StoredReplay) -> Any:
         """The browser options of one read, with the stored session and the user agent it was saved with."""
         fp = self.fingerprint
         browser_new_context_options: dict[str, Any] = {
@@ -99,8 +99,8 @@ class CrawleeStrategy(BaseStrategy):
             "service_workers": "block",
             "accept_downloads": False,
         }
-        if storage_state is not None:
-            browser_new_context_options["storage_state"] = storage_state
+        if replay.storage_state is not None:
+            browser_new_context_options["storage_state"] = replay.storage_state
 
         proxy = proxy_provider.for_playwright()
         if proxy is not None:
@@ -112,9 +112,8 @@ class CrawleeStrategy(BaseStrategy):
             "browser_new_context_options": browser_new_context_options,
             "use_incognito_pages": True,
         }
-        stored_agent = await cookie_manager.get_user_agent(url, self.profile, family=BrowserFamily.CHROMIUM)
-        if stored_agent:
-            browser_new_context_options["user_agent"] = stored_agent
+        if replay.user_agent:
+            browser_new_context_options["user_agent"] = replay.user_agent
             browser_new_context_options["extra_http_headers"] = {}
             playwright_kwargs["fingerprint_generator"] = None
 
@@ -125,8 +124,8 @@ class CrawleeStrategy(BaseStrategy):
         await check_fetch_uri(url, web_hunter_fetch_policy())
         result_container: dict[str, Any] = {"html": "", "status": DEFAULT_STATUS, "headers": {}}
 
-        storage_state = await cookie_manager.get_storage_state(url, self.profile)
-        playwright_kwargs = await self._playwright_kwargs(url, storage_state)
+        replay = await cookie_manager.get_replay(url, self.profile, family=BrowserFamily.CHROMIUM)
+        playwright_kwargs = self._playwright_kwargs(replay)
 
         if settings.CRAWLEE_MEMORY_MBYTES is not None:
             os.environ["CRAWLEE_MEMORY_MBYTES"] = str(settings.CRAWLEE_MEMORY_MBYTES)
@@ -182,7 +181,7 @@ class CrawleeStrategy(BaseStrategy):
         html: str = result_container.get("html", "")
         status: int = result_container.get("status", DEFAULT_STATUS)
         headers: dict[str, str] = result_container.get("headers", {})
-        stored_cookies = (storage_state or {}).get("cookies", [])
+        stored_cookies = (replay.storage_state or {}).get("cookies", [])
         cookie_names = [str(cookie.get("name", "")) for cookie in stored_cookies]
 
         verdict = await asyncio.to_thread(assess, status, html, headers, cookie_names)

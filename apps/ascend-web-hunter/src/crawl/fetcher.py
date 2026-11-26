@@ -73,8 +73,9 @@ async def conditional_probe(
         return ConditionalProbe(None, None, None)
     extra = _hop_extra(stream=True)
     try:
-        cookies = await cookie_manager.get_stored_cookies(url, profile)
-        headers = await _probe_headers(url, profile, etag, last_modified)
+        replay = await cookie_manager.get_replay(url, profile, family=BrowserFamily.CHROMIUM)
+        cookies = replay.cookies
+        headers = _probe_headers(replay.user_agent, etag, last_modified)
         async with requests.AsyncSession(impersonate="chrome120") as session:
             leave_bodies_undecoded(session)
             send_hop = make_send_hop(
@@ -100,11 +101,8 @@ async def conditional_probe(
         return ConditionalProbe(None, None, None)
 
 
-async def _probe_headers(
-    url: str, profile: str | None, etag: str | None, last_modified: str | None
-) -> dict[str, str]:
+def _probe_headers(stored_ua: str | None, etag: str | None, last_modified: str | None) -> dict[str, str]:
     headers: dict[str, str] = {}
-    stored_ua = await cookie_manager.get_user_agent(url, profile, family=BrowserFamily.CHROMIUM)
     if stored_ua is not None:
         headers["User-Agent"] = stored_ua
     if etag is not None:
@@ -128,9 +126,9 @@ async def fetch_robots_txt(url: str, profile: str | None) -> RobotsFetch:
     """
     policy = web_hunter_fetch_policy()
     first = await check_fetch_uri(url, policy)
-    cookies = await cookie_manager.get_stored_cookies(url, profile)
-    stored_ua = await cookie_manager.get_user_agent(url, profile, family=BrowserFamily.CHROMIUM)
-    headers = {"User-Agent": stored_ua or CRAWL_USER_AGENT, **NO_COMPRESSION_HEADERS}
+    replay = await cookie_manager.get_replay(url, profile, family=BrowserFamily.CHROMIUM)
+    cookies = replay.cookies
+    headers = {"User-Agent": replay.user_agent or CRAWL_USER_AGENT, **NO_COMPRESSION_HEADERS}
     extra = _hop_extra(stream=True)
     try:
         async with requests.AsyncSession(impersonate="chrome120") as session:

@@ -33,7 +33,7 @@ from src.fetch.pinned_fetch import make_send_hop
 from src.reader.browser_guard import chromium_guard_args
 from src.reader.strategies.browser_read import PageTooLargeError, bounded_page_content
 from src.reader.strategies.curl_cffi_fetcher import fetch_with_curl_cffi
-from tests.stored_cookie_values import site_cookies
+from tests.stored_cookie_values import site_cookies, site_replay
 
 _MIB: Final[int] = 1024 * 1024
 _INFLATED_SIZE: Final[int] = 256 * _MIB
@@ -182,12 +182,8 @@ def allow_the_local_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     _BombHandler.received.clear()
     with (
         patch(
-            "src.reader.cloudflare.cookie_manager.cookie_manager.get_user_agent",
-            new=AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.reader.cloudflare.cookie_manager.cookie_manager.get_stored_cookies",
-            new=AsyncMock(return_value=site_cookies({"sid": _COOKIE_VALUE}, "127.0.0.1")),
+            "src.reader.cloudflare.cookie_manager.cookie_manager.get_replay",
+            new=AsyncMock(return_value=site_replay({"sid": _COOKIE_VALUE}, "127.0.0.1")),
         ),
     ):
         yield

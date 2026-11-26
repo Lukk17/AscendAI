@@ -9,12 +9,12 @@ from ascend_python_common.uri_guard import check_fetch_uri as _real_check
 from curl_cffi import CurlOpt
 
 from src.api.exceptions import ChallengeDetectedException
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies import curl_cffi_fetcher as fetcher
 from src.reader.strategies.base_strategy import BaseStrategy, FetchedHtml
 from src.reader.web_reader import TIER_ORDER, TierName, WebReader
-from src.session.stored_cookies import StoredCookies
 from tests.reader.strategies.conftest import make_streaming
-from tests.stored_cookie_values import site_cookies
+from tests.stored_cookie_values import site_replay
 
 _PUBLIC = "93.184.216.34"
 _START_URL = "https://start.example/page"
@@ -24,8 +24,7 @@ _HTML = "<html><body>the page</body></html>"
 _CHECK = "src.reader.strategies.curl_cffi_fetcher.check_fetch_uri"
 _LIBRARY_CHECK = "ascend_python_common.uri_guard.check_fetch_uri"
 _SESSION = "src.reader.strategies.curl_cffi_fetcher.requests.AsyncSession"
-_COOKIES = "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_stored_cookies"
-_USER_AGENT = "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_user_agent"
+_REPLAY = "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_replay"
 
 
 class _FakeSession:
@@ -92,8 +91,7 @@ async def test_first_request_and_every_hop_pinned_through_curlopt_resolve() -> N
         patch(_CHECK, side_effect=_start_and_hop_check),
         patch(_LIBRARY_CHECK, side_effect=_start_and_hop_check),
         patch(_SESSION, return_value=session),
-        patch(_COOKIES, new=AsyncMock(return_value=StoredCookies())),
-        patch(_USER_AGENT, new=AsyncMock(return_value=None)),
+        patch(_REPLAY, new=AsyncMock(return_value=StoredReplay())),
     ):
         html = await fetcher.fetch_with_curl_cffi(_START_URL, lambda: "UA", "test")
 
@@ -126,8 +124,7 @@ async def test_read_redirected_to_a_login_path_raises_a_login_wall() -> None:
         patch(_CHECK, side_effect=_start_and_login_check),
         patch(_LIBRARY_CHECK, side_effect=_start_and_login_check),
         patch(_SESSION, return_value=session),
-        patch(_COOKIES, new=AsyncMock(return_value=StoredCookies())),
-        patch(_USER_AGENT, new=AsyncMock(return_value=None)),
+        patch(_REPLAY, new=AsyncMock(return_value=StoredReplay())),
         pytest.raises(ChallengeDetectedException) as raised,
     ):
         await fetcher.fetch_with_curl_cffi(_START_URL, lambda: "UA", "test")
@@ -147,8 +144,7 @@ async def test_private_redirect_hop_raises_unsafe_uri_without_request() -> None:
         patch(_CHECK, side_effect=_start_only_check),
         patch(_LIBRARY_CHECK, side_effect=_start_only_check),
         patch(_SESSION, return_value=session),
-        patch(_COOKIES, new=AsyncMock(return_value=StoredCookies())),
-        patch(_USER_AGENT, new=AsyncMock(return_value=None)),
+        patch(_REPLAY, new=AsyncMock(return_value=StoredReplay())),
         pytest.raises(UnsafeUriError),
     ):
         await fetcher.fetch_with_curl_cffi(_START_URL, lambda: "UA", "test")
@@ -171,8 +167,7 @@ async def test_redirected_read_carries_the_validators_of_the_final_answer() -> N
         patch(_CHECK, side_effect=_start_and_hop_check),
         patch(_LIBRARY_CHECK, side_effect=_start_and_hop_check),
         patch(_SESSION, return_value=session),
-        patch(_COOKIES, new=AsyncMock(return_value=StoredCookies())),
-        patch(_USER_AGENT, new=AsyncMock(return_value=None)),
+        patch(_REPLAY, new=AsyncMock(return_value=StoredReplay())),
     ):
         html = await fetcher.fetch_with_curl_cffi(_START_URL, lambda: "UA", "test")
 
@@ -217,8 +212,7 @@ async def test_read_from_a_static_tier_sends_the_first_request_once_on_a_refused
         patch(_CHECK, side_effect=_start_only_check),
         patch(_LIBRARY_CHECK, side_effect=_start_only_check),
         patch(_SESSION, return_value=session),
-        patch(_COOKIES, new=AsyncMock(return_value=StoredCookies())),
-        patch(_USER_AGENT, new=AsyncMock(return_value=None)),
+        patch(_REPLAY, new=AsyncMock(return_value=StoredReplay())),
         patch.object(WebReader, "_build_strategies", build_with_counting_browsers),
         pytest.raises(UnsafeUriError),
     ):
@@ -305,8 +299,7 @@ async def test_a_redirect_to_a_second_host_receives_no_stored_cookies() -> None:
         patch(_CHECK, side_effect=_start_and_hop_check),
         patch(_LIBRARY_CHECK, side_effect=_start_and_hop_check),
         patch(_SESSION, return_value=session),
-        patch(_COOKIES, new=AsyncMock(return_value=site_cookies({"sid": "s1"}, "start.example"))),
-        patch(_USER_AGENT, new=AsyncMock(return_value=None)),
+        patch(_REPLAY, new=AsyncMock(return_value=site_replay({"sid": "s1"}, "start.example"))),
     ):
         await fetcher.fetch_with_curl_cffi(_START_URL, lambda: "UA", "test")
 

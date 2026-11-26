@@ -25,9 +25,10 @@ from src.crawl.robots import (
     robots_url,
     sitemap_locations,
 )
+from src.reader.browser_guard import BrowserFamily
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.session.profile import MAX_URL_LENGTH
 from src.session.profile_pattern import is_valid_profile
-from src.session.stored_cookies import StoredCookies
 
 ROBOTS = """User-agent: *
 Disallow: /private/
@@ -700,8 +701,7 @@ def sitemap_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     from src.reader.cloudflare.cookie_manager import cookie_manager
 
     monkeypatch.setattr(settings, "ALLOWED_PRIVATE_HOSTS", ("127.0.0.1",))
-    monkeypatch.setattr(cookie_manager, "get_stored_cookies", AsyncMock(return_value=StoredCookies()))
-    monkeypatch.setattr(cookie_manager, "get_user_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(cookie_manager, "get_replay", AsyncMock(return_value=StoredReplay()))
     server = ThreadingHTTPServer(("127.0.0.1", 0), _SitemapHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -796,8 +796,7 @@ def robots_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_RobotsServer]:
     from src.reader.cloudflare.cookie_manager import cookie_manager
 
     monkeypatch.setattr(settings, "ALLOWED_PRIVATE_HOSTS", ("127.0.0.1",))
-    monkeypatch.setattr(cookie_manager, "get_stored_cookies", AsyncMock(return_value=StoredCookies()))
-    monkeypatch.setattr(cookie_manager, "get_user_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(cookie_manager, "get_replay", AsyncMock(return_value=StoredReplay()))
     server = _RobotsServer(("127.0.0.1", 0), _RobotsHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -847,8 +846,7 @@ async def test_robots_store_disallows_an_origin_whose_robots_txt_refuses_the_con
     from src.reader.cloudflare.cookie_manager import cookie_manager
 
     monkeypatch.setattr(settings, "ALLOWED_PRIVATE_HOSTS", ("127.0.0.1",))
-    monkeypatch.setattr(cookie_manager, "get_stored_cookies", AsyncMock(return_value=StoredCookies()))
-    monkeypatch.setattr(cookie_manager, "get_user_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(cookie_manager, "get_replay", AsyncMock(return_value=StoredReplay()))
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -1900,12 +1898,14 @@ async def test_the_no_session_profile_finds_no_cookies_even_where_the_default_pr
     monkeypatch.setattr(cookie_manager, "_load_record", load_record)
 
     # when
-    cookies = await cookie_manager.get_stored_cookies(
-        "https://other.example.org/foreign.xml", robots_module._NO_SESSION_PROFILE
+    replay = await cookie_manager.get_replay(
+        "https://other.example.org/foreign.xml",
+        robots_module._NO_SESSION_PROFILE,
+        family=BrowserFamily.CHROMIUM,
     )
 
     # then the reserved name matches no profile a session can be stored under
-    assert cookies == StoredCookies()
+    assert replay == StoredReplay()
     assert not is_valid_profile(robots_module._NO_SESSION_PROFILE)
 
 

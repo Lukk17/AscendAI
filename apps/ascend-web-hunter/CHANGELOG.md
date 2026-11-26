@@ -240,6 +240,24 @@ after the last of them. The later three add their own lines.
   an explicit null in `keyPath`, `keyPathArray`, `keyEncoded` or `valueEncoded`, which Playwright cannot restore.
 - `POST /api/v2/web/session/import` refuses an unknown field of an origin or a localStorage item, so a misspelt
   `indexedDb` answers `validation` instead of being dropped.
+- A stored user agent can no longer add header lines to a replayed request. A user agent is stored and sent only
+  when it is printable ASCII of 1 to 512 characters with no space at either end. A browser capture whose agent breaks
+  this is saved without an agent, and an agent saved before 0.0.16 that breaks it is never sent.
+  `POST /api/v2/web/session/import` refuses such an agent, and one that names neither `Chrome/` nor `Firefox/`,
+  with `validation`. ADR-022 D7 records it.
+- A page that clears a wall can no longer choose the user agent stored with the clearance. A browser tier stores the
+  agent it set on its context and reads the agent of the page only when it set none.
+- `POST /api/v2/web/session/import` refuses with `validation` an IndexedDB that Playwright cannot restore, which
+  made every later browser read fail: an origin that is not `scheme://host[:port]` with scheme http or https, a
+  `version` above 9007199254740991, repeated database, store or index names, a key the store's key path forbids or
+  a missing one it needs, a value that lacks the key its store's key path names, two records of one key, a key that is not a number, a string or an array of those, an
+  invalid key path, and an encoded key or value outside Playwright's own format.
+- The live IndexedDB read of a NoVNC login window has one budget of 1048576 characters over all databases of an
+  origin, reads at most 64 databases of at most 64 stores, skips names above 256 characters, and no longer reads an
+  origin again while its last read still runs in the page, so a page with many or huge databases cannot make the
+  answer grow or the reads pile up.
+- The cookies and the user agent of one replay come from one load of the stored record and one browser family, so a
+  record that changed between two loads, or a clearance of the other family, can no longer mix them.
 
 ## [0.0.15] - <release date>
 

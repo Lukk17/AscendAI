@@ -10,8 +10,8 @@ from curl_cffi import CurlOpt
 from src.config.config import settings
 from src.crawl.fetcher import ConditionalProbe, RobotsFetch, conditional_probe, fetch_robots_txt
 from src.reader.browser_guard import BrowserFamily
-from src.session.stored_cookies import StoredCookies
-from tests.stored_cookie_values import site_cookies
+from src.reader.cloudflare.cookie_manager import StoredReplay
+from tests.stored_cookie_values import site_replay
 
 
 def _target(url: str = "https://example.com/page") -> FetchTarget:
@@ -21,8 +21,7 @@ def _target(url: str = "https://example.com/page") -> FetchTarget:
 @pytest.fixture(autouse=True)
 def stored_session() -> Any:
     sessions = MagicMock()
-    sessions.get_stored_cookies = AsyncMock(return_value=StoredCookies())
-    sessions.get_user_agent = AsyncMock(return_value=None)
+    sessions.get_replay = AsyncMock(return_value=StoredReplay())
     with patch("src.crawl.fetcher.cookie_manager", sessions):
         yield sessions
 
@@ -227,8 +226,7 @@ async def test_probe_uses_the_shared_fetch_policy(monkeypatch: pytest.MonkeyPatc
 
 async def test_probe_sends_the_stored_cookies_and_user_agent_of_the_profile(stored_session: Any) -> None:
     # given a stored session of the profile with cookies and a user agent
-    stored_session.get_stored_cookies.return_value = site_cookies({"sid": "s1"})
-    stored_session.get_user_agent.return_value = "StoredAgent/1"
+    stored_session.get_replay.return_value = site_replay({"sid": "s1"}, user_agent="StoredAgent/1")
     session = _FakeSession(_response(304, {"etag": '"v1"'}))
 
     # when
@@ -240,8 +238,7 @@ async def test_probe_sends_the_stored_cookies_and_user_agent_of_the_profile(stor
 
     # then the probe carries the same session the read tiers send for that profile
     assert probe.status == 304
-    stored_session.get_stored_cookies.assert_awaited_once_with("https://example.com/page", "alice")
-    stored_session.get_user_agent.assert_awaited_once_with(
+    stored_session.get_replay.assert_awaited_once_with(
         "https://example.com/page", "alice", family=BrowserFamily.CHROMIUM
     )
     assert session.sent_kwargs["cookies"] == {"sid": "s1"}
@@ -260,14 +257,16 @@ async def test_probe_without_a_stored_session_sends_no_cookies_and_no_user_agent
         await conditional_probe("https://example.com/page")
 
     # then the default profile was looked up and nothing extra is sent
-    stored_session.get_stored_cookies.assert_awaited_once_with("https://example.com/page", None)
+    stored_session.get_replay.assert_awaited_once_with(
+        "https://example.com/page", None, family=BrowserFamily.CHROMIUM
+    )
     assert session.sent_kwargs["cookies"] == {}
     assert session.sent_headers == {}
 
 
 async def test_probe_session_lookup_failure_answers_none(stored_session: Any) -> None:
     # given a session store that fails
-    stored_session.get_stored_cookies.side_effect = RuntimeError("store down")
+    stored_session.get_replay.side_effect = RuntimeError("store down")
 
     # when
     with patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())):
@@ -371,7 +370,7 @@ def _robots_response(
 
 async def test_robots_fetch_answers_status_and_body_with_the_crawl_user_agent(stored_session: Any) -> None:
     # given a stored session with cookies and no stored user agent
-    stored_session.get_stored_cookies.return_value = site_cookies({"sid": "s1"})
+    stored_session.get_replay.return_value = site_replay({"sid": "s1"})
     session = _FakeSession(_robots_response(200, "User-agent: *\nDisallow: /x\n"))
 
     # when
@@ -383,7 +382,9 @@ async def test_robots_fetch_answers_status_and_body_with_the_crawl_user_agent(st
 
     # then the whole body comes back unstreamed with the status, cookies and the crawl user agent
     assert answer == RobotsFetch(200, "User-agent: *\nDisallow: /x\n")
-    stored_session.get_stored_cookies.assert_awaited_once_with("https://example.com/robots.txt", None)
+    stored_session.get_replay.assert_awaited_once_with(
+        "https://example.com/robots.txt", None, family=BrowserFamily.CHROMIUM
+    )
     assert session.sent_kwargs["cookies"] == {"sid": "s1"}
     assert session.sent_kwargs["stream"] is True
     assert session.sent_headers == {"User-Agent": "ascend-web-hunter-crawl", "Accept-Encoding": "identity"}
@@ -391,7 +392,7 @@ async def test_robots_fetch_answers_status_and_body_with_the_crawl_user_agent(st
 
 async def test_robots_fetch_sends_the_stored_user_agent(stored_session: Any) -> None:
     # given a stored user agent for the origin
-    stored_session.get_user_agent.return_value = "StoredAgent/1"
+    stored_session.get_replay.return_value = StoredReplay(user_agent="StoredAgent/1")
     session = _FakeSession(_robots_response(404))
 
     # when
@@ -549,8 +550,9 @@ async def test_robots_fetch_keeps_a_body_of_exactly_the_cap(monkeypatch: pytest.
 
 async def test_robots_fetch_sends_the_cookies_and_user_agent_of_the_job_profile(stored_session: Any) -> None:
     # given two profiles with their own stored sessions
-    stored_session.get_stored_cookies.side_effect = lambda url, profile: site_cookies({"sid": f"s-{profile}"})
-    stored_session.get_user_agent.side_effect = lambda url, profile, *, family: f"Agent-{profile}-{family}"
+    stored_session.get_replay.side_effect = lambda url, profile, *, family: site_replay(
+        {"sid": f"s-{profile}"}, user_agent=f"Agent-{profile}-{family}"
+    )
     sessions = [_FakeSession(_robots_response(200)), _FakeSession(_robots_response(200))]
 
     # when
@@ -773,7 +775,7 @@ async def test_a_redirect_to_a_second_host_receives_no_stored_cookies(
     fetcher_name: str, stored_session: Any
 ) -> None:
     # given stored login cookies and a redirect to another registrable domain
-    stored_session.get_stored_cookies.return_value = site_cookies({"sid": "s1"})
+    stored_session.get_replay.return_value = site_replay({"sid": "s1"})
     session = _FakeSession(
         _robots_response(302, headers={"location": "https://93.184.216.34/next"}), _robots_response(200)
     )

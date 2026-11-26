@@ -6,6 +6,7 @@ import pytest
 from httpx import AsyncClient
 
 from src.config.config import settings
+from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT
 from src.session.session_manager import SessionManager
 from tests.stored_cookie_values import cookie_values
@@ -48,6 +49,8 @@ _STORAGE = {
 }
 
 _TRACE_RE = re.compile(r"[0-9a-f]{32}")
+_IMPORT_AGENT = "Mozilla/5.0 (X11; Linux x86_64) Chrome/148.0.0.0 import-test/1.0"
+_DATE = "2026-01-01T00:00:00.000Z"
 
 
 def _payload(**overrides: Any) -> dict[str, Any]:
@@ -55,7 +58,7 @@ def _payload(**overrides: Any) -> dict[str, Any]:
         "url": _URL,
         "profile": "e2e",
         "storage_state": _STORAGE,
-        "user_agent": "import-test/1.0",
+        "user_agent": _IMPORT_AGENT,
     }
     base.update(overrides)
 
@@ -531,7 +534,6 @@ async def test_import_drops_local_storage_of_other_sites(client: AsyncClient) ->
         {"origin": "https://example.net:8443", "localStorage": [{"name": "token", "value": "keep-2"}]},
         {"origin": "https://example.org", "localStorage": [{"name": "token", "value": "drop-1"}]},
         {"origin": "https://notexample.net", "localStorage": [{"name": "token", "value": "drop-2"}]},
-        {"origin": "not a url", "localStorage": [{"name": "token", "value": "drop-3"}]},
     ]
     payload = _payload(storage_state={"cookies": _STORAGE["cookies"], "origins": origins})
 
@@ -571,7 +573,9 @@ async def test_import_replaces_a_stored_login(client: AsyncClient) -> None:
 
     # then
     assert resp.status_code == 200
-    flat = cookie_values(await cookie_manager.get_stored_cookies(_URL, "e2e"))
+    flat = cookie_values(
+        (await cookie_manager.get_replay(_URL, "e2e", family=BrowserFamily.CHROMIUM)).cookies
+    )
     assert flat == {"sessionid": "canary-auth-1", "cf_clearance": "canary-waf-1"}
 
 
@@ -707,9 +711,24 @@ def _firebase_origin(address: str) -> dict[str, Any]:
                     },
                     {
                         "name": "blobs",
-                        "autoIncrement": True,
+                        "autoIncrement": False,
+                        "records": [
+                            {"keyEncoded": {"d": _DATE}, "valueEncoded": {"a": [1, {"d": _DATE}], "id": 1}},
+                            {"key": ["k", 2], "value": "text"},
+                        ],
+                        "indexes": [],
+                    },
+                    {
+                        "name": "pairs",
+                        "autoIncrement": False,
                         "keyPathArray": ["a", "b"],
-                        "records": [{"keyEncoded": {"d": 1}, "valueEncoded": {"v": [1, 2]}}],
+                        "records": [{"value": {"a": 1, "b": "x"}}, {"value": {"a": 1, "b": "y"}}],
+                        "indexes": [{"name": "by_b", "keyPath": "b", "multiEntry": False, "unique": False}],
+                    },
+                    {
+                        "name": "counters",
+                        "autoIncrement": True,
+                        "records": [{"key": 1, "value": 5}],
                         "indexes": [],
                     },
                 ],
@@ -819,16 +838,16 @@ async def test_import_refuses_an_indexed_db_version_below_one(client: AsyncClien
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "record",
-    [{"key": "k"}, {}],
-    ids=["falsy-value", "falsy-key-and-value"],
+    ("store", "record"),
+    [(1, {"key": "k"}), (3, {})],
+    ids=["falsy-value", "falsy-key-and-value-in-an-auto-increment-store"],
 )
 async def test_import_accepts_a_record_playwright_wrote_for_a_falsy_value(
-    client: AsyncClient, record: dict[str, Any]
+    client: AsyncClient, store: int, record: dict[str, Any]
 ) -> None:
     # given a record the way Playwright's own capture writes a value such as 0, false or an empty string
     origin = _firebase_origin("https://www.example.net")
-    origin["indexedDB"][0]["stores"][1]["records"] = [record]
+    origin["indexedDB"][0]["stores"][store]["records"] = [record]
 
     # when
     with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):
@@ -869,7 +888,7 @@ async def test_import_refuses_an_explicit_null_key_path(client: AsyncClient, pla
 async def test_import_refuses_an_explicit_null_encoded_field(client: AsyncClient, field: str) -> None:
     # given
     origin = _firebase_origin("https://www.example.net")
-    origin["indexedDB"][0]["stores"][1]["records"] = [{"keyEncoded": {"d": 1}, "value": "v", field: None}]
+    origin["indexedDB"][0]["stores"][1]["records"] = [{"keyEncoded": {"d": _DATE}, "value": "v", field: None}]
 
     # when
     resp, mock_save = await _import_origin(client, origin)
@@ -904,3 +923,381 @@ async def test_import_refuses_a_local_storage_item_with_an_unknown_field(client:
 
     # then
     _assert_refused_at(resp, mock_save, "expires")
+
+
+_STORED_LOGIN = {
+    "cookies": [{"name": "old_login", "value": "OLD", "domain": ".example.net", "path": "/"}],
+    "origins": [],
+}
+
+
+async def _stored_record() -> dict[str, Any] | None:
+    from src.reader.cloudflare.cookie_manager import cookie_manager
+
+    return await cookie_manager._load_record("example.net", "e2e")
+
+
+async def _refused_import_keeps_the_stored_record(
+    client: AsyncClient, payload: dict[str, Any], field: str
+) -> None:
+    from src.reader.cloudflare.cookie_manager import cookie_manager
+
+    await cookie_manager.save_storage_state(_URL, _STORED_LOGIN, _IMPORT_AGENT, "e2e", PRODUCED_BY_IMPORT)
+    before = await _stored_record()
+
+    with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0) as mock_purge:
+        resp = await client.post("/api/v2/web/session/import", json=payload)
+
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "validation"
+    assert any(field in error["field"] for error in resp.json()["errors"])
+    assert await _stored_record() == before
+    mock_purge.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "agent",
+    [
+        "Mozilla/5.0 Chrome/148.0.0.0\r\nX-Injected: 1",
+        "Mozilla/5.0 Chrome/148.0.0.0\n",
+        "     ",
+        "Mozilla/5.0 Chrome/148.0.0.0 " + "x" * 512,
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 Version/17.5 Safari/605.1.15",
+    ],
+    ids=["line-break-inside", "line-feed-at-the-end", "only-spaces", "over-512-characters", "safari"],
+)
+async def test_import_refuses_a_user_agent_that_is_no_chrome_or_firefox_header_line(
+    client: AsyncClient, agent: str
+) -> None:
+    # when / then
+    await _refused_import_keeps_the_stored_record(client, _payload(user_agent=agent), "user_agent")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "agent",
+    [
+        "Mozilla/5.0 (X11; Linux x86_64; rv:135.0) Gecko/20100101 Firefox/135.0",
+        "Chrome/" + "x" * (512 - len("Chrome/")),
+    ],
+    ids=["firefox", "chrome-of-exactly-512-characters"],
+)
+async def test_import_stores_a_chrome_or_firefox_user_agent(client: AsyncClient, agent: str) -> None:
+    # when
+    with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):
+        resp = await client.post("/api/v2/web/session/import", json=_payload(user_agent=agent))
+
+    # then
+    assert resp.status_code == 200
+    record = await _stored_record()
+    assert record is not None
+    assert record["auth"]["user_agent"] == agent
+
+
+def _origin_of(address: str) -> dict[str, Any]:
+    origin = _firebase_origin("https://www.example.net")
+    origin["origin"] = address
+
+    return origin
+
+
+def _with_database(change: Any) -> dict[str, Any]:
+    origin = _firebase_origin("https://www.example.net")
+    change(origin["indexedDB"][0])
+
+    return origin
+
+
+def _with_store(index: int, change: Any) -> dict[str, Any]:
+    return _with_database(lambda database: change(database["stores"][index]))
+
+
+def _with_records(index: int, records: list[dict[str, Any]]) -> dict[str, Any]:
+    return _with_store(index, lambda store: store.update(records=records))
+
+
+def _multi_entry_over_a_key_path_array(store: dict[str, Any]) -> None:
+    store["indexes"][0] = {
+        "name": "by_pair",
+        "keyPathArray": ["uid", "n"],
+        "multiEntry": True,
+        "unique": False,
+    }
+
+
+_UNRESTORABLE: list[Any] = [
+    pytest.param(_origin_of("https://www.example.net/account"), "origin", id="origin-with-a-path"),
+    pytest.param(_origin_of("https://www.example.net/"), "origin", id="origin-with-a-slash"),
+    pytest.param(_origin_of("https://user@www.example.net"), "origin", id="origin-with-a-user"),
+    pytest.param(_origin_of("https://www.example.net?next=1"), "origin", id="origin-with-a-query"),
+    pytest.param(_origin_of("https://www.example.net#top"), "origin", id="origin-with-a-fragment"),
+    pytest.param(_origin_of("ftp://www.example.net"), "origin", id="origin-not-http"),
+    pytest.param(_origin_of("not a url"), "origin", id="origin-not-an-address"),
+    pytest.param(_origin_of("https://www.example.net:99999"), "origin", id="origin-with-a-bad-port"),
+    pytest.param(
+        _with_database(lambda database: database.update(version=9_007_199_254_740_992)),
+        "version",
+        id="version-above-9007199254740991",
+    ),
+    pytest.param(
+        _with_store(0, lambda store: store.update(name="pairs")), "stores", id="duplicate-store-names"
+    ),
+    pytest.param(
+        _with_store(0, lambda store: store["indexes"].append(dict(store["indexes"][0]))),
+        "indexes",
+        id="duplicate-index-names",
+    ),
+    pytest.param(
+        _with_records(0, [{"key": "k", "value": {"fbase_key": "a"}}]), "records", id="key-in-a-key-path-store"
+    ),
+    pytest.param(
+        _with_records(2, [{"keyEncoded": {"d": _DATE}, "value": {"a": 1, "b": "x"}}]),
+        "records",
+        id="encoded-key-in-a-key-path-array-store",
+    ),
+    pytest.param(
+        _with_records(1, [{"value": "no key"}]),
+        "records",
+        id="no-key-in-an-out-of-line-store-without-auto-increment",
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "value": 1}, {"key": "k", "value": 2}]), "records", id="duplicate-keys"
+    ),
+    pytest.param(
+        _with_records(1, [{"key": 1, "value": 1}, {"key": 1.0, "value": 2}]),
+        "records",
+        id="duplicate-numeric-keys",
+    ),
+    pytest.param(
+        _with_records(
+            1, [{"keyEncoded": {"d": _DATE}, "value": 1}, {"keyEncoded": {"d": _DATE}, "value": 2}]
+        ),
+        "records",
+        id="duplicate-encoded-keys",
+    ),
+    pytest.param(
+        _with_records(0, [{"value": {"fbase_key": "a"}}, {"value": {"fbase_key": "a"}}]),
+        "records",
+        id="duplicate-in-line-keys",
+    ),
+    pytest.param(
+        _with_records(2, [{"value": {"a": 1, "b": "x"}}, {"value": {"a": 1, "b": "x"}}]),
+        "records",
+        id="duplicate-key-path-array-keys",
+    ),
+    pytest.param(_with_records(1, [{"key": True, "value": 1}]), "key", id="boolean-key"),
+    pytest.param(_with_records(1, [{"key": {"k": 1}, "value": 1}]), "key", id="object-key"),
+    pytest.param(
+        _with_records(1, [{"key": ["k", False], "value": 1}]), "key", id="array-key-holding-a-boolean"
+    ),
+    pytest.param(
+        _with_records(1, [{"keyEncoded": {"v": "null"}, "value": 1}]), "keyEncoded", id="null-encoded-key"
+    ),
+    pytest.param(
+        _with_records(1, [{"keyEncoded": {"o": [], "id": 1}, "value": 1}]),
+        "keyEncoded",
+        id="object-encoded-key",
+    ),
+    pytest.param(
+        _with_records(1, [{"keyEncoded": {"d": "not a date"}, "value": 1}]),
+        "keyEncoded",
+        id="bad-date-encoded-key",
+    ),
+    pytest.param(
+        _with_store(0, lambda store: store.update(keyPath="a..b")), "keyPath", id="key-path-empty-step"
+    ),
+    pytest.param(
+        _with_store(0, lambda store: store.update(keyPath="1a")), "keyPath", id="key-path-digit-first"
+    ),
+    pytest.param(
+        _with_store(0, lambda store: store.update(keyPath="a b")), "keyPath", id="key-path-with-a-space"
+    ),
+    pytest.param(
+        _with_store(2, lambda store: store.update(keyPathArray=[])), "keyPathArray", id="empty-key-path-array"
+    ),
+    pytest.param(
+        _with_store(2, lambda store: store.update(keyPathArray=["a", "b-c"])),
+        "keyPathArray",
+        id="bad-key-path-in-an-array",
+    ),
+    pytest.param(
+        _with_store(0, lambda store: store["indexes"][0].update(keyPath="u-id")),
+        "keyPath",
+        id="bad-index-key-path",
+    ),
+    pytest.param(
+        _with_store(0, _multi_entry_over_a_key_path_array),
+        "indexes",
+        id="multi-entry-index-with-a-key-path-array",
+    ),
+    pytest.param(
+        _with_store(2, lambda store: store.update(autoIncrement=True)),
+        "keyPathArray",
+        id="auto-increment-with-a-key-path-array",
+    ),
+    pytest.param(
+        _with_store(0, lambda store: store.update(keyPath="", autoIncrement=True, records=[])),
+        "keyPath",
+        id="auto-increment-with-an-empty-key-path",
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"x": 1}}]), "valueEncoded", id="unknown-tag"
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"v": "never"}}]), "valueEncoded", id="unknown-special"
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"d": 1}}]), "valueEncoded", id="date-not-a-string"
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"h": 0}}]), "valueEncoded", id="handle-reference"
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"o": [{"k": 1, "v": 2}], "id": 1}}]),
+        "valueEncoded",
+        id="object-entry-with-a-number-name",
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"a": [None], "id": 1}}]),
+        "valueEncoded",
+        id="raw-null-item",
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"ta": {"b": "!!", "k": "ui8"}}}]),
+        "valueEncoded",
+        id="typed-array-not-base64",
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"ta": {"b": "AA==", "k": "f16"}}}]),
+        "valueEncoded",
+        id="typed-array-of-an-unknown-kind",
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"bi": "12a"}}]),
+        "valueEncoded",
+        id="big-integer-not-digits",
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"r": {"p": "a", "f": "gg"}}}]),
+        "valueEncoded",
+        id="regular-expression-with-repeated-flags",
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"d": _DATE, "u": "https://a"}}]),
+        "valueEncoded",
+        id="two-tags",
+    ),
+    pytest.param(_origin_of("https://www.example.net\\"), "origin", id="origin-with-a-backslash"),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"ta": {"b": 1, "k": "ui8"}}}]),
+        "valueEncoded",
+        id="typed-array-of-a-number",
+    ),
+    pytest.param(
+        _with_records(1, [{"key": "k", "valueEncoded": {"r": {"p": 1, "f": "g"}}}]),
+        "valueEncoded",
+        id="regular-expression-pattern-not-a-string",
+    ),
+    pytest.param(
+        _with_records(1, [{"keyEncoded": {"x": 1}, "value": "v"}]),
+        "keyEncoded",
+        id="encoded-key-of-an-unknown-tag",
+    ),
+    pytest.param(
+        _with_records(1, [{"keyEncoded": {"a": [{"o": [], "id": 2}], "id": 1}, "value": "v"}]),
+        "keyEncoded",
+        id="encoded-array-key-holding-an-object",
+    ),
+    pytest.param(
+        _with_records(0, [{"value": {"other": "a"}}]), "records", id="in-line-value-without-its-key"
+    ),
+    pytest.param(
+        _with_records(0, [{"value": {"fbase_key": True}}]), "records", id="in-line-value-with-a-boolean-key"
+    ),
+    pytest.param(
+        _with_records(2, [{"value": {"a": 1}}]), "records", id="key-path-array-value-missing-a-part"
+    ),
+    pytest.param(_with_records(0, [{}]), "records", id="in-line-record-without-a-value"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("origin", "field"), _UNRESTORABLE)
+async def test_import_refuses_an_indexed_db_playwright_cannot_restore(
+    client: AsyncClient, origin: dict[str, Any], field: str
+) -> None:
+    # given
+    payload = _payload(storage_state={"cookies": _STORAGE["cookies"], "origins": [origin]})
+
+    # when / then
+    await _refused_import_keeps_the_stored_record(client, payload, field)
+
+
+@pytest.mark.asyncio
+async def test_import_refuses_two_databases_of_one_name_in_an_origin(client: AsyncClient) -> None:
+    # given
+    origin = _firebase_origin("https://www.example.net")
+    origin["indexedDB"].append(dict(origin["indexedDB"][0]))
+    payload = _payload(storage_state={"cookies": _STORAGE["cookies"], "origins": [origin]})
+
+    # when / then
+    await _refused_import_keeps_the_stored_record(client, payload, "indexedDB")
+
+
+_PLAYWRIGHT_WRITES: list[Any] = [
+    pytest.param({"keyEncoded": {"d": _DATE}, "value": "v"}, id="date-key"),
+    pytest.param({"keyEncoded": {"ta": {"b": "AAE=", "k": "ui8"}}, "value": "v"}, id="binary-key"),
+    pytest.param({"keyEncoded": {"a": [{"d": _DATE}, 1], "id": 1}, "value": "v"}, id="array-key-with-a-date"),
+    pytest.param({"keyEncoded": {"v": "Infinity"}, "value": "v"}, id="infinite-key"),
+    pytest.param({"key": "k", "valueEncoded": {"v": "undefined"}}, id="undefined-value"),
+    pytest.param({"key": "k", "valueEncoded": {"bi": "-12"}}, id="big-integer-value"),
+    pytest.param({"key": "k", "valueEncoded": {"u": "https://www.example.net/a"}}, id="address-value"),
+    pytest.param(
+        {"key": "k", "valueEncoded": {"r": {"p": "^a+$", "f": "gi"}}}, id="regular-expression-value"
+    ),
+    pytest.param(
+        {"key": "k", "valueEncoded": {"e": {"n": "Error", "m": "m", "s": "Error: m"}}}, id="error-value"
+    ),
+    pytest.param({"key": "k", "valueEncoded": {"ab": {"b": "AAE="}}}, id="buffer-value"),
+    pytest.param(
+        {"key": "k", "valueEncoded": {"o": [{"k": "self", "v": {"ref": 1}}, {"k": "s", "v": "x"}], "id": 1}},
+        id="object-value-that-refers-to-itself-and-holds-a-string",
+    ),
+    pytest.param({"key": [1, "a", [2]], "value": {"nested": [1, None]}}, id="array-key-and-plain-value"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("record", _PLAYWRIGHT_WRITES)
+async def test_import_accepts_every_record_shape_playwright_writes(
+    client: AsyncClient, record: dict[str, Any]
+) -> None:
+    # given
+    origin = _with_records(1, [record])
+
+    # when
+    with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):
+        resp, mock_save = await _import_origin(client, origin)
+
+    # then
+    assert resp.status_code == 200
+    assert mock_save.call_args.args[1]["origins"] == [origin]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "address",
+    ["https://www.example.net", "http://www.example.net:8080", "https://WWW.example.net:443"],
+    ids=["https", "http-with-a-port", "upper-case-host-with-the-default-port"],
+)
+async def test_import_accepts_an_origin_of_scheme_host_and_port(client: AsyncClient, address: str) -> None:
+    # given
+    origin = _origin_of(address)
+
+    # when
+    with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):
+        resp, _ = await _import_origin(client, origin)
+
+    # then
+    assert resp.status_code == 200

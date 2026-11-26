@@ -18,6 +18,7 @@ from crawlee.statistics import FinalStatistics
 from crawlee.storages import RequestQueue
 
 from src.api.exceptions import ExtractionFailedError
+from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.strategies.crawlee_strategy import CrawleeStrategy
 from tests.reader.crawlee_test_support import final_statistics
 
@@ -42,8 +43,8 @@ def _hermetic() -> Iterator[None]:
     """Keep the tier away from Redis, the DNS lookup and the login-wall check."""
     with (
         patch(
-            "src.reader.strategies.crawlee_strategy.cookie_manager.get_storage_state",
-            new=AsyncMock(return_value=None),
+            "src.reader.strategies.crawlee_strategy.cookie_manager.get_replay",
+            new=AsyncMock(return_value=StoredReplay()),
         ),
         patch("src.reader.strategies.crawlee_strategy.check_fetch_uri", new=AsyncMock()),
         patch(

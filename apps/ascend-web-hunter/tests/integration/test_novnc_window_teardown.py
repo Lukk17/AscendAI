@@ -25,7 +25,7 @@ from playwright.async_api import Page, async_playwright
 
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily, browser_tunnel, chromium_guard_args, install_browser_guard
-from src.reader.cloudflare.cookie_manager import cookie_manager
+from src.reader.cloudflare.cookie_manager import StoredReplay, cookie_manager
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for, novnc_flow_registry
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies import novnc_strategy
@@ -197,7 +197,7 @@ async def _wait_for(event: threading.Event) -> None:
 def _isolate_monitor(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(novnc_flow_registry, "_redis", _NetworkRedis())
     monkeypatch.setattr(novnc_strategy, "async_playwright", _headless_playwright)
-    monkeypatch.setattr(cookie_manager, "get_storage_state", AsyncMock(return_value=None))
+    monkeypatch.setattr(cookie_manager, "get_replay", AsyncMock(return_value=StoredReplay()))
     monkeypatch.setattr(cookie_manager, "has_valid_login", AsyncMock(return_value=False))
 
 
