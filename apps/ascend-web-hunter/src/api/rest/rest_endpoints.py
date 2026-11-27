@@ -23,6 +23,7 @@ from src.api.exceptions import (
     NoCookiesForDomainError,
 )
 from src.config.config import settings
+from src.fetch.pinned_fetch import browser_url
 from src.reader.browser_guard import web_hunter_fetch_policy
 from src.reader.cache_purge import publish_purge
 from src.reader.cloudflare.cookie_manager import (
@@ -586,7 +587,7 @@ async def read_url_v2(request: ReadRequest) -> dict[str, Any]:
     Recommended endpoint: protects complex URL parameters (& or ?continue=) from
     being hijacked by the HTTP router.
     """
-    url_str = str(request.url)
+    url_str = browser_url(str(request.url))
     await check_fetch_uri(url_str, web_hunter_fetch_policy())
     if request.include_links and request.output_format != "text":
         raise FormatCombinationError(request.output_format)
@@ -625,7 +626,7 @@ async def establish_session(request: SessionEstablishRequest) -> dict[str, Any]:
     Returns 409 with code `novnc_busy` when every window slot of this
     container is in use.
     """
-    url_str = str(request.url)
+    url_str = browser_url(str(request.url))
     await check_fetch_uri(url_str, web_hunter_fetch_policy())
 
     established = await session_manager.establish(url_str, request.profile)
@@ -659,7 +660,7 @@ async def clear_session(request: SessionClearRequest) -> dict[str, Any]:
 
     Idempotent: always returns 200, whether or not a session existed.
     """
-    url_str = str(request.url)
+    url_str = browser_url(str(request.url))
     await check_fetch_uri(url_str, web_hunter_fetch_policy())
 
     existed = await session_manager.clear(url_str, request.profile)

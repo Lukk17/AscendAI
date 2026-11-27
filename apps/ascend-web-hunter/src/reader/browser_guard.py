@@ -53,6 +53,7 @@ from playwright.async_api import BrowserContext, Frame, Page, Request, Response,
 from playwright.async_api import Error as PlaywrightError
 
 from src.config.config import settings
+from src.fetch.pinned_fetch import browser_url
 from src.observability.safe_address import address_without_query, exception_text_without_queries
 from src.reader.pinned_tunnel import TUNNEL_HOST, TUNNEL_REFUSAL_STATUS, PinnedTunnel
 from src.validator.url_validator import URLValidator
@@ -177,7 +178,7 @@ async def handle_guarded_route(
         return
 
     try:
-        await check_fetch_uri(request_url, web_hunter_fetch_policy())
+        await check_fetch_uri(browser_url(request_url), web_hunter_fetch_policy())
     except UnsafeUriError as exc:
         logger.warning("browser_guard: refusing %s: %s", address_without_query(request_url), exc)
         await route.abort(_BLOCKED_BY_CLIENT)

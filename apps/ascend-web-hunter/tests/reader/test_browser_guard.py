@@ -173,6 +173,40 @@ async def test_allowed_request_is_continued_so_the_browser_makes_its_own_connect
     assert check.await_args.args[0] == "https://example.com/page"
 
 
+@pytest.mark.parametrize(
+    ("url", "judged"),
+    [
+        pytest.param("https://fa\u00df.de/page", "https://xn--fa-hia.de/page", id="a-unicode-name"),
+        pytest.param("http://0x7f.1/page", "http://127.0.0.1/page", id="an-address-written-in-hex"),
+    ],
+)
+async def test_a_request_is_judged_in_the_form_a_browser_reaches(url: str, judged: str) -> None:
+    # given
+    route = _make_route(url)
+
+    # when
+    with _checked(_passing_check()) as check:
+        await _route(route)
+
+    # then
+    assert check.await_args is not None
+    assert check.await_args.args[0] == judged
+
+
+async def test_a_request_to_a_unicode_name_no_browser_reaches_is_aborted_without_a_check() -> None:
+    # given
+    route = _make_route("https://\u0378.com/page")
+
+    # when
+    with _checked(_passing_check()) as check:
+        await _route(route)
+
+    # then
+    route.abort.assert_awaited_once_with("blockedbyclient")
+    route.continue_.assert_not_awaited()
+    check.assert_not_awaited()
+
+
 async def test_private_url_is_aborted_and_never_continued() -> None:
     # given
     route = _make_route("http://169.254.169.254/latest/meta-data")

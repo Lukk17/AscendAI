@@ -27,6 +27,7 @@ from src.download.errors import DownloadSessionExpiredError
 from src.download.families import FileFamily
 from src.download.models import DownloadRequest
 from src.download.service import download_service
+from src.fetch.pinned_fetch import browser_url
 from src.observability.metrics import HUMAN_INTERVENTION_TOTAL, NOVNC_FLOW_BUSY_TOTAL
 from src.reader.browser_guard import web_hunter_fetch_policy
 from src.reader.cache_purge import publish_purge
@@ -47,11 +48,14 @@ logger = logging.getLogger(__name__)
 MAX_QUERY_LENGTH = 500
 
 
-async def _check_url(operation: str, url: str) -> None:
+async def _checked_url(operation: str, url: str) -> str:
     try:
-        await check_fetch_uri(url, web_hunter_fetch_policy())
+        reached = browser_url(url)
+        await check_fetch_uri(reached, web_hunter_fetch_policy())
     except Exception as exc:
         _raise_mapped_error(operation, exc)
+
+    return reached
 
 
 def _raise_mapped_error(operation: str, exc: Exception) -> NoReturn:
@@ -153,7 +157,7 @@ async def web_read(
         extraction_schema: JSON Schema the 'schema' output format extracts and validates
                         against. Required with output_format='schema', ignored otherwise.
     """
-    await _check_url("web_read", url)
+    url = await _checked_url("web_read", url)
 
     if include_links and output_format != "text":
         _raise_mapped_error("web_read", FormatCombinationError(output_format))
@@ -205,7 +209,7 @@ async def session_establish(url: SessionUrl, profile: Profile | None = None) -> 
         url: The site URL to establish a session for.
         profile: Optional profile label to use (e.g. 'work', 'personal').
     """
-    await _check_url("session_establish", url)
+    url = await _checked_url("session_establish", url)
 
     try:
         established = await session_manager.establish(url, profile)
@@ -275,7 +279,7 @@ async def session_status(url: SessionUrl, profile: Profile | None = None) -> dic
     intervention window for the site and profile ended (flow_id, intervention_type,
     outcome, finished_at), or null when none ended within the session lifetime.
     """
-    await _check_url("session_status", url)
+    url = await _checked_url("session_status", url)
 
     try:
         info = await session_manager.status(url, profile)
@@ -294,7 +298,7 @@ async def session_clear(url: SessionUrl, profile: Profile | None = None) -> dict
         url: The site URL whose session should be cleared.
         profile: Optional profile label (e.g. 'work', 'personal').
     """
-    await _check_url("session_clear", url)
+    url = await _checked_url("session_clear", url)
 
     try:
         existed = await session_manager.clear(url, profile)

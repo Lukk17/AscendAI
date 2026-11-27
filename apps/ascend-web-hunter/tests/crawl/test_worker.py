@@ -301,6 +301,56 @@ async def test_discovered_private_link_dropped_and_counted(
     assert "https://example.com/archive/old" not in reader.calls
 
 
+async def test_a_link_written_in_unicode_is_judged_queued_and_seen_in_the_form_a_browser_reaches(
+    worker: WorkerHarness, redis: FakeRedis, reader: FakeReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given a page linking itself and a second page in Unicode spellings, and a name no browser reaches
+    judged: list[str] = []
+
+    async def recording_guard(url: str, policy: Any) -> Any:
+        judged.append(url)
+
+        return await _allow_guard(url, policy)
+
+    monkeypatch.setattr(worker_module, "check_fetch_uri", recording_guard)
+    reader.pages["https://xn--fa-hia.de/"] = {
+        "content": "home",
+        "links": {1: "https://faß.de/", 2: "https://FAß.DE/b", 3: "https://\u0378.com/x"},
+        "status": "success",
+    }
+    _, record = await _submit(redis, ["https://faß.de/"])
+
+    # when
+    await _drain(worker)
+
+    # then
+    assert reader.calls == ["https://xn--fa-hia.de/", "https://xn--fa-hia.de/b"]
+    assert judged == ["https://xn--fa-hia.de/", "https://xn--fa-hia.de/b"]
+    stored = await _stored(redis, record.job_id)
+    assert stored.counts.skipped_unsafe == 1
+
+
+async def test_a_sitemap_address_written_in_unicode_is_read_in_the_form_a_browser_reaches(
+    worker: WorkerHarness, redis: FakeRedis, reader: FakeReader
+) -> None:
+    # given a robots.txt naming a sitemap that lists a page in a Unicode spelling
+    async def fetch(url: str) -> str:
+        if url.endswith("/robots.txt"):
+            return "User-agent: *\nSitemap: https://xn--fa-hia.de/sitemap.xml\n"
+        if url.endswith("sitemap.xml"):
+            return "<urlset><url><loc>https://faß.de/from-sitemap</loc></url></urlset>"
+        return ""
+
+    _serve_robots(worker, fetch)
+    await _submit(redis, ["https://faß.de/"], respect_robots=True)
+
+    # when
+    await _drain(worker)
+
+    # then
+    assert reader.calls == ["https://xn--fa-hia.de/", "https://xn--fa-hia.de/from-sitemap"]
+
+
 async def test_disallowed_path_is_not_fetched(
     worker: WorkerHarness, redis: FakeRedis, reader: FakeReader, results: FakeResults
 ) -> None:

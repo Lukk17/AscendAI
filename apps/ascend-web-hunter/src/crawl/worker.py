@@ -50,6 +50,7 @@ from src.crawl.result_store import (
     recrawl_scope,
 )
 from src.crawl.robots import ROBOTS_SKIP_REASON, RobotsStore, origin_of
+from src.fetch.pinned_fetch import browser_url
 from src.observability.safe_address import address_without_query, exception_text_without_queries
 from src.proxy.proxy_provider import crawl_proxy
 from src.reader.browser_guard import web_hunter_fetch_policy
@@ -429,6 +430,7 @@ class Worker:
             except ValueError:
                 continue
             try:
+                url = browser_url(url)
                 await check_fetch_uri(url, web_hunter_fetch_policy())
             except UnsafeUriError:
                 skipped += 1
@@ -651,6 +653,7 @@ class Worker:
             except ValueError:
                 continue
             try:
+                url = browser_url(url)
                 await check_fetch_uri(url, web_hunter_fetch_policy())
             except UnsafeUriError:
                 skipped += 1

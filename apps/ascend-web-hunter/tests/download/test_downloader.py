@@ -57,6 +57,7 @@ from src.reader.cloudflare.cookie_manager import PRODUCED_BY_CAMOUFOX, PRODUCED_
 from src.reader.web_reader import NOVNC_STRATEGY_NAME, WebReader
 from tests.download.conftest import (
     FIXTURE_FILES,
+    PUBLIC_ADDRESSES,
     BrokenRedis,
     FakeAnswer,
     FakeClock,
@@ -553,6 +554,33 @@ async def test_a_private_address_is_refused_before_any_request(
     # when
     with pytest.raises(UnsafeUriError):
         await downloader.download(_TENANT, _request("https://internal.example.test/a.pdf"))
+
+    # then
+    assert fake_site.sent == []
+
+
+async def test_a_unicode_address_is_judged_fetched_and_recorded_in_the_form_a_browser_reaches(
+    downloader: Downloader, fake_site: FakeCurlSite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given a file served only under the ASCII name a browser reaches for fa\u00df.de
+    monkeypatch.setitem(PUBLIC_ADDRESSES, "xn--fa-hia.de", "93.184.216.37")
+    fake_site.serve_file("https://xn--fa-hia.de/files/canary.pdf", "canary.pdf")
+
+    # when
+    outcome = await downloader.download(_TENANT, _request("https://fa\u00df.de/files/canary.pdf"))
+
+    # then
+    assert outcome.meta.source_url == "https://xn--fa-hia.de/files/canary.pdf"
+    assert outcome.meta.source_host == "xn--fa-hia.de"
+    assert [sent.url for sent in fake_site.sent] == ["https://xn--fa-hia.de/files/canary.pdf"]
+
+
+async def test_a_unicode_address_no_browser_reaches_is_refused_before_any_request(
+    downloader: Downloader, fake_site: FakeCurlSite
+) -> None:
+    # when
+    with pytest.raises(UnsafeUriError):
+        await downloader.download(_TENANT, _request("https://\u0378.com/a.pdf"))
 
     # then
     assert fake_site.sent == []

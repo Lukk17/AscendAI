@@ -23,6 +23,7 @@ from src.crawl.models import (
     JobCounts,
     JobRecord,
 )
+from src.fetch.pinned_fetch import browser_url
 from src.reader.browser_guard import web_hunter_fetch_policy
 from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.schema_extraction import check_schema_size
@@ -45,9 +46,9 @@ class CrawlJobService:
     async def submit_job(self, tenant_id: str, request: CrawlRequest) -> JobRecord:
         if request.extraction_schema is not None:
             check_schema_size(request.extraction_schema)
-        for seed in request.seeds:
-            await check_fetch_uri(str(seed), web_hunter_fetch_policy())
-        seeds = list(dict.fromkeys(str(seed) for seed in request.seeds))
+        seeds = list(dict.fromkeys(browser_url(str(seed)) for seed in request.seeds))
+        for seed in seeds:
+            await check_fetch_uri(seed, web_hunter_fetch_policy())
         record = JobRecord(
             job_id=uuid.uuid4().hex,
             tenant_id=tenant_id,

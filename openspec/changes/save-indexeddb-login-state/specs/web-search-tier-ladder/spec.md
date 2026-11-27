@@ -20,3 +20,25 @@ Every pinned fetch SHALL check its first address and each redirect location in t
 
 - **WHEN** a hop names a host whose label is too long for an ASCII form
 - **THEN** the hop is refused with `unsafe_uri` and nothing is sent
+
+### Requirement: Every address check judges the address a browser reaches
+
+Every check of the address guard SHALL judge the address in the form a browser reaches, on REST and MCP, for crawl seeds and links, for downloads and in the browser tiers, and SHALL hand that form on, so one site is never keyed by two spellings. A host that is not ASCII and has no such form SHALL be refused with `unsafe_uri`, or with `validation` where the URL type of a REST body or a crawl seed refuses it first.
+
+#### Scenario: A Unicode address on MCP and for a download
+
+- **WHEN** an MCP read, an MCP session tool or a download names `https://faß.de/page`
+- **THEN** the address check is made for `https://xn--fa-hia.de/page`
+- **AND** the read, the session and the download record use that address
+
+#### Scenario: A crawl link in a Unicode spelling
+
+- **WHEN** a crawl of the seed `https://faß.de/` finds the links `https://faß.de/` and `https://FAß.DE/b`
+- **THEN** the second is checked, queued and read as `https://xn--fa-hia.de/b`
+- **AND** the first is the seed already seen and is not read again
+
+#### Scenario: A Unicode name no browser reaches
+
+- **WHEN** a host holds the unassigned code point U+0378
+- **THEN** an MCP tool and a download refuse it with `unsafe_uri` before the guard runs
+- **AND** a REST read, a REST session route and a crawl seed refuse it with `400 validation`

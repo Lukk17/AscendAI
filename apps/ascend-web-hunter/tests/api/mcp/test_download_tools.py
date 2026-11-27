@@ -252,7 +252,7 @@ async def test_human_help_answers_equal_the_web_read_shapes(
 ) -> None:
     # given
     downloader.refusal = refusal
-    monkeypatch.setattr(mcp_server, "_check_url", AsyncMock())
+    monkeypatch.setattr(mcp_server, "_checked_url", AsyncMock(side_effect=lambda _operation, url: url))
     monkeypatch.setattr(mcp_server.web_reader, "read", AsyncMock(side_effect=refusal))
 
     # when
@@ -270,7 +270,7 @@ async def test_an_expired_session_answers_the_web_read_shape(
     message = "Stored session for example.test (profile=work) is no longer valid."
     downloader.refusal = DownloadSessionExpiredError("work", message)
     expired = {"content": "", "status": "session_expired", "profile": "work", "message": message}
-    monkeypatch.setattr(mcp_server, "_check_url", AsyncMock())
+    monkeypatch.setattr(mcp_server, "_checked_url", AsyncMock(side_effect=lambda _operation, url: url))
     monkeypatch.setattr(mcp_server.web_reader, "read", AsyncMock(return_value=expired))
 
     # when

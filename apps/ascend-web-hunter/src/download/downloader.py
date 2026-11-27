@@ -75,6 +75,7 @@ from src.download.sniffing import (
 )
 from src.download.temp_files import download_folder
 from src.fetch.byte_fetch import DocumentTooLargeError, FetchedFile, FetchRefusal, RefusalKind, stream_to_file
+from src.fetch.pinned_fetch import browser_url
 from src.observability.metrics import (
     DOWNLOAD_BYTES,
     DOWNLOAD_DURATION_SECONDS,
@@ -292,8 +293,9 @@ class Downloader:
     async def _download(
         self, tenant_id: str, request: DownloadRequest, progress: _Progress
     ) -> DownloadOutcome:
-        url = str(request.url)
+        url = browser_url(str(request.url))
         await check_fetch_uri(url, web_hunter_fetch_policy())
+        request = request.model_copy(update={"url": url})
         if request.file_name is not None:
             check_caller_name(request.file_name, settings.DOWNLOAD_FILE_NAME_MAX_LENGTH)
         if self._running >= settings.DOWNLOAD_MAX_CONCURRENT:

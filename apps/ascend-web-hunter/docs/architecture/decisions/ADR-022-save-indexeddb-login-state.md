@@ -23,7 +23,9 @@ replay cookie filter, the request host form and the metric label of D12, each pa
 alone in D14, and a pinned hop to a Unicode name (D15). Amended a ninth time on 2026-11-27 after the review of commit
 `40cdfd3`: the failed restore memory per browser family, the replay of the origins that restored, the per-origin state
 and the time limit of each background close in D10, the address forms and the session key of D12, the label of a host
-with no site in D12, the key budget of a store in D14, and the address a browser reaches in D15.
+with no site in D12, the key budget of a store in D14, and the address a browser reaches in D15. Amended a tenth time
+the same day after the review of commit `b58c285`: every check of the guard judges the address a browser reaches,
+in D15.
 
 ## Context
 
@@ -443,8 +445,8 @@ length check exist once. The label of a normal host stays the same, a host in ca
 host under a private suffix such as `alice.github.io` is labelled by its own site instead of `github.io`, and a host
 no site can have is labelled `other`. A host with no site is labelled by `urlsplit(url).hostname` alone, so no user,
 password or port reaches a label. The read path already refuses a URL with a user or a password before `web_reader.py`
-labels it, through `check_fetch_uri` of the library at `rest_endpoints.py` line 590 and through `_check_url` at
-`mcp_server.py` line 156.
+labels it, through `check_fetch_uri` of the library at `rest_endpoints.py` line 591 and through `_checked_url` at
+`mcp_server.py` line 160.
 
 ### D13, an IndexedDB record nests at most 200 levels
 
@@ -507,6 +509,22 @@ while the codec gave `fass.de` and `xn--a-zmb.com`, so the guard checked another
 `src/crawl/fetcher.py`, `fetch_with_curl_cffi` and `stream_to_file`, into the address a browser reaches through
 `browser_url` before the guard checks it, and `make_send_hop` hands on each redirect location resolved and in the same
 form, so the redirect loop of the library checks it as well, with no change to `libs/ascend-python-common`.
+
+Every other check of the guard judges the same form, so there is one way to check an address: the three REST routes,
+`_checked_url` of the four MCP tools, the crawl seeds of `src/crawl/job_service.py`, the crawl links of
+`src/crawl/worker.py`, the download of `src/download/downloader.py`, the crawlee tier, the browser route guard and the
+browser tunnel each pass the address through `browser_url` before `check_fetch_uri`. The REST read and session routes
+and a crawl seed already arrive in that form, because their Pydantic URL types `HttpUrl` and `AnyUrl` write
+`xn--fa-hia.de` for `faß.de`, measured, and refuse a name holding U+0378 with `400 validation` before the guard runs.
+An MCP tool and a download take a plain string, so a Unicode name was judged as `fass.de` and handed on as written.
+Where the address is used after the check, the browser form replaces it, so the MCP tools read and key the session by
+it, a download keeps it in its record, and a crawl link is queued, marked seen and read in it: the link
+`https://FAß.DE/b` of the seed `https://faß.de/` is the page `https://xn--fa-hia.de/b`, and a link back to the seed is
+not read twice. A browser already sends the ASCII name, so in the browser tiers and the tunnel the rule changes no
+request. Tier memory, recipes, the session record, the NoVNC flow and the crawl frontier key by
+`CookieManager.registrable_domain`, which uses `browser_host`, the read cache, the robots.txt origin, the crawl seen
+set and the recrawl state key by the address, now in the browser form on every surface, and the rate limits and
+download budgets hold no host.
 
 ## Consequences
 

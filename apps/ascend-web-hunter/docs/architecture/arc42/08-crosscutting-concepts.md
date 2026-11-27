@@ -22,8 +22,9 @@ and the routing targets stay out of `/ready` because each route is optional, see
 Two distinct SSRF surfaces exist and both are guarded by the shared `check_fetch_uri`
 (`ascend_python_common.uri_guard`), with a policy of the `ALLOWED_PRIVATE_HOSTS` hosts, no file root, and
 `MAX_REDIRECT_HOPS` (10) hops. The three URL checks of the REST endpoints (`src/api/rest/rest_endpoints.py`) call
-it directly, and the four URL-checking MCP tools share the `_check_url` helper (`src/api/mcp/mcp_server.py`) that
-calls it. A refused URL answers `400` with code `unsafe_uri` on REST and a tool error starting with `unsafe_uri: `
+it directly, and the four URL-checking MCP tools share the `_checked_url` helper (`src/api/mcp/mcp_server.py`) that
+calls it. Every check first writes the address in the form a browser reaches through `browser_url`
+(`src/fetch/pinned_fetch.py`), so `faß.de` is judged and handed on as `xn--fa-hia.de`, see ADR-022 D15. A refused URL answers `400` with code `unsafe_uri` on REST and a tool error starting with `unsafe_uri: `
 on MCP. A URI with user info is refused the same way. `URLValidator` and the `url_validator` singleton stay in
 `src/validator/url_validator.py` for the ad blocklist only; the address rule and the pinning left that module.
 

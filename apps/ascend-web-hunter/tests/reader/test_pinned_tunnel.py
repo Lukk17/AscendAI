@@ -177,6 +177,22 @@ async def test_connect_to_a_refused_address_answers_403_and_connects_nowhere(
     connect.assert_not_called()
 
 
+async def test_a_connect_is_judged_in_the_form_a_browser_reaches(tunnel: PinnedTunnel) -> None:
+    # given
+    check = AsyncMock(side_effect=UnsafeUriError("refused"))
+    reader, writer = await _open(tunnel)
+
+    # when
+    with patch("src.reader.pinned_tunnel.check_fetch_uri", new=check):
+        await _send_connect(writer, "0x7f.1:443")
+        await _read_status_line(reader)
+    await _close(writer)
+
+    # then
+    assert check.await_args is not None
+    assert check.await_args.args[0] == "https://127.0.0.1:443/"
+
+
 async def test_a_refused_connect_is_visible_through_was_refused(tunnel: PinnedTunnel) -> None:
     # given
     reader, writer = await _open(tunnel)

@@ -23,6 +23,7 @@ from crawlee.storages import RequestQueue
 
 from src.api.exceptions import ChallengeDetectedException, ExtractionFailedError
 from src.config.config import settings
+from src.fetch.pinned_fetch import browser_url
 from src.observability.safe_address import address_without_query
 from src.proxy.proxy_provider import proxy_provider
 from src.reader.browser_guard import (
@@ -121,7 +122,7 @@ class CrawleeStrategy(BaseStrategy):
 
     async def get_html(self, url: str) -> str:
         safe_url = address_without_query(url)
-        await check_fetch_uri(url, web_hunter_fetch_policy())
+        await check_fetch_uri(browser_url(url), web_hunter_fetch_policy())
         result_container: dict[str, Any] = {"html": "", "status": DEFAULT_STATUS, "headers": {}}
 
         replay = await cookie_manager.get_replay(url, self.profile, family=BrowserFamily.CHROMIUM)

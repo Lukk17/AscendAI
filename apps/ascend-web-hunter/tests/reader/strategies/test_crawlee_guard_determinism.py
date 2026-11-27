@@ -268,3 +268,36 @@ async def test_crawl_runs_one_task_at_a_time_so_a_stop_lands_before_any_retry() 
     # then
     settings = captured["concurrency_settings"]
     assert (settings.max_concurrency, settings.desired_concurrency) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_the_address_of_a_read_is_judged_in_the_form_a_browser_reaches() -> None:
+    # given
+    check = AsyncMock(side_effect=UnsafeUriError("refused"))
+
+    # when
+    with (
+        patch("src.reader.strategies.crawlee_strategy.check_fetch_uri", new=check),
+        pytest.raises(UnsafeUriError),
+    ):
+        await CrawleeStrategy(MagicMock()).get_html("https://faß.de/page")
+
+    # then
+    assert check.await_args is not None
+    assert check.await_args.args[0] == "https://xn--fa-hia.de/page"
+
+
+@pytest.mark.asyncio
+async def test_a_read_of_a_unicode_name_no_browser_reaches_is_refused_without_a_check() -> None:
+    # given
+    check = AsyncMock()
+
+    # when
+    with (
+        patch("src.reader.strategies.crawlee_strategy.check_fetch_uri", new=check),
+        pytest.raises(UnsafeUriError),
+    ):
+        await CrawleeStrategy(MagicMock()).get_html("https://\u0378.com/page")
+
+    # then
+    check.assert_not_awaited()

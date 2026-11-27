@@ -354,6 +354,10 @@ after the last of them. The later three add their own lines.
   that restored. Each origin restored alone carries only its own state, and a context a cancelled read leaves behind
   is closed within 30 seconds, with any error logged by its type. ADR-022 D10 records it.
 - The metric label of a host with no site carries no user, password or port of the URL. ADR-022 D12 records it.
+- Every address check, on REST, on MCP, for crawl seeds and links, for downloads and in the browser tiers, judges the
+  address a browser reaches and hands that form on, so an MCP read, a download or a crawl link of `faß.de` is checked
+  and keyed as `xn--fa-hia.de`, and a Unicode spelling of a crawled page is not read a second time. ADR-022 D15
+  records it.
 - Five NoVNC tests run on a fake clock, so a slow machine no longer fails them.
 
 ## [0.0.15] - <release date>

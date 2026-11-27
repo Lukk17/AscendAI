@@ -36,6 +36,7 @@ from urllib.parse import unquote, urlsplit
 from ascend_python_common.uri_guard import FetchPolicy, UnsafeUriError, check_fetch_uri
 
 from src.config.config import settings
+from src.fetch.pinned_fetch import browser_url
 from src.observability.safe_address import address_without_query
 
 logger = logging.getLogger(__name__)
@@ -535,7 +536,7 @@ class PinnedTunnel:
             length = framed_length
         shown = address_without_query(request.check_url)
         try:
-            target = await check_fetch_uri(request.check_url, self._policy())
+            target = await check_fetch_uri(browser_url(request.check_url), self._policy())
         except UnsafeUriError as exc:
             self._remember_refusal(request)
             logger.warning("pinned_tunnel: refusing %s: %s", shown, exc)
