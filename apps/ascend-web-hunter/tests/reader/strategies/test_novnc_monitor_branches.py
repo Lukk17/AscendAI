@@ -11,6 +11,7 @@ from src.reader.cloudflare.challenge_signals import ChallengeVerdict
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies.novnc_strategy import _monitor_for_cookies
+from tests.novnc_fake_clock import NoVNCFakeClock
 
 
 def _sample_value(metric_name: str, **labels: str) -> float:
@@ -146,6 +147,7 @@ async def test_monitor_records_rejected_outcome_when_timeout_still_blocked() -> 
     factory.__aenter__ = AsyncMock(return_value=pw)
     factory.__aexit__ = AsyncMock(return_value=False)
     flow = _make_flow("http://novncmetricrejected.com", "captcha")
+    clock = NoVNCFakeClock(flow.lease_started)
 
     before = _sample_value(
         "strategy_attempts_total",
@@ -170,6 +172,7 @@ async def test_monitor_records_rejected_outcome_when_timeout_still_blocked() -> 
                 intervention_type="captcha",
             ),
         ),
+        clock.installed(),
     ):
         await _monitor_for_cookies(flow)
 

@@ -473,23 +473,27 @@ def _evaluated(node: _Node, key_path: str) -> _Node | _Outcome:
     return found
 
 
-def _evaluated_at(node: _Node, key_path: str | Sequence[str]) -> _Node | _Outcome:
-    """What *key_path* yields on *node*, a key path array yielding a new array of what each path yields."""
-    if isinstance(key_path, str):
-        return _evaluated(node, key_path)
-    parts = [_evaluated(node, path) for path in key_path]
-    for outcome in (_Outcome.MISSING, _Outcome.UNKNOWN):
-        if outcome in parts:
-            return outcome
-
-    return [part for part in parts if not isinstance(part, _Outcome)]
+def _evaluated_parts(node: _Node, key_path: str | Sequence[str]) -> list[_Node | _Outcome]:
+    """What each path of *key_path* yields on *node*, a single path being the only part."""
+    return [_evaluated(node, path) for path in ([key_path] if isinstance(key_path, str) else key_path)]
 
 
 def _key_at(node: _Node, key_path: str | Sequence[str]) -> KeyIdentity | _Outcome | None:
-    """The key *node* holds at *key_path*, None when it holds a value there that is no key."""
-    found = _evaluated_at(node, key_path)
+    """The key *node* holds at *key_path*, None when it holds a value there that is no key.
 
-    return found if isinstance(found, _Outcome) else _node_key(found)
+    Each part of a key path array converts to a key on its own, so two parts may reach one array, as
+    Chromium 148 and Camoufox both measured to accept.
+    """
+    parts = _evaluated_parts(node, key_path)
+    for outcome in (_Outcome.MISSING, _Outcome.UNKNOWN):
+        if outcome in parts:
+            return outcome
+    found = [part for part in parts if not isinstance(part, _Outcome)]
+    if isinstance(key_path, str):
+        return _node_key(found[0])
+    keys = [_node_key(part, None, 1) for part in found]
+
+    return None if None in keys else ("array", *keys)
 
 
 def _takes_a_generated_key(node: _Node, key_path: str) -> bool:
@@ -636,8 +640,9 @@ def _read_key_paths(store: Mapping[str, Any]) -> list[str | list[str]]:
 
 def _reads_an_array_twice(node: _Node, key_paths: Iterable[str | list[str]]) -> bool:
     return any(
-        not isinstance(found, _Outcome) and _reaches_an_array_twice(found)
-        for found in (_evaluated_at(node, key_path) for key_path in key_paths)
+        not isinstance(part, _Outcome) and _reaches_an_array_twice(part)
+        for key_path in key_paths
+        for part in _evaluated_parts(node, key_path)
     )
 
 

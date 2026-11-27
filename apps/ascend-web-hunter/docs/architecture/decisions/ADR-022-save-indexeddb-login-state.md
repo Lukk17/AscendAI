@@ -17,7 +17,10 @@ commit `2c25b97`: the host length rule and the stored domain form of D12, the re
 error and as a compare and set, and the record depth limit of D13. Amended a seventh time the same day after the
 review of commit `b67a422`: a key reaches each array once (D14), the removal in D10 per origin, for an aborted upgrade
 only with a layout fault and with the remaining lifetime kept, and the host-only flag of a cookie, the stored cookie
-domain check and the site length check of D12.
+domain check and the site length check of D12. Amended an eighth time the same day after the review of commit
+`0a83757`: a bounded number of contexts for a failed restore and a closed context for a cancelled read in D10, the
+replay cookie filter, the request host form and the metric label of D12, each part of a key path array converting
+alone in D14, and a pinned hop to a Unicode name (D15).
 
 ## Context
 
@@ -323,6 +326,22 @@ localStorage value. Since the third amendment the save leaves that break out (D2
 the `href` of a URL object, a property the object only inherits, which no rule reads, and the first read of
 `4-playwright_stealth` makes two contexts and the next read one.
 
+Playwright's `setStorageState` opens every origin of the state for each restore, so restoring N origins alone costs
+about N squared page loads. The helper restores origins alone only while the state holds IndexedDB of at most
+`SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` origins, default 8. A larger state, such as an import for `victim.com`
+with 500 subdomain origins, replays without IndexedDB for that read, keeps it stored and makes at most that number
+plus 2 contexts. `FailedRestores` in the same file then remembers the state of that site and profile by the SHA-256
+digest of its JSON text, for `FAILED_RESTORE_MEMORY_SECONDS`, one hour, and at most `FAILED_RESTORES_MAX_RECORDS`,
+1024, records, the least recently remembered going first. While it holds the digest, a read replays that state without
+IndexedDB in one context, and a new save changes the digest and ends it. The memory lives in each process, not in
+Redis. It only saves work, so losing it costs one more round of at most that number plus 2 contexts per copy and hour,
+while Redis would add a call to every replay and a second key to keep in step with the record, and one copy never
+waits on another. The import keeps no limit on the number of origins, because the accepted requirement says the
+endpoint does not refuse a storage state for its size. Each restore runs as a task awaited through `asyncio.shield`,
+so a read cancelled while the driver makes a context leaves the task running, and a done callback hands the context to
+`discard` once it is made, which closes it, instead of leaving it in the long-lived browser of the pool. A context
+made alone that is closing when the read is cancelled finishes closing.
+
 ### D11, no number that is not finite
 
 Starlette's `json.loads` accepts `NaN`, `Infinity` and `-Infinity`. Playwright for Python writes such a float as the
@@ -392,6 +411,18 @@ with no value. Camoufox keeps a tab inside a cookie value set by a `Set-Cookie` 
 `tests/integration/test_camoufox_capture_chromium_cannot_restore.py` shows that such a capture fails Chromium whole
 and restores once saved.
 
+`get_replay` leaves out every cookie `is_restorable_cookie` refuses, because a record saved before that rule can still
+hold one, and Chromium would fail the whole context with `Invalid cookie fields` in every browser tier of the site.
+`StoredCookies.for_url` compares the request host in the form the browsers store a cookie host in, through
+`request_cookie_host` in `src/session/stored_cookies.py`: an IPv6 address in brackets and a name in ASCII, so
+`http://[::1]/` gets a host-only cookie of `[::1]` and `https://é.com/` a cookie stored for `xn--9ca.com`. A request
+host with a trailing dot, or an address with a zone, gets no stored cookie: Chromium 148 and Camoufox both send no
+cookie of `example.com` or `.example.com` to `example.com.` or `www.example.com.`, measured on 2026-11-26, and RFC
+6265 section 5.1.3 matches only identical strings. `domain_label` in `src/observability/domain_label.py` builds its
+metric label from `registrable_site`, so the site rule and the length check exist once. The label of a normal host
+stays the same, a host in capitals is labelled in lower case, a host under a private suffix such as `alice.github.io`
+is labelled by its own site instead of `github.io`, and a host no site can have is labelled `other`.
+
 ### D13, an IndexedDB record nests at most 200 levels
 
 `INDEXED_DB_RECORD_MAX_DEPTH` is 200 levels of arrays and objects in a `key`, `keyEncoded`, `value` or `valueEncoded`,
@@ -408,16 +439,33 @@ A `{"ref": n}` of Playwright's encoding is the same array again, so a `keyEncode
 the one below it in full and by reference, is about 120 levels deep and under 3 KB but has 2 to the power 60 paths,
 and the walk of the import and of every save took about 8 seconds for 20 levels, measured. `_node_key` in
 `src/session/indexed_db_shape.py` follows the IndexedDB specification's conversion of a value to a key: every array it
-reaches joins one seen set for the whole key, and a second visit to any array, shared or in a cycle, makes no key. A
-key path array converts the array of what its paths yield with one seen set, and a multiEntry index converts its
-entries with one seen set that starts with the array itself. A key nested more than `INDEXED_DB_RECORD_MAX_DEPTH`
-levels deep, also through references D13 cannot see, is no key, so no conversion recurses past 200 levels. Chromium
-148 and Camoufox 0.5.8 both accept a key that holds one array twice and walk it again on each visit, measured at 30
-seconds in Chromium for 24 doubling levels of a key and 2 seconds for 20 levels at an index path, so the rule refuses
-a key both browsers accept, and `unrestorable_records` also refuses a record whose value reaches one array twice at a
-key path of its store or of any index, checked by `_reaches_an_array_twice` without recursion. Every check takes time
-in proportion to the record, so the import of 40 doubling levels answers `400 validation` and a save leaves that
-record out, each within one second.
+reaches joins one seen set for the whole key, and a second visit to any array, shared or in a cycle, makes no key.
+Each part of a key path array converts alone, with a seen set of its own, because Chromium 148 and Camoufox both
+restore a record whose key path array `["a", "a"]` or `["a", "b"]` reaches one array through two parts, measured on
+2026-11-26 for a store key, which both read as `[[1,2],[1,2]]`, and for an index, which both keep the record in, where
+the specification's single seen set would refuse it. A multiEntry index converts its entries with one seen set that
+starts with the array itself. A key nested more than `INDEXED_DB_RECORD_MAX_DEPTH` levels deep, also through
+references D13 cannot see, is no key, so no conversion recurses past 200 levels. Chromium 148 and Camoufox 0.5.8 both
+accept a key that holds one array twice and walk it again on each visit, measured at 30 seconds in Chromium for 24
+doubling levels of a key and 2 seconds for 20 levels at an index path, so the rule refuses a key both browsers accept,
+and `unrestorable_records` also refuses a record whose value reaches one array twice at a key path of its store or of
+any index, checked by `_reaches_an_array_twice` without recursion on each part of a key path array alone. Every check
+takes time in proportion to the record, so the import of 40 doubling levels answers `400 validation` and a save leaves
+that record out, each within one second.
+
+### D15, a pinned hop to a Unicode name
+
+The address check of `ascend-python-common` resolves a Unicode host with Python's IDNA codec and hands back the host
+as the URL holds it, and `_resolve_entries` writes the pinned address under that host. libcurl converts a Unicode host
+to its ASCII name before its lookup and then ignores an entry under the Unicode name, measured with curl_cffi on
+2026-11-26: a request to `http://é.com:port/` with the only entry under `é.com` made its own lookup of `xn--9ca.com`
+and timed out on a public address, and with the entry under `xn--9ca.com` it reached the pinned local server. So a hop
+to a Unicode name skipped the connect-time pinning of ADR-012 and could reach an address the check never saw.
+`make_send_hop` in `src/fetch/pinned_fetch.py` sends every hop to its ASCII name, by the same IDNA codec, pins it
+under that name, and refuses a host with no ASCII form with `unsafe_uri` before anything is sent. `curl_cookies` binds
+a host-only cookie to the ASCII name, which libcurl compares, measured: a cookie bound to `é.com` never reached
+`xn--9ca.com`, while an IPv6 host-only cookie bound to `::1` without brackets did.
+`tests/integration/test_pinned_unicode_hosts.py` checks both with a real curl_cffi session.
 
 ## Consequences
 
@@ -447,10 +495,10 @@ record out, each within one second.
 - A saved login loses only the records Playwright cannot restore, and a falsy value in a store with no key path is
   restored as `undefined`, because Playwright's capture never wrote it.
 - A replay that falls back to D10 on a Chromium data error removes from the stored login the IndexedDB of each origin
-  that fails alone, and makes one more context per origin holding IndexedDB to find it, so a login kept only there is
-  lost and the site asks for a new login, and the failure is paid once. Any other failure is paid on every read until
-  it stops, and a Chromium message that changes in a later release counts as such a failure until the list is measured
-  again.
+  that fails alone, and makes one more context per origin holding IndexedDB to find it, at most
+  `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` plus 2 contexts, so a login kept only there is lost and the site asks
+  for a new login, and the failure is paid once. Any other failure is paid on every read until it stops, and a
+  Chromium message that changes in a later release counts as such a failure until the list is measured again.
 - A stored login that changes on every one of the 3 removal attempts keeps the IndexedDB that failed, and the next
   failed replay tries again.
 - A cookie of a host longer than 253 characters or with a label longer than 63 is refused at the import and left out
@@ -468,6 +516,14 @@ record out, each within one second.
   last read until the next address change.
 - The Crawlee tier restores the stored session after its context is made and before its navigation, inside the
   navigation time limit of Crawlee.
+- A state with IndexedDB of more origins than `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` keeps a stored IndexedDB a
+  browser cannot restore until a new save, and replays without it.
+- A failed restore for another reason, such as a full disk, replays that stored state without IndexedDB in each copy
+  for up to an hour, even when the cause is gone.
+- A key path array whose parts reach one array is accepted, as both browsers restore it.
+- A request to a host with a trailing dot carries no stored cookie, as in both browsers.
+- A metric label of a host under a private suffix, or of a host in capitals, differs from the label of an earlier
+  release.
 
 ## Alternatives considered
 

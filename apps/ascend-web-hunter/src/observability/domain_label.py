@@ -5,22 +5,31 @@ any new domain is bucketed under the reserved label value "other".  Domains
 already seen before the cap was reached keep their real label.
 """
 
-import tldextract
+from typing import Final
+from urllib.parse import urlsplit
 
 from src.config.config import settings
+from src.session.site import fits_host_lengths, registrable_site
 
-# suffix_list_urls=() disables remote PSL fetches (same choice as cookie_manager).
-_TLD_EXTRACT = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
+OTHER_LABEL: Final[str] = "other"
+
+_SCHEME_SEPARATOR: Final[str] = "://"
 
 _seen_domains: set[str] = set()
 
 
 def _extract_registrable(url: str) -> str:
-    """Return the registrable domain (e.g. 'linkedin.com') from a URL."""
-    result = _TLD_EXTRACT(url)
-    if result.domain and result.suffix:
-        return f"{result.domain}.{result.suffix}"
-    return url.split("/")[2] if "://" in url else url
+    """The site of the host of *url* (e.g. 'linkedin.com'), its address when it has none, or "other" for a
+    host no site can have."""
+    has_scheme = _SCHEME_SEPARATOR in url
+    host = (urlsplit(url).hostname or "") if has_scheme else url
+    if not fits_host_lengths(host):
+        return OTHER_LABEL
+    site = registrable_site(host)
+    if site is not None:
+        return site
+
+    return url.split("/")[2] if has_scheme else url
 
 
 def domain_label(url: str) -> str:
@@ -33,6 +42,6 @@ def domain_label(url: str) -> str:
     if domain in _seen_domains:
         return domain
     if len(_seen_domains) >= settings.DOMAIN_METRIC_CARDINALITY_CAP:
-        return "other"
+        return OTHER_LABEL
     _seen_domains.add(domain)
     return domain

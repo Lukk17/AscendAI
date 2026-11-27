@@ -189,6 +189,7 @@ These optional variables also belong to sibling containers of the scrapper stack
 | `SESSION_AUTH_TTL_SECONDS` | `1209600` | Sliding TTL for a saved login (long-lived, 14 days), whether it holds cookies or only localStorage entries or IndexedDB records the site set on its own origin. Also the lifetime of the last window result the session status shows as `last_window` |
 | `SESSION_WAF_TTL_SECONDS` | `1800` | TTL for WAF-clearance cookies (short-lived, 30 minutes) |
 | `SESSION_DEFAULT_PROFILE` | `default` | Profile label used when no profile is specified per-request |
+| `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` | `8` | Most origins whose IndexedDB a Chromium replay restores one at a time after a restore fails on the stored data, to find and remove only the IndexedDB that fails. A stored session with more such origins replays without IndexedDB for that read and keeps it. Each copy then replays that stored state without IndexedDB at once for an hour or until a new save changes it |
 | `TIER_MEMORY_TTL_SECONDS` | `86400` | TTL in seconds for the per-domain tier memory. Added by `enhance-web-search-tier-ladder`. |
 | `USER_AGENTS_PATH` | `src/assets/user_agents.json` | Rotated UA pool for cheap tiers |
 | `FILE_ENCODING` | `utf-8` | Default file encoding |

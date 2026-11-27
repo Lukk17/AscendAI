@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, CookieManager
 
 _URL = "https://app.example.com/dashboard"
@@ -195,3 +196,20 @@ async def test_a_capture_with_a_host_of_200000_characters_is_saved_without_it_wi
     assert time.perf_counter() - started < 1.0
     stored = manager._memory_store[f"example.com:{_PROFILE}"]["auth"]["storage_state"]
     assert [cookie["name"] for cookie in stored["cookies"]] == ["session"]
+
+
+async def test_a_replay_of_an_older_record_leaves_out_the_cookies_no_browser_restores() -> None:
+    # given
+    manager = _fresh()
+    capture = {"cookies": [_cookie("session", "s"), _cookie("cf_clearance", "c")], "origins": []}
+    await manager.save_storage_state(_URL, capture, None, _PROFILE, PRODUCED_BY_NOVNC, replaces_login=True)
+    record = manager._memory_store[f"example.com:{_PROFILE}"]
+    record["auth"]["storage_state"]["cookies"].append(_cookie("tabbed", "secret-one\tsecret-two"))
+    record["waf"]["storage_state"]["cookies"].append(_cookie("__cf_bm", " secret-spaced"))
+
+    # when
+    replay = await manager.get_replay(_URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert replay.storage_state is not None
+    assert [cookie["name"] for cookie in replay.storage_state["cookies"]] == ["session", "cf_clearance"]

@@ -262,6 +262,15 @@ def _merge_storage_states(
     return {"cookies": cookies, "origins": origins}
 
 
+def _restorable_cookies_only(storage_state: dict[str, Any] | None) -> dict[str, Any] | None:
+    """*storage_state* without the cookies `is_restorable_cookie` refuses, *storage_state* unchanged."""
+    if storage_state is None:
+        return None
+    cookies = storage_state.get("cookies") or []
+
+    return {**storage_state, "cookies": [cookie for cookie in cookies if is_restorable_cookie(cookie)]}
+
+
 def _refuse_non_finite_number(constant: str) -> NoReturn:
     raise ValueError(f"a stored session record holds the number {constant}")
 
@@ -504,7 +513,8 @@ class CookieManager:
         """The storage state and the user agent a browser of *family* replays, read from one record load.
 
         A WAF entry another family saved adds no cookie and no agent. The agent of a valid WAF entry of
-        *family* wins over the agent of the auth entry.
+        *family* wins over the agent of the auth entry. A cookie `is_restorable_cookie` refuses, which a
+        record saved before that rule can hold, is not replayed, as a save leaves it out.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
@@ -518,7 +528,7 @@ class CookieManager:
         )
 
         return StoredReplay(
-            storage_state=self._valid_storage_state(record, domain, family),
+            storage_state=_restorable_cookies_only(self._valid_storage_state(record, domain, family)),
             user_agent=clearance_agent or self._agent_of_family(record.get("auth"), family),
         )
 

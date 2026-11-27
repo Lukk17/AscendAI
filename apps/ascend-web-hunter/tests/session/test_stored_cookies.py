@@ -251,3 +251,70 @@ def test_a_cookie_stored_for_a_private_suffix_is_sent_to_no_owner_of_it() -> Non
 
     # then
     assert sent == [[], []]
+
+
+def _host_only(domain: str) -> StoredCookies:
+    return StoredCookies.from_storage_state(
+        {"cookies": [{"name": "sid", "value": "v", "domain": domain, "path": "/"}]}
+    )
+
+
+@pytest.mark.parametrize(
+    ("stored_domain", "url"),
+    [
+        pytest.param("[::1]", "http://[::1]/", id="an-ipv6-address"),
+        pytest.param(
+            "[2001:db8::1]", "http://[2001:DB8::1]:8080/a", id="an-ipv6-address-in-capitals-with-a-port"
+        ),
+        pytest.param("xn--9ca.com", "https://é.com/", id="a-name-in-unicode-stored-in-ascii"),
+        pytest.param("é.com", "https://xn--9ca.com/", id="a-name-in-ascii-stored-from-unicode"),
+    ],
+)
+def test_a_host_only_cookie_goes_to_its_host_in_the_form_the_browsers_store_it(
+    stored_domain: str, url: str
+) -> None:
+    # when
+    sent = _host_only(stored_domain).for_url(url)
+
+    # then
+    assert [cookie.name for cookie in sent] == ["sid"]
+
+
+def test_a_domain_cookie_stored_in_ascii_goes_to_a_unicode_subdomain() -> None:
+    # given
+    cookies = StoredCookies.from_storage_state(
+        {"cookies": [{"name": "sid", "value": "v", "domain": ".xn--9ca.com", "path": "/"}]}
+    )
+
+    # when
+    sent = cookies.for_url("https://www.é.com/")
+
+    # then
+    assert [cookie.name for cookie in sent] == ["sid"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("https://example.com./", id="the-host-with-a-trailing-dot"),
+        pytest.param("https://www.example.com./", id="a-subdomain-with-a-trailing-dot"),
+        pytest.param("http://[fe80::1%25eth0]/", id="an-ipv6-address-with-a-zone"),
+    ],
+)
+def test_a_host_the_browsers_send_no_stored_cookie_to_gets_none(url: str) -> None:
+    # given
+    cookies = StoredCookies.from_storage_state(
+        {
+            "cookies": [
+                {"name": "host", "value": "v", "domain": "example.com", "path": "/"},
+                {"name": "site", "value": "v", "domain": ".example.com", "path": "/"},
+                {"name": "address", "value": "v", "domain": "[fe80::1]", "path": "/"},
+            ]
+        }
+    )
+
+    # when
+    sent = cookies.for_url(url)
+
+    # then
+    assert sent == ()

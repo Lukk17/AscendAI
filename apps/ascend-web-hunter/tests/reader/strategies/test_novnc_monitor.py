@@ -2,8 +2,6 @@
 
 import asyncio
 import time
-from contextlib import ExitStack
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -15,6 +13,7 @@ from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for, novnc_flow_r
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies.main_frame_response import MainFrameResponses
 from src.reader.strategies.novnc_strategy import _monitor_for_cookies
+from tests.novnc_fake_clock import NoVNCFakeClock
 from tests.reader.novnc.test_flow_registry import FakeRedis
 
 
@@ -49,30 +48,6 @@ def _make_flow(
         request_id="test-request",
         lease_started=time.monotonic(),
     )
-
-
-class _FakeClock:
-    """A monotonic clock that moves only when the monitor sleeps, so its deadline passes only after polls."""
-
-    def __init__(self, now: float) -> None:
-        self.now = now
-        self.sleeps: list[float] = []
-
-    def monotonic(self) -> float:
-        return self.now
-
-    async def sleep(self, seconds: float) -> None:
-        self.sleeps.append(seconds)
-        self.now += seconds
-
-    def installed(self) -> ExitStack:
-        stack = ExitStack()
-        stack.enter_context(
-            patch("src.reader.strategies.novnc_strategy.time", new=SimpleNamespace(monotonic=self.monotonic))
-        )
-        stack.enter_context(patch("src.reader.strategies.novnc_strategy.asyncio.sleep", new=self.sleep))
-
-        return stack
 
 
 @pytest.fixture(autouse=True)
@@ -627,7 +602,7 @@ async def test_rejected_outcome_maps_to_blocked_timeout() -> None:
     )
     factory = _outcome_factory("https://outcome-rejected.com/", "<html><body>wall</body></html>")
     flow = _make_flow("https://outcome-rejected.com/", "captcha")
-    clock = _FakeClock(flow.lease_started)
+    clock = NoVNCFakeClock(flow.lease_started)
 
     # when
     with (
@@ -897,7 +872,7 @@ async def test_monitor_never_sleeps_past_its_deadline() -> None:
     # given
     factory, _browser, _ctx, _page = _build_playwright_factory()
     flow = _make_flow("http://short-site.com", "captcha")
-    clock = _FakeClock(flow.lease_started)
+    clock = NoVNCFakeClock(flow.lease_started)
     flow.lease_started -= 59.5
 
     # when
@@ -928,6 +903,7 @@ async def test_poll_log_lines_carry_flow_id_and_slot(caplog: pytest.LogCaptureFi
     factory, _browser, context, _page = _build_playwright_factory()
     context.cookies = AsyncMock(side_effect=[RuntimeError("transient"), [], []])
     flow = _make_flow("http://log-poll.com", "captcha", slot=2)
+    clock = NoVNCFakeClock(flow.lease_started)
 
     # when
     with (
@@ -935,6 +911,7 @@ async def test_poll_log_lines_carry_flow_id_and_slot(caplog: pytest.LogCaptureFi
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=factory),
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_TIMEOUT_SECONDS", 0.2),
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_COOKIE_SYNC_POLL_SECONDS", 0.01),
+        clock.installed(),
     ):
         await _monitor_for_cookies(flow)
 
@@ -998,7 +975,7 @@ async def test_a_window_whose_page_never_loaded_saves_nothing_and_does_not_resol
     page.content = AsyncMock(return_value=_READABLE_PAGE)
     flow = _make_flow(_LOADED_ADDRESS, intervention_type)
     finish = AsyncMock()
-    clock = _FakeClock(flow.lease_started)
+    clock = NoVNCFakeClock(flow.lease_started)
 
     # when
     with (

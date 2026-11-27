@@ -10,14 +10,16 @@ import asyncio
 import ipaddress
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 from http.cookiejar import Cookie
 from typing import Any, Final
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from ascend_python_common.uri_guard import (
     FetchPolicy,
     FetchTarget,
     HopAnswer,
+    UnsafeUriError,
     follow_guarded_redirects,
 )
 from curl_cffi import CurlOpt
@@ -30,6 +32,33 @@ NO_COMPRESSION_HEADERS: Final[dict[str, str]] = {"Accept-Encoding": "identity"}
 
 _HTTPS_SCHEME: Final[str] = "https"
 _STREAM_STOP_GRACE_SECONDS: Final[float] = 1.0
+_IDNA: Final[str] = "idna"
+_ASCII: Final[str] = "ascii"
+
+
+def _ascii_host(host: str) -> str:
+    """*host* as libcurl sends it, a name in ASCII by the IDNA encoding the address lookup of the guard used.
+
+    Raises:
+        UnsafeUriError: when *host* has no ASCII form.
+    """
+    if host.isascii():
+        return host
+    try:
+        return host.encode(_IDNA).decode(_ASCII)
+    except UnicodeError as error:
+        raise UnsafeUriError("host has no ASCII form") from error
+
+
+def _ascii_target(target: FetchTarget) -> FetchTarget:
+    """*target* addressed by the ASCII name libcurl looks up, so its pinned address entry is the one used."""
+    if target.host is None or target.host.isascii():
+        return target
+    host = _ascii_host(target.host)
+    parts = urlsplit(target.url)
+    netloc = host if parts.port is None else f"{host}:{parts.port}"
+
+    return replace(target, url=urlunsplit(parts._replace(netloc=netloc)), host=host)
 
 
 def _resolve_entries(target: FetchTarget) -> list[str]:
@@ -143,12 +172,14 @@ def _host_only_cookie(cookie: StoredCookie, host: str) -> Cookie:
 def curl_cookies(matched: tuple[StoredCookie, ...], host: str) -> Cookies:
     """The curl_cffi jar of *matched* that keeps each cookie's domain, path and secure flag in libcurl.
 
-    A host-only cookie is bound to *host*, the host of the hop it goes with, and matches no subdomain.
+    A host-only cookie is bound to *host*, the host of the hop it goes with, in the ASCII form libcurl
+    compares, and matches no subdomain.
     """
     jar = Cookies()
+    curl_host = _ascii_host(host)
     for cookie in matched:
         if cookie.host_only:
-            jar.jar.set_cookie(_host_only_cookie(cookie, host))
+            jar.jar.set_cookie(_host_only_cookie(cookie, curl_host))
             continue
         jar.set(cookie.name, cookie.value, domain=f".{cookie.domain}", path=cookie.path, secure=cookie.secure)
 
@@ -166,10 +197,16 @@ def make_send_hop(
     """Build the curl_cffi hop that pins each target and sends the stored *cookies* that match it.
 
     A hop *send_cookies_to* refuses gets no cookie and an emptied session jar. Every other hop gets
-    the stored cookies whose domain, path and secure flag match its address (RFC 6265).
+    the stored cookies whose domain, path and secure flag match its address (RFC 6265). A hop to a
+    Unicode name is sent to its ASCII name, the name its pinned address entry holds, because libcurl
+    looks up the ASCII name and ignores an entry under the Unicode one, measured with curl_cffi.
+
+    Raises:
+        UnsafeUriError: when the host of a hop has no ASCII form.
     """
 
-    async def send_hop(target: FetchTarget) -> HopAnswer[Any]:
+    async def send_hop(checked: FetchTarget) -> HopAnswer[Any]:
+        target = _ascii_target(checked)
         session.curl_options[CurlOpt.RESOLVE] = _resolve_entries(target)
         hop_kwargs: dict[str, Any] = dict(extra_kwargs)
         matched: tuple[StoredCookie, ...] = ()

@@ -11,6 +11,7 @@ from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, StoredReplay
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies.main_frame_response import MainFrameResponses
+from tests.novnc_fake_clock import NoVNCFakeClock
 
 
 def _verdict(*, wall: bool, accepted: bool) -> ChallengeVerdict:
@@ -133,6 +134,9 @@ async def test_novnc_captcha_monitor_saves_nothing_when_clearance_appears_on_a_w
     mock_p.__aexit__ = AsyncMock(return_value=False)
     mock_p.chromium.launch = AsyncMock(return_value=browser)
 
+    flow = _make_flow("https://nowsecure.nl/", "captcha")
+    clock = NoVNCFakeClock(flow.lease_started)
+
     # when
     with (
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=mock_p),
@@ -146,8 +150,9 @@ async def test_novnc_captcha_monitor_saves_nothing_when_clearance_appears_on_a_w
             "src.reader.strategies.novnc_strategy.assess",
             return_value=_verdict(wall=True, accepted=False),
         ),
+        clock.installed(),
     ):
-        await ns._monitor_for_cookies(_make_flow("https://nowsecure.nl/", "captcha"))
+        await ns._monitor_for_cookies(flow)
 
     # then
     assert page.content.await_count >= 2
@@ -398,6 +403,9 @@ async def test_a_window_on_a_stored_clearance_stays_open_while_the_page_is_a_wal
     mock_p.__aexit__ = AsyncMock(return_value=False)
     mock_p.chromium.launch = AsyncMock(return_value=browser)
 
+    flow = _make_flow("https://example.com/", "captcha")
+    clock = NoVNCFakeClock(flow.lease_started)
+
     # when
     with (
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=mock_p),
@@ -414,8 +422,9 @@ async def test_a_window_on_a_stored_clearance_stays_open_while_the_page_is_a_wal
         ) as mock_save,
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_TIMEOUT_SECONDS", 0.05),
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_COOKIE_SYNC_POLL_SECONDS", 0.01),
+        clock.installed(),
     ):
-        await ns._monitor_for_cookies(_make_flow("https://example.com/", "captcha"))
+        await ns._monitor_for_cookies(flow)
 
     # then
     assert page.content.await_count >= 2

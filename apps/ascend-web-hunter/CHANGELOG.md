@@ -323,6 +323,25 @@ after the last of them. The later three add their own lines.
   ADR-022 D12 records it.
 - A NoVNC login poll counts the localStorage of a frame toward the live read budget and reads at most 16 origins, each
   once, so a page with a huge localStorage or many site frames cannot make a poll grow.
+- A replay that fails on IndexedDB data restores origins alone only while the state holds IndexedDB of at most
+  `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE`, default 8, origins, and each copy remembers for one hour that a stored
+  state failed, so the next read makes one context. Before, an import with 500 origins made about 500 contexts and
+  250000 page loads on every read. ADR-022 D10 records it.
+- A read cancelled while a replay context is being made closes that context once it is made. Before, the context
+  stayed open in the pooled browser. ADR-022 D10 records it.
+- An IndexedDB key path array whose parts reach one array, such as `["a", "a"]`, is accepted, because both browsers
+  restore it, measured. Before, the import refused it and every save left the record out. ADR-022 D14 records it.
+- The domain metric label comes from the same site rule as a stored session, so a host under a private suffix such as
+  `alice.github.io` has its own label and a host no site can have is labelled `other`.
+- A replay leaves out a cookie of an older record that no browser restores. Before, such a cookie failed the whole
+  Chromium context. ADR-022 D12 records it.
+- A fetch tier sends a stored cookie of an IPv6 address or of a Unicode name to that host, compared in the form the
+  browsers store it, and a host with a trailing dot gets no stored cookie, as in both browsers. ADR-022 D12 records
+  it.
+- A pinned fetch to a Unicode name connects to the address the guard checked, and a host with no ASCII form is refused
+  with `unsafe_uri`. Before, libcurl ignored the pinned address of a Unicode name and made its own lookup. ADR-022 D15
+  records it.
+- Five NoVNC tests run on a fake clock, so a slow machine no longer fails them.
 
 ## [0.0.15] - <release date>
 

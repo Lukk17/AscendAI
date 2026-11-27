@@ -338,6 +338,21 @@ The stored login SHALL lose an origin's IndexedDB only when a Chromium tier fail
 - **WHEN** a newer save lands after the removal read the stored record and before it writes
 - **THEN** the newer save stays
 
+### Requirement: A failed restore makes a bounded number of contexts
+
+After a Chromium restore fails on the stored data, the helper SHALL restore each origin's IndexedDB alone only while the state holds IndexedDB of at most `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` origins, default 8, and otherwise SHALL replay without IndexedDB and keep it stored. Each copy SHALL replay a state whose IndexedDB failed without it in one context for an hour or until a new save changes it. A context a restore makes after its read is cancelled SHALL be closed.
+
+#### Scenario: A login of 500 subdomain origins
+
+- **WHEN** an imported login for `victim.com` holds IndexedDB of 500 subdomain origins and one record a Chromium restore fails on
+- **THEN** the read makes at most 10 contexts and the stored IndexedDB stays
+- **AND** the next read makes one context
+
+#### Scenario: A cancelled read
+
+- **WHEN** a read is cancelled while a restore makes its context
+- **THEN** that context is closed once it is made
+
 ### Requirement: An IndexedDB record nests at most 200 levels
 
 A `key`, `keyEncoded`, `value` or `valueEncoded` SHALL nest at most 200 levels of arrays and objects. The import SHALL refuse a deeper one with `400 validation`, also when the body nests too deep to parse, and SHALL never answer `500`. Every save SHALL leave such a record out instead of failing.
@@ -349,7 +364,7 @@ A `key`, `keyEncoded`, `value` or `valueEncoded` SHALL nest at most 200 levels o
 
 ### Requirement: An IndexedDB key reaches each array once
 
-A key SHALL reach each array once, as the IndexedDB specification converts a value to a key, and nest at most 200 levels, also through references. A value SHALL reach no array twice at a key path of its store or of an index, because both browsers walk a shared array again on each visit. The import SHALL refuse a break with `400 validation` and never `500`, every save SHALL leave the record out, and each check SHALL take time in proportion to the record.
+A key SHALL reach each array once, as the IndexedDB specification converts a value to a key, and nest at most 200 levels, also through references. Each part of a key path array SHALL convert alone, as both browsers do. No part of a key path of a store or an index SHALL reach an array twice, because both browsers walk it again on each visit. The import SHALL refuse a break with `400 validation`, a save SHALL leave the record out, and each check SHALL take time in proportion to the record.
 
 #### Scenario: A key of 40 doubling levels
 
@@ -360,6 +375,11 @@ A key SHALL reach each array once, as the IndexedDB specification converts a val
 
 - **WHEN** a capture holds a `keyEncoded` of 40 doubling levels
 - **THEN** it is saved without that record within one second
+
+#### Scenario: Two parts of a key path array reach one array
+
+- **WHEN** a store keyed by `["a", "b"]` holds a record whose `b` is the array at `a`
+- **THEN** the record is kept, as Chromium 148 and Camoufox restore it
 
 ### Requirement: A cookie domain is stored as the browsers store it
 
@@ -379,6 +399,30 @@ The import SHALL store each cookie domain in the form the browsers store it, the
 
 - **WHEN** a record stored before these checks holds a cookie for `.github.io`
 - **THEN** a request to `alice.github.io` or `bob.github.io` carries no such cookie
+
+### Requirement: A request host is compared in the form the browsers store
+
+A stored cookie SHALL go with a request only when its host matches the request host in the form the browsers store a cookie host in, an IPv6 address in brackets and a name in ASCII. A request to a host with a trailing dot, or to an address with a zone, SHALL carry no stored cookie, as Chromium 148 and Camoufox send none. A replay SHALL leave out every stored cookie the save rule refuses.
+
+#### Scenario: An IPv6 address
+
+- **WHEN** the stored login holds a host-only cookie for `[::1]`
+- **THEN** a request to `http://[::1]/` carries it
+
+#### Scenario: A name in Unicode
+
+- **WHEN** the stored login holds a cookie for `xn--9ca.com`
+- **THEN** a request to `https://é.com/` carries it
+
+#### Scenario: A trailing dot
+
+- **WHEN** the stored login holds a cookie for `example.com`
+- **THEN** a request to `https://example.com./` carries no stored cookie
+
+#### Scenario: An older record with a cookie no browser restores
+
+- **WHEN** a record saved before the save rule holds a cookie whose value holds a tab
+- **THEN** the replay leaves that cookie out and the browser tier makes its context
 
 ### Requirement: A browser tier saves only the WAF clearance it earned
 

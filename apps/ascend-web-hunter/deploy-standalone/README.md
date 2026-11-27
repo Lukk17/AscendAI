@@ -183,6 +183,7 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | CHALLENGE_WEIGHT_PHRASE_BODY | No | Weight of the phrase_body signal. Code default `30` applies when unset. |
 | CAMOUFOX_ENABLED | No | Route reads through the 4b-camoufox tier. Code default `true` applies when unset. |
 | TIER_MEMORY_TTL_SECONDS | No | TTL in seconds for the per-domain tier memory. Code default `86400` applies when unset. |
+| SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE | No | Most origins whose IndexedDB a Chromium replay restores one at a time after a restore fails on the stored data. A stored session with more such origins replays without IndexedDB for that read and keeps it. Code default `8` applies when unset. |
 | NETWORKIDLE_POLL_MS | No | Page-quiet poll interval in milliseconds for browser tiers. Code default `1000` applies when unset. |
 | SCROLL_PAUSE_MS | No | Pause in milliseconds between two scroll steps. Code default `200` applies when unset. |
 | EXTRACTION_SCHEMA_MAX_BYTES | No | Maximum size in bytes of the caller-supplied extraction schema. Code default `16384` applies when unset. |

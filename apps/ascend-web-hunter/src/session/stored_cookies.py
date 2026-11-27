@@ -2,7 +2,8 @@
 
 A stored cookie goes with a request only when the request host matches its domain (exactly, for a
 host-only cookie), the request path matches its path, the request is https when the cookie is
-Secure, and the cookie has not expired. A Playwright cookie whose domain starts with a dot is a
+Secure, and the cookie has not expired. The request host is compared in the form the browsers store a
+cookie host in, see `request_cookie_host`. A Playwright cookie whose domain starts with a dot is a
 domain cookie, every other one is host-only.
 """
 
@@ -18,15 +19,32 @@ from src.session.cookie_shape import is_cookie_domain, stored_cookie_host
 _HTTPS_SCHEME: Final[str] = "https"
 _ROOT_PATH: Final[str] = "/"
 _DOMAIN_COOKIE_MARK: Final[str] = "."
+_ADDRESS_OPEN: Final[str] = "["
+_ADDRESS_CLOSE: Final[str] = "]"
+_IPV6_SEPARATOR: Final[str] = ":"
 
 
 def _is_address(host: str) -> bool:
     try:
-        ipaddress.ip_address(host)
+        ipaddress.ip_address(host.removeprefix(_ADDRESS_OPEN).removesuffix(_ADDRESS_CLOSE))
     except ValueError:
         return False
 
     return True
+
+
+def request_cookie_host(hostname: str) -> str | None:
+    """The host the browsers store a cookie of a request to *hostname*, a URL hostname, under, or None.
+
+    An IPv6 address comes back in brackets and a name in ASCII. None for a host the browsers send no
+    stored cookie to, such as an address with a zone or a name with a trailing dot, which Chromium 148
+    and Camoufox were both measured to send no cookie of the name without it.
+    """
+    form = f"{_ADDRESS_OPEN}{hostname}{_ADDRESS_CLOSE}" if _IPV6_SEPARATOR in hostname else hostname
+    if hostname.endswith(_DOMAIN_COOKIE_MARK) or not is_cookie_domain(form):
+        return None
+
+    return stored_cookie_host(form)
 
 
 def _path_matches(request_path: str, cookie_path: str) -> bool:
@@ -108,7 +126,7 @@ class StoredCookies:
     def for_url(self, url: str, now: float | None = None) -> tuple[StoredCookie, ...]:
         """The cookies a request to *url* carries, *now* defaulting to the current time."""
         parts = urlsplit(url)
-        host = parts.hostname or ""
+        host = request_cookie_host(parts.hostname or "")
         if not host:
             return ()
         path = parts.path if parts.path.startswith(_ROOT_PATH) else _ROOT_PATH

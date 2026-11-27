@@ -2,9 +2,10 @@ import asyncio
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
+from urllib.parse import urlsplit
 
 import pytest
-from ascend_python_common.uri_guard import FetchTarget, HopAnswer
+from ascend_python_common.uri_guard import FetchTarget, HopAnswer, UnsafeUriError
 from curl_cffi import CurlOpt
 
 from src.fetch import pinned_fetch
@@ -180,6 +181,75 @@ class _HopSession:
         return MagicMock(status_code=200, headers={})
 
 
+class _UrlSession(_HopSession):
+    def __init__(self) -> None:
+        super().__init__()
+        self.urls: list[str] = []
+        self.resolves: list[list[str]] = []
+
+    async def get(self, _url: str, **kwargs: Any) -> Any:
+        self.urls.append(_url)
+        self.resolves.append(list(self.curl_options[CurlOpt.RESOLVE]))
+
+        return await super().get(_url, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("target", "sent_url", "resolve"),
+    [
+        pytest.param(
+            FetchTarget(url="https://é.com/a?q=é", host="é.com", port=443, addresses=("93.184.216.34",)),
+            "https://xn--9ca.com/a?q=é",
+            ["xn--9ca.com:443:93.184.216.34"],
+            id="a-unicode-name",
+        ),
+        pytest.param(
+            FetchTarget(
+                url="http://www.É.com:8080/a", host="www.é.com", port=8080, addresses=("2001:db8::1",)
+            ),
+            "http://www.xn--9ca.com:8080/a",
+            ["www.xn--9ca.com:8080:[2001:db8::1]"],
+            id="a-unicode-name-in-capitals-with-a-port",
+        ),
+        pytest.param(
+            FetchTarget(
+                url="https://example.com./a", host="example.com.", port=443, addresses=("93.184.216.34",)
+            ),
+            "https://example.com./a",
+            ["example.com.:443:93.184.216.34"],
+            id="an-ascii-name-left-as-it-is",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_hop_goes_to_the_ascii_name_its_pinned_address_is_entered_under(
+    target: FetchTarget, sent_url: str, resolve: list[str]
+) -> None:
+    # given
+    session = _UrlSession()
+    send_hop = make_send_hop(session, {}, StoredCookies(), 5.0, {}, lambda _url: True)
+
+    # when
+    await send_hop(target)
+
+    # then
+    assert session.urls == [sent_url]
+    assert session.resolves == [resolve]
+
+
+@pytest.mark.asyncio
+async def test_a_hop_to_a_name_with_no_ascii_form_is_refused_before_it_is_sent() -> None:
+    # given
+    session = _UrlSession()
+    send_hop = make_send_hop(session, {}, StoredCookies(), 5.0, {}, lambda _url: True)
+    host = "\u00e9" + "a" * 70 + ".com"
+
+    # when / then
+    with pytest.raises(UnsafeUriError):
+        await send_hop(FetchTarget(url=f"https://{host}/", host=host, port=443))
+    assert session.urls == []
+
+
 _LOGIN_COOKIES = StoredCookies(
     (
         StoredCookie("login", "host-only", "login.example.com", host_only=True),
@@ -267,6 +337,31 @@ def test_a_host_only_cookie_reaches_libcurl_bound_to_the_exact_hop_host(host: st
 
     # then
     assert [(m.hostname, m.subdomains) for m in morsels] == [(host, False)]
+
+
+@pytest.mark.parametrize(
+    ("url", "stored_domain", "curl_host"),
+    [
+        pytest.param(
+            "https://é.com/a", "xn--9ca.com", "xn--9ca.com", id="a-unicode-name-libcurl-sends-in-ascii"
+        ),
+        pytest.param(
+            "http://[::1]:8080/a", "[::1]", "::1", id="an-ipv6-address-libcurl-compares-without-brackets"
+        ),
+    ],
+)
+def test_a_host_only_cookie_reaches_libcurl_under_the_host_libcurl_compares(
+    url: str, stored_domain: str, curl_host: str
+) -> None:
+    # given
+    cookie = StoredCookie("sid", "v", stored_domain, host_only=True)
+    request = SimpleNamespace(url=url, headers={})
+
+    # when
+    morsels = curl_cookies((cookie,), urlsplit(url).hostname or "").get_cookies_for_curl(request)
+
+    # then
+    assert [(m.hostname, m.subdomains) for m in morsels] == [(curl_host, False)]
 
 
 @pytest.mark.asyncio

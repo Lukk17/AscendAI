@@ -641,16 +641,81 @@ def test_a_key_encoded_that_reaches_one_array_twice_is_no_key(encoded: dict[str,
     assert encoded_key_identity(encoded) is None
 
 
-def test_a_key_path_array_whose_paths_reach_one_array_is_no_key() -> None:
-    # given
-    shared = {"a": ["x"], "id": 1}
-    record = {"valueEncoded": {"o": [{"k": "a", "v": shared}, {"k": "b", "v": {"ref": 1}}], "id": 0}}
+def _array_reached_by_two_paths(identifier: int, second_path: str) -> dict[str, Any]:
+    shared = {"a": ["x"], "id": identifier + 1}
 
+    return {
+        "valueEncoded": {
+            "o": [{"k": "a", "v": shared}, {"k": second_path, "v": {"ref": identifier + 1}}],
+            "id": identifier,
+        }
+    }
+
+
+def _array_at_a(identifier: int) -> dict[str, Any]:
+    return {"valueEncoded": value_holding("a", {"a": ["x"], "id": identifier + 1}, identifier=identifier)}
+
+
+@pytest.mark.parametrize(
+    ("record", "repeated", "key_path_array"),
+    [
+        pytest.param(_array_at_a(0), _array_at_a(10), ["a", "a"], id="one-path-twice"),
+        pytest.param(
+            _array_reached_by_two_paths(0, "b"),
+            _array_reached_by_two_paths(10, "b"),
+            ["a", "b"],
+            id="two-paths",
+        ),
+    ],
+)
+def test_a_key_path_array_that_reaches_one_array_through_two_parts_keys_the_record_as_both_browsers_do(
+    record: dict[str, Any], repeated: dict[str, Any], key_path_array: list[str]
+) -> None:
     # when
-    refused = unrestorable_records(_store([record], key_path_array=["a", "b"]))
+    refused = unrestorable_records(_store([record, repeated], key_path_array=key_path_array))
 
     # then
-    assert [item.position for item in refused] == [0]
+    assert [(item.position, item.reason) for item in refused] == [(1, "must not hold two records of one key")]
+
+
+def test_an_index_key_path_array_that_reaches_one_array_through_two_parts_indexes_the_record() -> None:
+    # given
+    index = {"name": "by_pair", "keyPathArray": ["a", "b"], "multiEntry": False, "unique": True}
+    first = {"key": "first", **_array_reached_by_two_paths(0, "b")}
+    second = {"key": "second", **_array_reached_by_two_paths(10, "b")}
+
+    # when
+    refused = unrestorable_records(_store([first, second], indexes=[index]))
+
+    # then
+    assert [item.position for item in refused] == [1]
+
+
+def test_a_part_of_a_key_path_array_that_reaches_one_array_twice_is_no_key() -> None:
+    # given
+    record = {"valueEncoded": value_holding("a", _SHARED_ARRAY, identifier=0)}
+
+    # when
+    refused = unrestorable_records(_store([record], key_path_array=["a", "a"]))
+
+    # then
+    assert [(item.position, item.reason) for item in refused] == [
+        (0, "a store with a key path and no autoIncrement needs a valid key in every value")
+    ]
+
+
+def test_a_part_of_an_index_key_path_array_that_reaches_one_array_twice_refuses_the_record() -> None:
+    # given
+    index = {"name": "by_pair", "keyPathArray": ["a", "a"], "multiEntry": False, "unique": False}
+    record = {"key": "k", "valueEncoded": value_holding("a", _SHARED_ARRAY, identifier=0)}
+
+    # when
+    refused = unrestorable_records(_store([record], indexes=[index]))
+
+    # then
+    assert [(item.position, item.reason) for item in refused] == [
+        (0, "a value must reach no array twice at a key path of its store or of an index")
+    ]
 
 
 def test_a_multi_entry_index_reaching_one_array_twice_refuses_the_record() -> None:

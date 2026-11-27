@@ -28,6 +28,7 @@ from src.reader.strategies.novnc_strategy import (
 from src.reader.strategies.playwright_strategy import PlaywrightStrategy
 from src.session.session_manager import session_manager
 from src.validator.url_validator import URLValidator
+from tests.novnc_fake_clock import NoVNCFakeClock
 from tests.reader.novnc.test_flow_registry import FakeRedis
 from tests.stored_cookie_values import cookie_values
 
@@ -262,11 +263,13 @@ async def test_a_valid_stored_login_survives_an_abandoned_establish() -> None:
     url = "https://www.shop-site.com/"
     await _store_login(url, "work")
     scripted = _ScriptedBrowser([_Step(url, _LOGIN_FORM, [_cookie("_ga", "anonymous")])])
+    clock = NoVNCFakeClock(time.monotonic())
 
     # when
     with (
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=scripted.factory()),
         patch.object(settings, "NOVNC_TIMEOUT_SECONDS", 0.3),
+        clock.installed(),
         patch.object(settings, "PUBLIC_VNC_URL", "http://vnc"),
         patch.object(settings, "NOVNC_PUBLIC_URL", None),
     ):

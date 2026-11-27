@@ -1,5 +1,6 @@
 """Tests for per-domain metric label with cardinality cap (task 7.2)."""
 
+import time
 from collections.abc import Iterator
 
 import pytest
@@ -97,3 +98,31 @@ def test_strategy_counter_includes_domain_label() -> None:
 
     # then
     assert 'domain="example.com"' in payload
+
+
+def test_a_host_under_a_private_suffix_is_labelled_by_its_site_as_a_stored_session_is() -> None:
+    # when
+    labels = [domain_label("https://alice.github.io/"), domain_label("https://bob.github.io/")]
+
+    # then
+    assert labels == ["alice.github.io", "bob.github.io"]
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        pytest.param("xn--a-" + "a" * 200_000 + ".com", id="a-punycode-label-of-200000-characters"),
+        pytest.param("a" * 64 + ".com", id="a-label-of-64-characters"),
+        pytest.param(".".join(["a"] * 130) + ".com", id="a-host-of-263-characters"),
+    ],
+)
+def test_a_host_no_site_can_have_is_labelled_other_within_one_second(host: str) -> None:
+    # given
+    started = time.perf_counter()
+
+    # when
+    label = domain_label(f"https://{host}/")
+
+    # then
+    assert time.perf_counter() - started < 1.0
+    assert label == "other"

@@ -283,6 +283,15 @@ class Settings(ServiceSettings):
         default="default",
         description="Profile label used when no profile is specified per-request",
     )
+    SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE: int = Field(
+        default=8,
+        ge=1,
+        description=(
+            "Most origins whose IndexedDB a Chromium replay restores one at a time after a restore fails "
+            "on the stored data. A stored session with more such origins replays without IndexedDB for "
+            "that read and keeps it"
+        ),
+    )
     TIER_MEMORY_TTL_SECONDS: int = Field(
         default=86400,
         ge=60,

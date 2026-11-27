@@ -141,6 +141,16 @@ def _flush_fake_redis() -> None:
 
 
 @pytest.fixture(autouse=True)
+def forget_failed_restores() -> Iterator[None]:
+    """Every test starts with no stored state remembered as failing to restore its IndexedDB."""
+    from src.session.replay_context import failed_restores
+
+    failed_restores.clear()
+    yield
+    failed_restores.clear()
+
+
+@pytest.fixture(autouse=True)
 def stub_browser_pool(monkeypatch: pytest.MonkeyPatch) -> None:
     """Replace the real BrowserPool with mocks; no Chromium launched in unit tests."""
     from src.runtime import browser_pool as bp_module
