@@ -282,7 +282,13 @@ async def test_a_hop_to_a_name_with_no_ascii_form_is_refused_before_it_is_sent(h
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "location", ["http://%65vil.example/next", "http://127.0.0.1\\.evil.example/", "http://foo.123/"]
+    "location",
+    [
+        "http://%65vil.example/next",
+        "http://127.0.0.1\\.evil.example/",
+        "http://foo.123/",
+        "http://[v1.evil.example]/next",
+    ],
 )
 async def test_a_redirect_location_whose_host_no_browser_reaches_is_refused(location: str) -> None:
     # given
@@ -520,6 +526,8 @@ def test_a_fetch_address_reaches_the_host_a_url_field_gives(url: str) -> None:
         pytest.param("http://%65vil.example/", id="a-percent-encoded-name"),
         pytest.param("http://127.0.0.1\\.evil.example/", id="a-backslash-in-the-name"),
         pytest.param("http://foo.123/", id="a-name-ending-in-a-number"),
+        pytest.param("http://[v1.example]/", id="an-ipvfuture-form"),
+        pytest.param("http://user@[v1.evil.example]:8080/a", id="an-ipvfuture-form-with-user-and-port"),
     ],
 )
 def test_an_address_whose_host_no_browser_reaches_is_refused(url: str) -> None:

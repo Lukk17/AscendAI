@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from src.session.cookie_shape import (
+    browser_host,
     canonical_cookie_domain,
     is_cookie_domain,
     is_restorable_cookie,
@@ -352,7 +353,8 @@ def test_a_domain_with_a_label_of_200000_characters_is_refused_within_one_second
     [
         pytest.param("https://user@ΟΔΟΣ-a.gr:8443/x", "ΟΔΟΣ-a.gr", id="a-name-as-written"),
         pytest.param("http://a@b@Example.COM/", "Example.COM", id="after-the-last-at-sign"),
-        pytest.param("http://[0:0::1]:80/", "0:0::1", id="an-address-without-brackets"),
+        pytest.param("http://[0:0::1]:80/", "[0:0::1]", id="an-address-in-its-brackets"),
+        pytest.param("http://[v1.example]/", "[v1.example]", id="an-ipvfuture-form-in-its-brackets"),
         pytest.param("http://%65vil.example/", "%65vil.example", id="percent-encoding-kept"),
     ],
 )
@@ -367,3 +369,22 @@ def test_the_host_of_a_url_is_its_host_text_as_written(url: str, host: str) -> N
 def test_a_url_that_does_not_parse_or_names_no_host_has_no_host(url: str) -> None:
     # when / then
     assert url_host(url) is None
+
+
+@pytest.mark.parametrize(
+    ("host", "reached"),
+    [
+        pytest.param("[0:0::1]", "::1", id="an-ipv6-address-in-brackets"),
+        pytest.param("0:0::1", "::1", id="an-ipv6-address-without-brackets"),
+        pytest.param("[::FFFF:1.2.3.4]", "::ffff:102:304", id="an-ipv4-mapped-address-in-brackets"),
+    ],
+)
+def test_a_bracketed_host_reaches_its_ipv6_address(host: str, reached: str) -> None:
+    # when / then
+    assert browser_host(host) == reached
+
+
+@pytest.mark.parametrize("host", ["[v1.example]", "[vF.addr]", "[1.2.3.4]", "[evil.example]", "[]"])
+def test_a_bracketed_host_that_is_no_ipv6_address_has_no_browser_form(host: str) -> None:
+    # when / then
+    assert browser_host(host) is None

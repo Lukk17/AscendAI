@@ -372,6 +372,12 @@ after the last of them. The later three add their own lines.
   `8.8.8.8:443`. ADR-022 D15 records it.
 - Session status and clear make no address lookup, on REST and MCP, so a session stored for a name that no longer
   resolves can still be cleared. ADR-022 D15 records it.
+- REST session status passes its address through the same browser form as REST clear and MCP status, so a host with a
+  label of 64 characters answers `400 unsafe_uri` there too. Before, REST status answered `200` with status `none`.
+  ADR-022 D15 records it.
+- A host in brackets is judged as an IPv6 address only, so `http://[v1.evil.example]/` is refused with `unsafe_uri`,
+  as Chromium and Camoufox refuse it. Before, it was rewritten to `http://v1.evil.example/` and fetched, also as a
+  redirect or a crawl link. ADR-022 D15 records it.
 - Five NoVNC tests run on a fake clock, so a slow machine no longer fails them.
 
 ## [0.0.15] - <release date>

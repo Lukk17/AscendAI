@@ -330,6 +330,35 @@ async def test_a_link_written_in_unicode_is_judged_queued_and_seen_in_the_form_a
     assert stored.counts.skipped_unsafe == 1
 
 
+async def test_a_link_to_an_ipvfuture_host_is_skipped_as_unsafe_before_the_guard(
+    worker: WorkerHarness, redis: FakeRedis, reader: FakeReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given a page linking an address in brackets that no browser reaches
+    judged: list[str] = []
+
+    async def recording_guard(url: str, policy: Any) -> Any:
+        judged.append(url)
+
+        return await _allow_guard(url, policy)
+
+    monkeypatch.setattr(worker_module, "check_fetch_uri", recording_guard)
+    reader.pages["https://xn--fa-hia.de/"] = {
+        "content": "home",
+        "links": {1: "https://[v1.xn--fa-hia.de]/x"},
+        "status": "success",
+    }
+    _, record = await _submit(redis, ["https://faß.de/"])
+
+    # when
+    await _drain(worker)
+
+    # then
+    assert reader.calls == ["https://xn--fa-hia.de/"]
+    assert judged == []
+    stored = await _stored(redis, record.job_id)
+    assert stored.counts.skipped_unsafe == 1
+
+
 async def test_a_sitemap_address_written_in_unicode_is_read_in_the_form_a_browser_reaches(
     worker: WorkerHarness, redis: FakeRedis, reader: FakeReader
 ) -> None:

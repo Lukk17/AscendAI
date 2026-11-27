@@ -396,3 +396,40 @@ async def test_an_mcp_status_answers_what_the_rest_status_answers(client: AsyncC
     assert {**mcp, ttl: None} == {**rest, ttl: None}
     assert abs(float(mcp[ttl]) - float(rest[ttl])) <= 1.0
     assert guard.judged == []
+
+
+_LABEL_TOO_LONG = "https://" + "a" * 64 + ".example.net/page"
+
+
+@pytest.mark.asyncio
+async def test_a_rest_status_of_a_host_with_no_browser_form_answers_unsafe_uri(client: AsyncClient) -> None:
+    # when
+    resp = await client.post("/api/v2/web/session/status", json={"url": _LABEL_TOO_LONG})
+
+    # then
+    assert (resp.status_code, resp.json()["code"]) == (400, "unsafe_uri")
+
+
+@pytest.mark.asyncio
+async def test_an_mcp_status_of_a_host_with_no_browser_form_answers_unsafe_uri() -> None:
+    # when
+    with pytest.raises(ToolError) as refused:
+        await session_status(_LABEL_TOO_LONG)
+
+    # then
+    assert str(refused.value).startswith("unsafe_uri: ")
+
+
+@pytest.mark.asyncio
+async def test_a_rest_status_reads_the_session_of_the_address_a_browser_reaches(client: AsyncClient) -> None:
+    # given
+    status = AsyncMock(return_value=SimpleNamespace(to_dict=dict))
+
+    # when
+    with patch.object(session_manager, "status", new=status):
+        resp = await client.post("/api/v2/web/session/status", json={"url": _UNICODE})
+
+    # then
+    assert resp.status_code == 200
+    assert status.await_args is not None
+    assert status.await_args.args[0] == _REACHED

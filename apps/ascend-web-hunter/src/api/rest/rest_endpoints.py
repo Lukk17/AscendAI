@@ -647,7 +647,7 @@ async def session_status(request: SessionStatusRequest) -> dict[str, Any]:
     """
     Query the auth session status for a URL + profile.
     """
-    url_str = str(request.url)
+    url_str = browser_url(str(request.url))
     info = await session_manager.status(url_str, request.profile)
     return {"url": url_str, **info.to_dict()}
 

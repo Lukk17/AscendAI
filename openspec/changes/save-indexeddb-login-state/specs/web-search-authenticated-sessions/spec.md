@@ -418,12 +418,17 @@ Each distinct path, part key and array check SHALL be worked out once per record
 
 ### Requirement: Session status and clear make no address lookup
 
-Session status and clear SHALL make no request to the site and SHALL run no address check, on REST and MCP. They SHALL key the session by the address a browser reaches and refuse a host with no such form, with `400 validation` where the URL type of a REST body refuses it and `unsafe_uri` on MCP. Session establish SHALL keep the full address check. An MCP status SHALL answer what the REST status answers.
+Session status and clear SHALL make no request to the site and SHALL run no address check, on REST and MCP. They SHALL key the session by the address a browser reaches and refuse a host with no such form, with `400 validation` where the URL type of a REST body refuses it and `unsafe_uri` otherwise, on both surfaces. Session establish SHALL keep the full address check. An MCP status SHALL answer what the REST status answers.
 
 #### Scenario: Clearing a session whose name no longer resolves
 
 - **WHEN** a session is stored for `https://www.example.net/` and the name no longer resolves
 - **THEN** a REST clear and an MCP clear answer with `existed` true and the session is gone
+
+#### Scenario: Status of a host with a label too long for a browser
+
+- **WHEN** a REST or an MCP status names a host with a label of 64 characters
+- **THEN** both refuse it with `unsafe_uri`
 
 ### Requirement: A cookie domain is stored as the browsers store it
 

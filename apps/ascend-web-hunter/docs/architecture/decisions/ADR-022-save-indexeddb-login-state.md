@@ -27,7 +27,9 @@ with no site in D12, the key budget of a store in D14, and the address a browser
 the same day after the review of commit `b58c285`: every check of the guard judges the address a browser reaches, in
 D15. Amended an eleventh time the same day after the review of commit `51aaa71`: a walk per record beside the walk of
 the store in D14, and in D15 the host read as written, the refusal of every host with no browser form, the name
-libcurl is sent to, the checked host of the tunnel, and no address check for session status and clear.
+libcurl is sent to, the checked host of the tunnel, and no address check for session status and clear. Amended a
+twelfth time the same day after the review of commit `f1a0d02`: in D15 the REST status passes its address through
+`browser_url`, and a host in brackets is judged as an IPv6 address only.
 
 ## Context
 
@@ -545,12 +547,13 @@ a number that is no address. A URL that does not parse or names no host comes ba
 `check_fetch_uri` refuses `http://[::1/`, `http:///path`, `http://:80/`, `http://@/` and `mailto:x@y`, measured, and
 every caller of `browser_url` calls the guard next or hands the address to the redirect loop, which does.
 `browser_url` reads the host as written through `url_host` of `src/session/cookie_shape.py`, the text after the last
-at sign without brackets or port, because `urlsplit` lower-cases it with `str.lower`, which writes a capital sigma
-before a hyphen or at the end of the name as a final sigma, while Chromium 148, Camoufox and Pydantic map every `Σ` to
-`σ`, measured on 2026-11-27: all three gave `xn---a-k9b7bby.gr` for `ΟΔΟΣ-a.gr` and `a.xn--pxavbq` for `a.ΟΔΟΣ`, where
-`urlsplit` led to `xn---a-k9b7bbs.gr` and `a.xn--pxavbm`. `_cookie_site` and `CookieManager.registrable_domain` read
-the host the same way. The name a hop is sent and a host-only cookie is bound under is `browser_host` as well, so
-libcurl gets `xn--fa-hia.de` for `faß.de` and never the `fass.de` of the IDNA codec.
+at sign without its port, an address in its brackets, because `urlsplit` lower-cases it with `str.lower`, which writes
+a capital sigma before a hyphen or at the end of the name as a final sigma, while Chromium 148, Camoufox and Pydantic
+map every `Σ` to `σ`, measured on 2026-11-27: all three gave `xn---a-k9b7bby.gr` for `ΟΔΟΣ-a.gr` and `a.xn--pxavbq`
+for `a.ΟΔΟΣ`, where `urlsplit` led to `xn---a-k9b7bbs.gr` and `a.xn--pxavbm`. `_cookie_site` and
+`CookieManager.registrable_domain` read the host the same way. The name a hop is sent and a host-only cookie is bound
+under is `browser_host` as well, so libcurl gets `xn--fa-hia.de` for `faß.de` and never the `fass.de` of the IDNA
+codec.
 
 The browser tunnel connects to the host the guard returned, not the one the request wrote, directly and in the CONNECT
 line it sends a chained proxy, so `0x08080808:443` reaches the proxy as `8.8.8.8:443` and an allowed host is opened at
@@ -558,9 +561,17 @@ the checked address. Session status and clear make no request to the site, so th
 specifications, the change deltas and this record set no rule for them, and the import requirement of the accepted
 specification, no address lookup because the import makes no request, gives the same answer. The REST clear and
 `_reached_url` of the MCP status and clear tools only pass the address through `browser_url`, so a session stored for
-a name that no longer resolves is still cleared, and the REST status keeps its `HttpUrl` form. Session establish keeps
-the full check. Task 4.8 of the archived change `add-ascend-python-common` had moved all seven checks of that time to
-the library guard, and its tests for status and clear now assert that no check runs.
+a name that no longer resolves is still cleared, and the REST status passes its address through `browser_url` too
+(`src/api/rest/rest_endpoints.py` line 650), so a host with a label of 64 characters, which `HttpUrl` accepts, answers
+`400 unsafe_uri` on REST status as on REST clear and MCP status, where before the review of commit `f1a0d02` REST
+status answered `200` with status `none`. A host in brackets is judged as an IPv6 address only: `url_host` keeps the
+brackets and `browser_host` hands a bracketed host to `_address_host`, which refuses anything that is not IPv6. Before
+the review of commit `f1a0d02`, `url_host` took any text inside brackets, so `http://[v1.evil.example]/`, an IPvFuture
+form that `urlsplit` accepts, was rewritten to `http://v1.evil.example/`, judged and fetched, and a crawl link to it
+was read. Chromium 148 refused that address with "Cannot navigate to invalid URL" and Camoufox with "Invalid url",
+both threw on `new URL`, and `HttpUrl` and `AnyUrl` refused it, measured on 2026-11-27, while `http://[::1]/` loaded
+in both. Session establish keeps the full check. Task 4.8 of the archived change `add-ascend-python-common` had moved
+all seven checks of that time to the library guard, and its tests for status and clear now assert that no check runs.
 
 ## Consequences
 

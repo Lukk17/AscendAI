@@ -28,7 +28,7 @@ Every pinned fetch SHALL check its first address and each redirect location in t
 
 ### Requirement: Every address check judges the address a browser reaches
 
-Every check of the address guard SHALL judge the address in the form a browser reaches, on REST and MCP, for crawl seeds and links, for downloads and in the browser tiers, and SHALL hand that form on. The browser tunnel SHALL connect, directly or through a chained proxy, to the host the guard checked. A host with no such form, ASCII or not, SHALL be refused with `unsafe_uri`, or with `validation` where a URL type refuses it first.
+Every check of the address guard SHALL judge the address in the form a browser reaches, on REST and MCP, for crawl seeds and links, for downloads and in the browser tiers, and SHALL hand that form on. The browser tunnel SHALL connect, directly or through a chained proxy, to the host the guard checked. A host in brackets SHALL be an IPv6 address. A host with no such form, ASCII or not, SHALL be refused with `unsafe_uri`, or with `validation` where a URL type refuses it first.
 
 #### Scenario: A Unicode address on MCP and for a download
 
@@ -52,6 +52,11 @@ Every check of the address guard SHALL judge the address in the form a browser r
 
 - **WHEN** an MCP tool or a download names `https://foo.123/`, `https://%65vil.example/` or `https://127.0.0.1\.evil.example/`
 - **THEN** it is refused with `unsafe_uri` before the guard runs
+
+#### Scenario: A bracketed host that is no IPv6 address
+
+- **WHEN** an MCP tool, a download, a redirect or a crawl link names `http://[v1.evil.example]/`
+- **THEN** it is refused with `unsafe_uri` and `v1.evil.example` is never fetched
 
 #### Scenario: A numeric host in another spelling
 

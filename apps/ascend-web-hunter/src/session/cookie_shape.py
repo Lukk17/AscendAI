@@ -121,7 +121,7 @@ def canonical_cookie_domain(domain: str) -> str:
 
 
 def url_host(url: str) -> str | None:
-    """The host of *url* as written, after the last at sign and without brackets or port.
+    """The host of *url* as written, after the last at sign and without port, an address in its brackets.
 
     None when *url* does not parse or names no host. Unlike `urlsplit`, the text is not lower-cased, so
     `browser_host` maps it as a browser does.
@@ -132,7 +132,8 @@ def url_host(url: str) -> str | None:
         return None
     host_and_port = netloc.rpartition(_USERINFO_END)[2]
     if host_and_port.startswith(_ADDRESS_OPEN):
-        host = host_and_port.removeprefix(_ADDRESS_OPEN).partition(_ADDRESS_CLOSE)[0]
+        address, close = host_and_port.partition(_ADDRESS_CLOSE)[:2]
+        host = address + close
     else:
         host = host_and_port.partition(_PORT_SEPARATOR)[0]
 
@@ -140,13 +141,14 @@ def url_host(url: str) -> str | None:
 
 
 def browser_host(host: str) -> str | None:
-    """*host*, a URL host as `urlsplit` gives it, in the form a browser reaches it, None when it has none.
+    """*host*, a URL host as `urlsplit` or `url_host` gives it, in the form a browser reaches, None for none.
 
     A name comes back in ASCII and lower case with the dot at its end kept, an address in the form the URL
-    standard writes it, without brackets.
+    standard writes it, without brackets. A host in brackets is an IPv6 address or has no form.
     """
-    if _PORT_SEPARATOR in host:
-        address = _address_host(_ADDRESS_OPEN + host + _ADDRESS_CLOSE)
+    if host.startswith(_ADDRESS_OPEN) or _PORT_SEPARATOR in host:
+        bracketed = host if host.startswith(_ADDRESS_OPEN) else _ADDRESS_OPEN + host + _ADDRESS_CLOSE
+        address = _address_host(bracketed)
 
         return None if address is None else address.removeprefix(_ADDRESS_OPEN).removesuffix(_ADDRESS_CLOSE)
     stored = _stored_host(host)
