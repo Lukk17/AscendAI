@@ -399,7 +399,7 @@ A key SHALL reach each array once, as the IndexedDB specification converts a val
 
 ### Requirement: Reading the keys of a store takes time in proportion to the store
 
-Each distinct path, part key and array check SHALL be worked out once per record. Reading the keys of all records of a store SHALL take at most 64 steps for each value its records hold and each key path step of the store and its indexes, and every use of a part key SHALL cost its size again. The record read when no step is left SHALL be refused, with `400 validation` at the import, and every save SHALL leave it out. No limit SHALL apply to the length of a key path array.
+Each distinct path, part key and array check SHALL be worked out once per record. Reading one record's keys SHALL take at most 64 steps per value it holds and per key path step of its store and indexes, all records together 64 per value they hold and per such step once. Each use of a part key SHALL cost its size again. A record that needs a step either budget lacks SHALL be refused, with `400 validation` at the import, and left out of every save. A key path array SHALL have no length limit.
 
 #### Scenario: A key path array of 200000 parts
 
@@ -410,6 +410,20 @@ Each distinct path, part key and array check SHALL be worked out once per record
 
 - **WHEN** a store of 5000 records with a key path and four indexes is read
 - **THEN** every record is kept
+
+#### Scenario: A costly record before small ones
+
+- **WHEN** a store keyed by 200 paths holds first a record whose paths all reach one shared array of 20000 items and then 100 small records
+- **THEN** only the first record is refused
+
+### Requirement: Session status and clear make no address lookup
+
+Session status and clear SHALL make no request to the site and SHALL run no address check, on REST and MCP. They SHALL key the session by the address a browser reaches and refuse a host with no such form, with `400 validation` where the URL type of a REST body refuses it and `unsafe_uri` on MCP. Session establish SHALL keep the full address check. An MCP status SHALL answer what the REST status answers.
+
+#### Scenario: Clearing a session whose name no longer resolves
+
+- **WHEN** a session is stored for `https://www.example.net/` and the name no longer resolves
+- **THEN** a REST clear and an MCP clear answer with `existed` true and the session is gone
 
 ### Requirement: A cookie domain is stored as the browsers store it
 

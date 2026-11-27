@@ -26,7 +26,7 @@ from ascend_python_common.uri_guard import (
 from curl_cffi import CurlOpt
 from curl_cffi.requests import Cookies
 
-from src.session.cookie_shape import browser_host
+from src.session.cookie_shape import browser_host, url_host
 from src.session.site import registrable_site
 from src.session.stored_cookies import StoredCookie, StoredCookies
 
@@ -34,8 +34,6 @@ NO_COMPRESSION_HEADERS: Final[dict[str, str]] = {"Accept-Encoding": "identity"}
 
 _HTTPS_SCHEME: Final[str] = "https"
 _STREAM_STOP_GRACE_SECONDS: Final[float] = 1.0
-_IDNA: Final[str] = "idna"
-_ASCII: Final[str] = "ascii"
 _USERINFO_END: Final[str] = "@"
 _PORT_SEPARATOR: Final[str] = ":"
 _ADDRESS_OPEN: Final[str] = "["
@@ -45,21 +43,18 @@ _ADDRESS_CLOSE: Final[str] = "]"
 def browser_url(url: str) -> str:
     """*url* with its host in the form a browser reaches, see `browser_host`, all else kept as written.
 
-    A URL that does not parse, and an ASCII host no browser reads, come back unchanged for the guard to judge.
+    A URL that does not parse or names no host comes back unchanged, and the guard refuses it.
 
     Raises:
-        UnsafeUriError: when a host that is not ASCII has no form a browser reaches.
+        UnsafeUriError: when its host has no form a browser reaches.
     """
-    try:
-        parts = urlsplit(url)
-    except ValueError:
+    host = url_host(url)
+    if host is None:
         return url
-    host = parts.hostname
-    reached = browser_host(host) if host else None
+    reached = browser_host(host)
     if reached is None:
-        if host is None or host.isascii():
-            return url
         raise UnsafeUriError("host has no form a browser reaches")
+    parts = urlsplit(url)
     userinfo, at, host_and_port = parts.netloc.rpartition(_USERINFO_END)
     if host_and_port.startswith(_ADDRESS_OPEN):
         port = host_and_port.partition(_ADDRESS_CLOSE)[2]
@@ -98,28 +93,28 @@ def _browser_location(location: str | None, url: str) -> str | None:
 
 
 def _ascii_host(host: str) -> str:
-    """*host* as libcurl sends it, a name in ASCII by the IDNA encoding the address lookup of the guard used.
+    """*host* as libcurl sends it, the form a browser reaches, see `browser_host`.
 
     Raises:
-        UnsafeUriError: when *host* has no ASCII form.
+        UnsafeUriError: when *host* has no form a browser reaches.
     """
-    if host.isascii():
-        return host
-    try:
-        return host.encode(_IDNA).decode(_ASCII)
-    except UnicodeError as error:
-        raise UnsafeUriError("host has no ASCII form") from error
+    reached = browser_host(host)
+    if reached is None:
+        raise UnsafeUriError("host has no form a browser reaches")
+
+    return reached
 
 
 def _ascii_target(target: FetchTarget) -> FetchTarget:
-    """*target* addressed by the ASCII name libcurl looks up, so its pinned address entry is the one used."""
-    if target.host is None or target.host.isascii():
-        return target
-    host = _ascii_host(target.host)
-    parts = urlsplit(target.url)
-    netloc = host if parts.port is None else f"{host}:{parts.port}"
+    """*target* addressed by the ASCII name libcurl looks up, so its pinned address entry is the one used.
 
-    return replace(target, url=urlunsplit(parts._replace(netloc=netloc)), host=host)
+    Raises:
+        UnsafeUriError: when its host has no form a browser reaches.
+    """
+    if target.host is None:
+        return target
+
+    return replace(target, url=browser_url(target.url), host=_ascii_host(target.host))
 
 
 def _resolve_entries(target: FetchTarget) -> list[str]:
@@ -186,8 +181,8 @@ def leave_bodies_undecoded(session: Any) -> None:
 
 
 def _cookie_site(url: str) -> str:
-    host = urlsplit(url).hostname or ""
-    host = browser_host(host) or host
+    host = url_host(url) or ""
+    host = browser_host(host) or host.lower()
 
     return registrable_site(host) or host
 

@@ -31,24 +31,30 @@ from src.download.downloader import Downloader
 from src.download.service import DownloadService
 from src.main import create_app
 from src.session.session_manager import session_manager
+from tests.api.rest.test_session_import import _URL as _SESSION_URL
+from tests.api.rest.test_session_import import _payload
 from tests.download.conftest import FakeClock, MemoryObjectStore
 
 _UNICODE = "https://faß.de/page"
 _REACHED = "https://xn--fa-hia.de/page"
 _NO_BROWSER_FORM = "https://\u0378.com/page"
+_NO_BROWSER_FORMS = (
+    pytest.param(_NO_BROWSER_FORM, id="a-unicode-name"),
+    pytest.param("https://%65vil.example/page", id="a-percent-encoded-name"),
+    pytest.param("https://127.0.0.1\\.evil.example/page", id="a-backslash-in-the-name"),
+    pytest.param("https://foo.123/page", id="a-name-ending-in-a-number"),
+)
 
 _REST_GUARD = "src.api.rest.rest_endpoints.check_fetch_uri"
 _MCP_GUARD = "src.api.mcp.mcp_server.check_fetch_uri"
 _CRAWL_GUARD = "src.crawl.job_service.check_fetch_uri"
 _DOWNLOAD_GUARD = "src.download.downloader.check_fetch_uri"
 
-_REST_READ_ROUTES = (
-    "/api/v2/web/read",
-    "/api/v2/web/session/establish",
-    "/api/v2/web/session/clear",
-)
+_REST_READ_ROUTES = ("/api/v2/web/read", "/api/v2/web/session/establish")
+_REST_URL_ROUTES = (*_REST_READ_ROUTES, "/api/v2/web/session/clear")
 
-_MCP_URL_TOOLS: tuple[Callable[..., Any], ...] = (web_read, session_establish, session_status, session_clear)
+_MCP_GUARDED_TOOLS: tuple[Callable[..., Any], ...] = (web_read, session_establish)
+_MCP_URL_TOOLS: tuple[Callable[..., Any], ...] = (*_MCP_GUARDED_TOOLS, session_status, session_clear)
 
 
 class _RefusingGuard:
@@ -108,7 +114,7 @@ async def test_a_rest_address_is_judged_in_the_form_a_browser_reaches(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("route", _REST_READ_ROUTES)
+@pytest.mark.parametrize("route", _REST_URL_ROUTES)
 async def test_a_rest_address_with_no_browser_form_is_refused_before_the_guard(
     client: AsyncClient, route: str
 ) -> None:
@@ -171,15 +177,16 @@ async def test_a_rest_download_address_is_judged_in_the_form_a_browser_reaches(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("url", _NO_BROWSER_FORMS)
 async def test_a_rest_download_address_with_no_browser_form_is_refused_as_unsafe(
-    download_api: AsyncClient,
+    download_api: AsyncClient, url: str
 ) -> None:
     # given
     guard = _RefusingGuard()
 
     # when
     with patch(_DOWNLOAD_GUARD, new=guard):
-        resp = await download_api.post("/api/v2/web/downloads", json={"url": _NO_BROWSER_FORM})
+        resp = await download_api.post("/api/v2/web/downloads", json={"url": url})
 
     # then
     assert (resp.status_code, resp.json()["code"]) == (400, "unsafe_uri")
@@ -187,7 +194,7 @@ async def test_a_rest_download_address_with_no_browser_form_is_refused_as_unsafe
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool", _MCP_URL_TOOLS, ids=lambda tool: tool.__name__)
+@pytest.mark.parametrize("tool", _MCP_GUARDED_TOOLS, ids=lambda tool: tool.__name__)
 async def test_an_mcp_address_is_judged_in_the_form_a_browser_reaches(tool: Callable[..., Any]) -> None:
     # given
     guard = _RefusingGuard()
@@ -202,14 +209,17 @@ async def test_an_mcp_address_is_judged_in_the_form_a_browser_reaches(tool: Call
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("url", _NO_BROWSER_FORMS)
 @pytest.mark.parametrize("tool", _MCP_URL_TOOLS, ids=lambda tool: tool.__name__)
-async def test_an_mcp_address_with_no_browser_form_is_refused_as_unsafe(tool: Callable[..., Any]) -> None:
+async def test_an_mcp_address_with_no_browser_form_is_refused_as_unsafe(
+    tool: Callable[..., Any], url: str
+) -> None:
     # given
     guard = _RefusingGuard()
 
     # when
     with patch(_MCP_GUARD, new=guard), pytest.raises(ToolError) as refused:
-        await tool(_NO_BROWSER_FORM)
+        await tool(url)
 
     # then
     assert str(refused.value).startswith("unsafe_uri: ")
@@ -254,9 +264,11 @@ async def test_an_mcp_session_tool_keys_the_session_by_the_address_a_browser_rea
         "clear": False,
     }
 
+    guard = AsyncMock()
+
     # when
     with (
-        patch(_MCP_GUARD, new=AsyncMock()),
+        patch(_MCP_GUARD, new=guard),
         patch.object(session_manager, operation, new=AsyncMock(return_value=answers[operation])) as called,
         patch.object(mcp_server, "publish_purge", new=AsyncMock()),
     ):
@@ -265,6 +277,7 @@ async def test_an_mcp_session_tool_keys_the_session_by_the_address_a_browser_rea
     # then
     assert called.await_args is not None
     assert called.await_args.args[0] == _REACHED
+    assert guard.await_count == (1 if operation == "establish" else 0)
 
 
 @pytest.mark.asyncio
@@ -311,15 +324,75 @@ async def test_an_mcp_download_address_is_judged_in_the_form_a_browser_reaches()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("url", _NO_BROWSER_FORMS)
 @pytest.mark.usefixtures("downloads_on", "real_downloader")
-async def test_an_mcp_download_address_with_no_browser_form_is_refused_as_unsafe() -> None:
+async def test_an_mcp_download_address_with_no_browser_form_is_refused_as_unsafe(url: str) -> None:
     # given
     guard = _RefusingGuard()
 
     # when
     with patch(_DOWNLOAD_GUARD, new=guard), pytest.raises(ToolError) as refused:
-        await web_download_file(_NO_BROWSER_FORM)
+        await web_download_file(url)
 
     # then
     assert str(refused.value).startswith("unsafe_uri: ")
+    assert guard.judged == []
+
+
+async def _imported_session(client: AsyncClient) -> None:
+    imported = await client.post("/api/v2/web/session/import", json=_payload())
+    assert imported.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_rest_clear_of_a_stored_session_whose_name_does_not_resolve_clears_it(
+    client: AsyncClient,
+) -> None:
+    # given
+    await _imported_session(client)
+    guard = _RefusingGuard()
+
+    # when
+    with patch(_REST_GUARD, new=guard):
+        resp = await client.post("/api/v2/web/session/clear", json={"url": _SESSION_URL, "profile": "e2e"})
+
+    # then
+    assert (resp.status_code, resp.json()["existed"]) == (200, True)
+    assert guard.judged == []
+
+
+@pytest.mark.asyncio
+async def test_an_mcp_clear_of_a_stored_session_whose_name_does_not_resolve_clears_it(
+    client: AsyncClient,
+) -> None:
+    # given
+    await _imported_session(client)
+    guard = _RefusingGuard()
+
+    # when
+    with patch(_MCP_GUARD, new=guard):
+        result = await session_clear(_SESSION_URL, "e2e")
+
+    # then
+    assert (result["status"], result["existed"]) == ("cleared", True)
+    assert guard.judged == []
+
+
+@pytest.mark.asyncio
+async def test_an_mcp_status_answers_what_the_rest_status_answers(client: AsyncClient) -> None:
+    # given
+    await _imported_session(client)
+    guard = _RefusingGuard()
+
+    # when
+    with patch(_MCP_GUARD, new=guard), patch(_REST_GUARD, new=guard):
+        rest = (
+            await client.post("/api/v2/web/session/status", json={"url": _SESSION_URL, "profile": "e2e"})
+        ).json()
+        mcp = await session_status(_SESSION_URL, "e2e")
+
+    # then
+    ttl = "auth_ttl_remaining_seconds"
+    assert {**mcp, ttl: None} == {**rest, ttl: None}
+    assert abs(float(mcp[ttl]) - float(rest[ttl])) <= 1.0
     assert guard.judged == []

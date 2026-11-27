@@ -1517,3 +1517,56 @@ async def test_the_download_listener_sends_a_checked_connection_on_through_the_c
     # then
     assert status.startswith(b"HTTP/1.1 200")
     assert seen[0].startswith(b"CONNECT public.example:443 HTTP/1.1\r\n")
+
+
+async def test_a_chained_proxy_is_asked_for_the_address_the_guard_checked(
+    site_factory: Callable[[_SiteHandler], Awaitable[_Site]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    seen: list[bytes] = []
+    proxy = await site_factory(await _proxy_site(b"HTTP/1.1 200 Connected\r\n\r\n", seen))
+    server = f"http://127.0.0.1:{proxy.port}"
+    monkeypatch.setattr(settings, "PROXY_URL", server)
+    tunnel = PinnedTunnel(lambda: _POLICY)
+    await tunnel.start()
+    chain_port = int(tunnel.chained_proxy({"server": server})["server"].rsplit(":", 1)[1])
+    reader, writer = await asyncio.open_connection("127.0.0.1", chain_port)
+
+    # when
+    await _send_connect(writer, "0x08080808:443")
+    await _read_status_line(reader)
+    await _close(writer)
+    await tunnel.stop()
+
+    # then
+    assert seen[0].startswith(b"CONNECT 8.8.8.8:443 HTTP/1.1\r\n")
+
+
+async def test_an_allowed_host_is_reached_at_the_address_the_guard_checked(
+    tunnel: PinnedTunnel,
+    site_factory: Callable[[_SiteHandler], Awaitable[_Site]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    site = await site_factory(_echo)
+    opened: list[str] = []
+    open_connection = asyncio.open_connection
+
+    async def recording(host: str, port: int, **kwargs: Any) -> Any:
+        if port == site.port:
+            opened.append(host)
+
+        return await open_connection(host, port, **kwargs)
+
+    monkeypatch.setattr(asyncio, "open_connection", recording)
+    reader, writer = await _open(tunnel)
+
+    # when
+    await _send_connect(writer, f"0x7f.1:{site.port}")
+    status = await _read_status_line(reader)
+    await _close(writer)
+
+    # then
+    assert status.startswith(b"HTTP/1.1 200")
+    assert opened == ["127.0.0.1"]

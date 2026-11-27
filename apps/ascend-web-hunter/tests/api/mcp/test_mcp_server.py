@@ -594,20 +594,20 @@ async def test_mcp_session_status_returns_info() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mcp_session_status_unsafe_url_raises() -> None:
+async def test_mcp_session_status_of_a_private_address_asks_the_guard_nothing() -> None:
     # given
-    bad_url = "http://10.0.0.1"
+    private_url = "http://10.0.0.1"
 
     # when
     with patch(
         "src.api.mcp.mcp_server.check_fetch_uri",
         side_effect=UnsafeUriError("URI resolves to a non-public address"),
-    ):
-        with pytest.raises(Exception, match=r"^unsafe_uri: ") as exc_info:
-            await session_status(bad_url)
+    ) as guard:
+        result = await session_status(private_url)
 
     # then
-    assert str(exc_info.value).startswith("unsafe_uri: ")
+    assert result["url"] == private_url
+    guard.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -646,20 +646,20 @@ async def test_mcp_session_clear_is_idempotent_when_nothing_stored() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mcp_session_clear_unsafe_url_raises() -> None:
+async def test_mcp_session_clear_of_a_private_address_asks_the_guard_nothing() -> None:
     # given
-    bad_url = "http://10.0.0.1"
+    private_url = "http://10.0.0.1"
 
     # when
     with patch(
         "src.api.mcp.mcp_server.check_fetch_uri",
         side_effect=UnsafeUriError("URI resolves to a non-public address"),
-    ):
-        with pytest.raises(Exception, match=r"^unsafe_uri: ") as exc_info:
-            await session_clear(bad_url)
+    ) as guard:
+        result = await session_clear(private_url)
 
     # then
-    assert str(exc_info.value).startswith("unsafe_uri: ")
+    assert result["url"] == private_url
+    guard.assert_not_called()
 
 
 @pytest.mark.asyncio

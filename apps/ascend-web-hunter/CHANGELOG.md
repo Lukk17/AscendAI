@@ -358,6 +358,20 @@ after the last of them. The later three add their own lines.
   address a browser reaches and hands that form on, so an MCP read, a download or a crawl link of `faß.de` is checked
   and keyed as `xn--fa-hia.de`, and a Unicode spelling of a crawled page is not read a second time. ADR-022 D15
   records it.
+- A costly IndexedDB record no longer uses up the key budget of the records after it: each record has a budget of its
+  own beside the budget of the store. Before, one costly first record made 91 of 100 small valid records after it
+  fail, and a save left them out without a word. ADR-022 D14 records it.
+- A capital sigma in a host is mapped as the browsers map it, so `ΟΔΟΣ-a.gr` is checked as `xn---a-k9b7bby.gr`, the
+  name Chromium and Pydantic give, and no longer as `xn---a-k9b7bbs.gr`. ADR-022 D15 records it.
+- An ASCII host no browser reaches, such as `foo.123`, `%65vil.example` or `127.0.0.1\.evil.example`, is refused with
+  `unsafe_uri` on every plain string field and redirect. Before, it was handed to the guard as written, and libcurl
+  read `%65vil.example` as `evil.example`, a name the guard never checked. ADR-022 D15 records it.
+- A pinned hop and a host-only cookie use the name a browser reaches, so libcurl gets `xn--fa-hia.de` for `faß.de` and
+  no longer `fass.de`. ADR-022 D15 records it.
+- The browser tunnel connects to the host the guard checked, so a CONNECT to `0x08080808:443` asks a chained proxy for
+  `8.8.8.8:443`. ADR-022 D15 records it.
+- Session status and clear make no address lookup, on REST and MCP, so a session stored for a name that no longer
+  resolves can still be cleared. ADR-022 D15 records it.
 - Five NoVNC tests run on a fake clock, so a slow machine no longer fails them.
 
 ## [0.0.15] - <release date>

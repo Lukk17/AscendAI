@@ -661,8 +661,6 @@ async def clear_session(request: SessionClearRequest) -> dict[str, Any]:
     Idempotent: always returns 200, whether or not a session existed.
     """
     url_str = browser_url(str(request.url))
-    await check_fetch_uri(url_str, web_hunter_fetch_policy())
-
     existed = await session_manager.clear(url_str, request.profile)
     domain = cookie_manager.registrable_domain(url_str)
     cleared_cache_entries = web_reader.clear_cache_for_domain(domain)

@@ -792,8 +792,8 @@ def test_a_value_whose_index_path_nests_deeper_than_the_limit_through_references
 _PARTS_AND_ITEMS = 200_000
 _DISTINCT_PATHS = 2_000
 _WALK_TOO_LONG = (
-    "reading the keys of a store's records must take at most 64 steps for each value and key path step "
-    "the store holds"
+    "reading the keys of a record must take at most 64 steps for each value it holds and key path step its "
+    "store holds, and of all records of a store as many for each value and key path step the store holds"
 )
 
 
@@ -882,3 +882,46 @@ def test_the_length_of_one_array_reached_through_two_paths_keys_the_record_by_bo
 
     # then
     assert [(item.position, item.reason) for item in refused] == [(1, "must not hold two records of one key")]
+
+
+_COSTLY_PATHS = 200
+_COSTLY_ITEMS = 20_000
+_CHEAP_RECORDS = 100
+
+
+def _record_whose_paths_each_reach_one_shared_array(paths: list[str]) -> dict[str, Any]:
+    shared = {"a": list(range(_COSTLY_ITEMS)), "id": 1}
+    fields = [{"k": paths[0], "v": shared}] + [{"k": path, "v": {"ref": 1}} for path in paths[1:]]
+
+    return {"valueEncoded": {"o": fields, "id": 0}}
+
+
+def test_a_record_that_needs_more_steps_than_its_own_leaves_every_later_record_its_steps() -> None:
+    # given
+    paths = [f"p{number}" for number in range(_COSTLY_PATHS)]
+    cheap = [{"value": dict.fromkeys(paths, number)} for number in range(1, _CHEAP_RECORDS + 1)]
+    store = _store([_record_whose_paths_each_reach_one_shared_array(paths), *cheap], key_path_array=paths)
+
+    # when
+    refused = unrestorable_records(store)
+
+    # then
+    assert [(item.position, item.reason) for item in refused] == [(0, _WALK_TOO_LONG)]
+
+
+_LONG_LAYOUT_PARTS = 50_000
+_SMALL_RECORDS = 5_000
+
+
+def test_a_long_key_path_array_over_many_small_records_is_read_within_ten_seconds() -> None:
+    # given
+    records = [{"value": {"a": number}} for number in range(_SMALL_RECORDS)]
+    store = _store(records, key_path_array=["a"] * _LONG_LAYOUT_PARTS)
+    started = time.perf_counter()
+
+    # when
+    refused = unrestorable_records(store)
+
+    # then
+    assert time.perf_counter() - started < 10.0
+    assert {item.reason for item in refused} == {_WALK_TOO_LONG}

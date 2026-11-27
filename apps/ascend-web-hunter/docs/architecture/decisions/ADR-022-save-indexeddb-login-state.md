@@ -24,8 +24,10 @@ alone in D14, and a pinned hop to a Unicode name (D15). Amended a ninth time on 
 `40cdfd3`: the failed restore memory per browser family, the replay of the origins that restored, the per-origin state
 and the time limit of each background close in D10, the address forms and the session key of D12, the label of a host
 with no site in D12, the key budget of a store in D14, and the address a browser reaches in D15. Amended a tenth time
-the same day after the review of commit `b58c285`: every check of the guard judges the address a browser reaches,
-in D15.
+the same day after the review of commit `b58c285`: every check of the guard judges the address a browser reaches, in
+D15. Amended an eleventh time the same day after the review of commit `51aaa71`: a walk per record beside the walk of
+the store in D14, and in D15 the host read as written, the refusal of every host with no browser form, the name
+libcurl is sent to, the checked host of the tunnel, and no address check for session status and clear.
 
 ## Context
 
@@ -479,14 +481,20 @@ takes time in proportion to the record, so the import of 40 doubling levels answ
 that record out, each within one second. A record is read through `_RecordReader`, which evaluates each distinct path,
 converts each distinct part to a key and checks each distinct part for an array reached twice once per record. A key
 built of such parts still holds each part in full and CPython hashes a tuple again on every use, so a key path array
-of k parts that each reach one array of n items costs k times n steps at each lookup. `_KeyWalk` therefore gives each
-store `INDEXED_DB_KEY_STEPS_PER_NODE`, 64, steps for each value its records hold and each key path step of the store
-and its indexes, and every use of a part key costs its size again. The record read when no step is left, and every
-later record of that store that needs a step, is refused with that reason. The budget is per store, because every
-record evaluates the whole layout again and a budget per record would still let a long layout over many records cost
-their product. No limit is set on the length of a key path array, because the accepted specification sets none. The
-import of 200000 parts that each reach one array of 200000 items answered `400 validation` in 1.5 seconds, and up to
-5.7 seconds with coverage on, where it did not end within 60 seconds before, measured on 2026-11-27.
+of k parts that each reach one array of n items costs k times n steps at each lookup. Each record therefore reads
+through a `_KeyWalk` of its own, `INDEXED_DB_KEY_STEPS_PER_NODE`, 64, steps for each value it holds and each key path
+step of the store and its indexes, and every step it spends comes from the walk of the store as well, which holds 64
+steps for each value the records hold and each such key path step once. Every use of a part key costs its size again.
+A record that needs a step either walk lacks is refused with that reason. The walk of the record keeps a costly record
+from spending the steps of the records after it, measured on 2026-11-27: a first record whose 200 paths reach one
+shared array of 20000 items is refused alone, where with the store walk alone 91 of the 100 small records after it
+were refused too, and a save dropped them without a word. The walk of the store stays, because every record evaluates
+the whole layout again and a walk per record alone lets a long layout over many records cost their product, measured:
+5000 small records under a key path array of 50000 parts took 56 seconds with record walks alone and 0.66 seconds with
+the store walk, which refuses 4969 of them. No limit is set on the length of a key path array, because the accepted
+specification sets none. The import of 200000 parts that each reach one array of 200000 items answered `400
+validation` in 1.5 seconds, and up to 5.7 seconds with coverage on, where it did not end within 60 seconds before,
+measured on 2026-11-27.
 
 ### D15, a pinned hop to a Unicode name
 
@@ -496,9 +504,9 @@ to its ASCII name before its lookup and then ignores an entry under the Unicode 
 2026-11-26: a request to `http://é.com:port/` with the only entry under `é.com` made its own lookup of `xn--9ca.com`
 and timed out on a public address, and with the entry under `xn--9ca.com` it reached the pinned local server. So a hop
 to a Unicode name skipped the connect-time pinning of ADR-012 and could reach an address the check never saw.
-`make_send_hop` in `src/fetch/pinned_fetch.py` sends every hop to its ASCII name, by the same IDNA codec, pins it
-under that name, and refuses a host with no ASCII form with `unsafe_uri` before anything is sent. `curl_cookies` binds
-a host-only cookie to the ASCII name, which libcurl compares, measured: a cookie bound to `é.com` never reached
+`make_send_hop` in `src/fetch/pinned_fetch.py` sends every hop to its ASCII name, the form `browser_host` gives, pins
+it under that name, and refuses a host with no such form with `unsafe_uri` before anything is sent. `curl_cookies`
+binds a host-only cookie to the ASCII name, which libcurl compares, measured: a cookie bound to `é.com` never reached
 `xn--9ca.com`, while an IPv6 host-only cookie bound to `::1` without brackets did.
 `tests/integration/test_pinned_unicode_hosts.py` checks both with a real curl_cffi session. Python's IDNA codec
 follows IDNA 2003, which maps `ß` to `ss` and `ς` to `σ`, while libcurl, Chromium 148 and Camoufox use the Unicode
@@ -510,21 +518,49 @@ while the codec gave `fass.de` and `xn--a-zmb.com`, so the guard checked another
 `browser_url` before the guard checks it, and `make_send_hop` hands on each redirect location resolved and in the same
 form, so the redirect loop of the library checks it as well, with no change to `libs/ascend-python-common`.
 
-Every other check of the guard judges the same form, so there is one way to check an address: the three REST routes,
-`_checked_url` of the four MCP tools, the crawl seeds of `src/crawl/job_service.py`, the crawl links of
-`src/crawl/worker.py`, the download of `src/download/downloader.py`, the crawlee tier, the browser route guard and the
-browser tunnel each pass the address through `browser_url` before `check_fetch_uri`. The REST read and session routes
-and a crawl seed already arrive in that form, because their Pydantic URL types `HttpUrl` and `AnyUrl` write
-`xn--fa-hia.de` for `faß.de`, measured, and refuse a name holding U+0378 with `400 validation` before the guard runs.
-An MCP tool and a download take a plain string, so a Unicode name was judged as `fass.de` and handed on as written.
-Where the address is used after the check, the browser form replaces it, so the MCP tools read and key the session by
-it, a download keeps it in its record, and a crawl link is queued, marked seen and read in it: the link
+Every other check of the guard judges the same form, so there is one way to check an address: the REST read and
+establish routes, `_checked_url` of the MCP read and establish tools, the crawl seeds of `src/crawl/job_service.py`,
+the crawl links of `src/crawl/worker.py`, the download of `src/download/downloader.py`, the crawlee tier, the browser
+route guard and the browser tunnel each pass the address through `browser_url` before `check_fetch_uri`. The REST read
+and session routes and a crawl seed already arrive in that form, because their Pydantic URL types `HttpUrl` and
+`AnyUrl` write `xn--fa-hia.de` for `faß.de`, measured, and refuse a name holding U+0378 with `400 validation` before
+the guard runs. An MCP tool and a download take a plain string, so a Unicode name was judged as `fass.de` and handed
+on as written. Where the address is used after the check, the browser form replaces it, so the MCP tools read and key
+the session by it, a download keeps it in its record, and a crawl link is queued, marked seen and read in it: the link
 `https://FAß.DE/b` of the seed `https://faß.de/` is the page `https://xn--fa-hia.de/b`, and a link back to the seed is
 not read twice. A browser already sends the ASCII name, so in the browser tiers and the tunnel the rule changes no
 request. Tier memory, recipes, the session record, the NoVNC flow and the crawl frontier key by
 `CookieManager.registrable_domain`, which uses `browser_host`, the read cache, the robots.txt origin, the crawl seen
 set and the recrawl state key by the address, now in the browser form on every surface, and the rate limits and
 download budgets hold no host.
+
+A host with no browser form, ASCII or not, is refused with `unsafe_uri`. Until the review of commit `51aaa71` an ASCII
+host no browser reads was left for the guard, and libcurl reads some of those hosts as another name, measured with
+curl_cffi 0.15.0 on 2026-11-27, read only and with no container change: it percent-decodes the host, so
+`http://%65vil.example/` with its only pin under `%65vil.example` made its own lookup of `evil.example`, and with the
+pin under `evil.example` it reached the pinned local server, while the guard had judged `%65vil.example`. It refused
+`http://127.0.0.1\.evil.example/` as a bad host name, which Chromium reads as `127.0.0.1` with the backslash as a
+slash, and it reached `http://foo.123/` through a pin under that name, which browsers refuse because its last label is
+a number that is no address. A URL that does not parse or names no host comes back unchanged and cannot reach a fetch:
+`check_fetch_uri` refuses `http://[::1/`, `http:///path`, `http://:80/`, `http://@/` and `mailto:x@y`, measured, and
+every caller of `browser_url` calls the guard next or hands the address to the redirect loop, which does.
+`browser_url` reads the host as written through `url_host` of `src/session/cookie_shape.py`, the text after the last
+at sign without brackets or port, because `urlsplit` lower-cases it with `str.lower`, which writes a capital sigma
+before a hyphen or at the end of the name as a final sigma, while Chromium 148, Camoufox and Pydantic map every `Σ` to
+`σ`, measured on 2026-11-27: all three gave `xn---a-k9b7bby.gr` for `ΟΔΟΣ-a.gr` and `a.xn--pxavbq` for `a.ΟΔΟΣ`, where
+`urlsplit` led to `xn---a-k9b7bbs.gr` and `a.xn--pxavbm`. `_cookie_site` and `CookieManager.registrable_domain` read
+the host the same way. The name a hop is sent and a host-only cookie is bound under is `browser_host` as well, so
+libcurl gets `xn--fa-hia.de` for `faß.de` and never the `fass.de` of the IDNA codec.
+
+The browser tunnel connects to the host the guard returned, not the one the request wrote, directly and in the CONNECT
+line it sends a chained proxy, so `0x08080808:443` reaches the proxy as `8.8.8.8:443` and an allowed host is opened at
+the checked address. Session status and clear make no request to the site, so they run no address check. The accepted
+specifications, the change deltas and this record set no rule for them, and the import requirement of the accepted
+specification, no address lookup because the import makes no request, gives the same answer. The REST clear and
+`_reached_url` of the MCP status and clear tools only pass the address through `browser_url`, so a session stored for
+a name that no longer resolves is still cleared, and the REST status keeps its `HttpUrl` form. Session establish keeps
+the full check. Task 4.8 of the archived change `add-ascend-python-common` had moved all seven checks of that time to
+the library guard, and its tests for status and clear now assert that no check runs.
 
 ## Consequences
 

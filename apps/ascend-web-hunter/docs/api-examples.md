@@ -176,7 +176,8 @@ url and profile, complete the login, then read again.
 `POST /api/v2/web/session/clear`. Deletes the stored session for a `url` + optional `profile`, plus any
 in-process cached read results for that domain. Idempotent: always returns HTTP 200, whether or not a session
 existed. Use this to recover from a poisoned session (stale cookies, a captcha solve that went wrong) without
-restarting the service.
+restarting the service. The clear makes no request to the site, so it runs no address lookup, and a session
+stored for a name that no longer resolves is still cleared.
 
 Bash:
 
@@ -672,3 +673,11 @@ Human intervention required (HTTP 428 problem body on REST, structured result on
 Agents should surface the `vnc_url` to the user, wait for them to confirm the challenge is solved, then re-call
 `web_read` with the same URL. The cached Redis session lets the second call succeed without re-triggering
 NoVNC.
+
+An address whose host has no form a browser reaches, such as `https://foo.123/` or `https://%65vil.example/`,
+is refused before any lookup. The code depends on the type of the field. A field typed as a URL (the `url` of
+the REST read and session routes and every crawl seed, on both surfaces) answers `400` with code `validation`,
+because the URL type refuses the host itself. A URL type reads `%65vil.example` as `evil.example`, as a browser
+does, and the guard then judges that name. A plain string field (the `url` of a download and of the MCP read
+and session tools) answers `400` with code `unsafe_uri`, on MCP a tool error starting `unsafe_uri: `. A client
+treats both codes as "fix the address".

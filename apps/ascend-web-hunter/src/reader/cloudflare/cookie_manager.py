@@ -12,7 +12,7 @@ import redis.asyncio as redis
 from src.config.config import settings
 from src.observability.metrics import REDIS_OPS_TOTAL
 from src.reader.browser_guard import BrowserFamily
-from src.session.cookie_shape import browser_host, is_restorable_cookie, stored_cookie_host
+from src.session.cookie_shape import browser_host, is_restorable_cookie, stored_cookie_host, url_host
 from src.session.indexed_db_shape import restorable_storage_state
 from src.session.site import registrable_site
 from src.session.stored_cookies import StoredCookies
@@ -371,13 +371,10 @@ class CookieManager:
     @staticmethod
     def registrable_domain(url: str) -> str:
         """Return the site a session record for *url* is keyed by, private suffixes included."""
-        parsed = urlparse(url)
-        if not parsed.netloc:
-            parsed = urlparse(f"//{url}", scheme="http")
-        host = parsed.hostname or ""
+        host = url_host(url if urlparse(url).netloc else f"//{url}")
         if not host:
             return ""
-        host = browser_host(host) or host
+        host = browser_host(host) or host.lower()
 
         return registrable_site(host) or host
 

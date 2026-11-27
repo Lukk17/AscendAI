@@ -884,16 +884,17 @@ async def test_session_clear_is_idempotent_when_nothing_stored(client: AsyncClie
 
 
 @pytest.mark.asyncio
-async def test_session_clear_unsafe_url_returns_400(client: AsyncClient) -> None:
+async def test_session_clear_of_a_private_address_asks_the_guard_nothing(client: AsyncClient) -> None:
     # when
     with patch(
         "src.api.rest.rest_endpoints.check_fetch_uri",
         side_effect=UnsafeUriError("URI resolves to a non-public address"),
-    ):
+    ) as guard:
         resp = await client.post(
             "/api/v2/web/session/clear",
             json={"url": "http://192.168.1.1/"},
         )
 
     # then
-    assert resp.status_code == 400
+    assert (resp.status_code, resp.json()["url"]) == (200, "http://192.168.1.1/")
+    guard.assert_not_called()

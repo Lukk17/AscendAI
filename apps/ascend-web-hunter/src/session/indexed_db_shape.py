@@ -402,16 +402,19 @@ class _WalkTooLongError(Exception):
 
 
 class _KeyWalk:
-    """The steps left for reading the keys of one store's records."""
+    """The steps left for reading keys, spent from the *store* walk as well when there is one."""
 
-    __slots__ = ("remaining",)
+    __slots__ = ("_store", "remaining")
 
-    def __init__(self, steps: int) -> None:
+    def __init__(self, steps: int, store: "_KeyWalk | None" = None) -> None:
         self.remaining = steps
+        self._store = store
 
     def spend(self, steps: int) -> None:
         if steps > self.remaining:
             raise _WalkTooLongError
+        if self._store is not None:
+            self._store.spend(steps)
         self.remaining -= steps
 
 
@@ -501,7 +504,7 @@ def _paths_of(key_path: str | Sequence[str]) -> Sequence[str]:
 
 
 class _RecordReader:
-    """The keys one record's value holds at the key paths of its store, read through one store's *walk*.
+    """The keys one record's value holds at the key paths of its store, read through the record's *walk*.
 
     Each path, part key and array check is worked out once per record, and every use of a part key costs
     *walk* its size again, because the key built from it is hashed in full on every use.
@@ -657,8 +660,9 @@ _ARRAY_REACHED_TWICE: Final[str] = (
     "a value must reach no array twice at a key path of its store or of an index"
 )
 _WALK_TOO_LONG: Final[str] = (
-    f"reading the keys of a store's records must take at most {INDEXED_DB_KEY_STEPS_PER_NODE} steps for "
-    "each value and key path step the store holds"
+    f"reading the keys of a record must take at most {INDEXED_DB_KEY_STEPS_PER_NODE} steps for each value "
+    "it holds and key path step its store holds, and of all records of a store as many for each value and "
+    "key path step the store holds"
 )
 
 
@@ -801,10 +805,11 @@ def unrestorable_records(store: Mapping[str, Any]) -> list[UnrestorableRecord]:
     A record whose key, or whose key in a unique index, a record kept before it already holds is refused,
     so the records left restore together. The keys are read from the value or the parsed valueEncoded.
     A record whose value reaches one array twice at a key path of the store or of any index is refused
-    too, because Chromium and Camoufox walk a shared array again on every visit. Reading the keys of all
-    records may take INDEXED_DB_KEY_STEPS_PER_NODE steps for each value the records hold and each key path
-    step of the store and its indexes. The record being read when no step is left is refused, and so is
-    every later record that needs a step.
+    too, because Chromium and Camoufox walk a shared array again on every visit. Reading the keys of one
+    record may take INDEXED_DB_KEY_STEPS_PER_NODE steps for each value it holds and each key path step of
+    the store and its indexes, and reading those of all records as many for each value the records hold
+    and each such key path step once. A record that needs a step neither has left is refused, and the
+    steps a refused record spent are its own budget at most.
     """
     keys = _StoreKeys(
         _key_path_of(store),
@@ -813,14 +818,14 @@ def unrestorable_records(store: Mapping[str, Any]) -> list[UnrestorableRecord]:
         _read_key_paths(store),
     )
     records: list[Mapping[str, Any]] = store.get("records") or []
-    walk = _KeyWalk(
-        INDEXED_DB_KEY_STEPS_PER_NODE
-        * (_key_path_steps(keys.read_key_paths) + sum(_record_values(record) for record in records))
-    )
+    layout_steps = _key_path_steps(keys.read_key_paths)
+    record_values = [_record_values(record) for record in records]
+    store_walk = _KeyWalk(INDEXED_DB_KEY_STEPS_PER_NODE * (layout_steps + sum(record_values)))
     kept_keys: set[KeyIdentity] = set()
     kept_index_keys: list[set[KeyIdentity]] = [set() for _ in keys.unique_indexes]
     refused: list[UnrestorableRecord] = []
-    for position, record in enumerate(records):
+    for position, (record, values) in enumerate(zip(records, record_values, strict=True)):
+        walk = _KeyWalk(INDEXED_DB_KEY_STEPS_PER_NODE * (layout_steps + values), store_walk)
         try:
             key, index_keys, reason = _read_record(record, keys, walk, kept_keys)
             if reason is None and any(

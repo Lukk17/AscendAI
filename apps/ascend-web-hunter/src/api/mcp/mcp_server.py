@@ -48,9 +48,16 @@ logger = logging.getLogger(__name__)
 MAX_QUERY_LENGTH = 500
 
 
-async def _checked_url(operation: str, url: str) -> str:
+def _reached_url(operation: str, url: str) -> str:
     try:
-        reached = browser_url(url)
+        return browser_url(url)
+    except Exception as exc:
+        _raise_mapped_error(operation, exc)
+
+
+async def _checked_url(operation: str, url: str) -> str:
+    reached = _reached_url(operation, url)
+    try:
         await check_fetch_uri(reached, web_hunter_fetch_policy())
     except Exception as exc:
         _raise_mapped_error(operation, exc)
@@ -279,7 +286,7 @@ async def session_status(url: SessionUrl, profile: Profile | None = None) -> dic
     intervention window for the site and profile ended (flow_id, intervention_type,
     outcome, finished_at), or null when none ended within the session lifetime.
     """
-    url = await _checked_url("session_status", url)
+    url = _reached_url("session_status", url)
 
     try:
         info = await session_manager.status(url, profile)
@@ -298,7 +305,7 @@ async def session_clear(url: SessionUrl, profile: Profile | None = None) -> dict
         url: The site URL whose session should be cleared.
         profile: Optional profile label (e.g. 'work', 'personal').
     """
-    url = await _checked_url("session_clear", url)
+    url = _reached_url("session_clear", url)
 
     try:
         existed = await session_manager.clear(url, profile)

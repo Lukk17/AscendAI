@@ -96,7 +96,12 @@ docker build -t ascend-web-hunter:latest .
 **Platform behavior** (via `ascend-python-common`, wired in `src/main.py` with `create_service_app`):
 - REST errors are RFC 7807 problem bodies (`application/problem+json`) with `code` and `traceId`. Request
   validation failures answer `400` with code `validation` and an `errors` list sorted by `field`. A URL the
-  fetch guard refuses answers `400` with code `unsafe_uri`. The NoVNC answers are problem bodies too: `428`
+  fetch guard refuses answers `400` with code `unsafe_uri`. A URL whose host has no form a browser reaches, such
+  as `https://foo.123/`, answers by the type of its field: a field typed as a URL (the `url` of the REST read
+  and session routes and every crawl seed, on both surfaces) answers `400` with code `validation`, a plain
+  string field (the `url` of a download and of the MCP read and session tools) answers `400` with code
+  `unsafe_uri`. A client treats both as "fix the address". Session status and clear make no request, so they
+  run no address lookup. The NoVNC answers are problem bodies too: `428`
   with code `human_intervention_required` and extension members `intervention_type` and `vnc_url`, and `409`
   with code `novnc_busy`, extension members `holder_url` and `holder_profile`, and a `Retry-After` header.
   Closing an intervention window whose `flow_id` is unknown or already finished answers `404` with code

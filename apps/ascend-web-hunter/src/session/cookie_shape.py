@@ -12,6 +12,7 @@ import ipaddress
 import unicodedata
 from collections.abc import Iterable, Mapping
 from typing import Final
+from urllib.parse import urlsplit
 
 import idna
 
@@ -38,6 +39,7 @@ _PORT_SEPARATOR: Final[str] = ":"
 _ADDRESS_OPEN: Final[str] = "["
 _ADDRESS_CLOSE: Final[str] = "]"
 _ADDRESS_ZONE: Final[str] = "%"
+_USERINFO_END: Final[str] = "@"
 _HIGHEST_PORT: Final[int] = 65_535
 _PORT_MAX_DIGITS: Final[int] = 5
 _DECIMAL_DIGITS: Final[frozenset[str]] = frozenset("0123456789")
@@ -116,6 +118,25 @@ def canonical_cookie_domain(domain: str) -> str:
     host = stored_cookie_host(domain)
 
     return _DOMAIN_LEADING_DOT + host if domain.startswith(_DOMAIN_LEADING_DOT) else host
+
+
+def url_host(url: str) -> str | None:
+    """The host of *url* as written, after the last at sign and without brackets or port.
+
+    None when *url* does not parse or names no host. Unlike `urlsplit`, the text is not lower-cased, so
+    `browser_host` maps it as a browser does.
+    """
+    try:
+        netloc = urlsplit(url).netloc
+    except ValueError:
+        return None
+    host_and_port = netloc.rpartition(_USERINFO_END)[2]
+    if host_and_port.startswith(_ADDRESS_OPEN):
+        host = host_and_port.removeprefix(_ADDRESS_OPEN).partition(_ADDRESS_CLOSE)[0]
+    else:
+        host = host_and_port.partition(_PORT_SEPARATOR)[0]
+
+    return host or None
 
 
 def browser_host(host: str) -> str | None:

@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import pytest
 from ascend_python_common.uri_guard import FetchTarget, HopAnswer, UnsafeUriError
 from curl_cffi import CurlOpt
+from pydantic import HttpUrl
 
 from src.fetch import pinned_fetch
 from src.fetch.pinned_fetch import (
@@ -20,6 +21,7 @@ from src.fetch.pinned_fetch import (
     stopping_hops,
 )
 from src.reader.cloudflare.cookie_manager import CookieManager
+from src.session.cookie_shape import url_host
 from src.session.stored_cookies import StoredCookie, StoredCookies
 from tests.stored_cookie_values import site_cookies
 
@@ -123,6 +125,8 @@ def test_leave_bodies_undecoded_turns_off_libcurl_content_decoding() -> None:
         ("http://fake-site:8080/a", "http://other-site:8080/b", False),
         ("https://93.184.216.34/a", "https://93.184.216.34/b", True),
         ("https://93.184.216.34/a", "https://93.184.216.35/b", False),
+        ("https://ΟΔΟΣ-a.gr/a", "https://xn---a-k9b7bby.gr/b", True),
+        ("https://ΟΔΟΣ-a.gr/a", "https://xn---a-k9b7bbs.gr/b", False),
     ],
 )
 def test_cookies_stay_on_the_site_and_scheme_of_the_first_url(
@@ -163,6 +167,9 @@ def test_cookies_stay_on_one_owner_of_a_private_suffix(first_url: str, hop_url: 
         ("https://victim.github.io/", "victim.github.io"),
         ("https://attacker.github.io/", "attacker.github.io"),
         ("https://login.example.com/a", "example.com"),
+        ("https://login.ΟΔΟΣ-a.gr/", "xn---a-k9b7bby.gr"),
+        ("ΟΔΟΣ-a.gr", "xn---a-k9b7bby.gr"),
+        ("https://A_B..Example.com/", "example.com"),
     ],
 )
 def test_the_session_key_domain_counts_the_private_suffix_list(url: str, key: str) -> None:
@@ -222,6 +229,12 @@ class _UrlSession(_HopSession):
             ["example.com.:443:93.184.216.34"],
             id="an-ascii-name-left-as-it-is",
         ),
+        pytest.param(
+            FetchTarget(url="https://faß.de/a", host="faß.de", port=443, addresses=("93.184.216.34",)),
+            "https://xn--fa-hia.de/a",
+            ["xn--fa-hia.de:443:93.184.216.34"],
+            id="a-sharp-s-kept-as-browsers-keep-it",
+        ),
     ],
 )
 @pytest.mark.asyncio
@@ -241,16 +254,43 @@ async def test_a_hop_goes_to_the_ascii_name_its_pinned_address_is_entered_under(
 
 
 @pytest.mark.asyncio
-async def test_a_hop_to_a_name_with_no_ascii_form_is_refused_before_it_is_sent() -> None:
+async def test_a_hop_whose_target_names_no_host_is_sent_as_the_guard_returned_it() -> None:
     # given
     session = _UrlSession()
     send_hop = make_send_hop(session, {}, StoredCookies(), 5.0, {}, lambda _url: True)
-    host = "\u00e9" + "a" * 70 + ".com"
+
+    # when
+    await send_hop(FetchTarget(url="https://example.com/a", host=None, port=None))
+
+    # then
+    assert session.urls == ["https://example.com/a"]
+    assert session.resolves == [[]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("host", ["\u00e9" + "a" * 70 + ".com", "a_b..example.com", "foo.123"])
+async def test_a_hop_to_a_name_with_no_ascii_form_is_refused_before_it_is_sent(host: str) -> None:
+    # given
+    session = _UrlSession()
+    send_hop = make_send_hop(session, {}, StoredCookies(), 5.0, {}, lambda _url: True)
 
     # when / then
     with pytest.raises(UnsafeUriError):
         await send_hop(FetchTarget(url=f"https://{host}/", host=host, port=443))
     assert session.urls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "location", ["http://%65vil.example/next", "http://127.0.0.1\\.evil.example/", "http://foo.123/"]
+)
+async def test_a_redirect_location_whose_host_no_browser_reaches_is_refused(location: str) -> None:
+    # given
+    send_hop = make_send_hop(_RedirectSession(location), {}, StoredCookies(), 5.0, {}, lambda _url: True)
+
+    # when / then
+    with pytest.raises(UnsafeUriError):
+        await send_hop(_target("https://example.com/start"))
 
 
 _LOGIN_COOKIES = StoredCookies(
@@ -351,6 +391,9 @@ def test_a_host_only_cookie_reaches_libcurl_bound_to_the_exact_hop_host(host: st
         pytest.param(
             "http://[::1]:8080/a", "[::1]", "::1", id="an-ipv6-address-libcurl-compares-without-brackets"
         ),
+        pytest.param(
+            "https://WWW.FAß.DE/a", "www.xn--fa-hia.de", "www.xn--fa-hia.de", id="a-sharp-s-in-capitals"
+        ),
     ],
 )
 def test_a_host_only_cookie_reaches_libcurl_under_the_host_libcurl_compares(
@@ -361,10 +404,20 @@ def test_a_host_only_cookie_reaches_libcurl_under_the_host_libcurl_compares(
     request = SimpleNamespace(url=url, headers={})
 
     # when
-    morsels = curl_cookies((cookie,), urlsplit(url).hostname or "").get_cookies_for_curl(request)
+    morsels = curl_cookies((cookie,), url_host(url) or "").get_cookies_for_curl(request)
 
     # then
     assert [(m.hostname, m.subdomains) for m in morsels] == [(curl_host, False)]
+
+
+@pytest.mark.parametrize("host", ["a_b..example.com", "foo.123", "\u0378.com"])
+def test_a_host_only_cookie_for_a_host_no_browser_reaches_is_refused(host: str) -> None:
+    # given
+    cookie = StoredCookie("sid", "v", "example.com", host_only=True)
+
+    # when / then
+    with pytest.raises(UnsafeUriError):
+        curl_cookies((cookie,), host)
 
 
 @pytest.mark.asyncio
@@ -440,8 +493,11 @@ def test_the_stream_stop_grace_period_is_one_second() -> None:
         pytest.param("http://example.com/a", "http://example.com/a", id="an-ascii-name-left-as-it-is"),
         pytest.param("http://[0:0::1]:8080/", "http://[::1]:8080/", id="an-ipv6-address-compressed"),
         pytest.param("http://0x7f.1/", "http://127.0.0.1/", id="an-ipv4-address-in-hex"),
+        pytest.param("https://ΟΔΟΣ.gr/", "https://xn--pxavbq.gr/", id="capital-sigma-before-a-dot"),
+        pytest.param("https://ΟΔΟΣ-a.gr/", "https://xn---a-k9b7bby.gr/", id="capital-sigma-before-a-hyphen"),
+        pytest.param("https://a.ΟΔΟΣ/", "https://a.xn--pxavbq/", id="capital-sigma-at-the-end"),
         pytest.param(
-            "http://a_b..example.com/", "http://a_b..example.com/", id="an-ascii-host-no-browser-reads"
+            "https://user@ΟΔΟΣ-a.gr:8443/", "https://user@xn---a-k9b7bby.gr:8443/", id="with-user-and-port"
         ),
     ],
 )
@@ -450,10 +506,32 @@ def test_a_fetch_address_is_turned_into_the_address_a_browser_reaches(url: str, 
     assert browser_url(url) == reached
 
 
-def test_an_address_whose_unicode_name_no_browser_reaches_is_refused() -> None:
+@pytest.mark.parametrize("url", ["https://ΟΔΟΣ.gr/", "https://ΟΔΟΣ-a.gr/", "https://a.ΟΔΟΣ/"])
+def test_a_fetch_address_reaches_the_host_a_url_field_gives(url: str) -> None:
+    # when / then
+    assert urlsplit(browser_url(url)).hostname == HttpUrl(url).host
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("http://\u0378.com/", id="a-unicode-name"),
+        pytest.param("http://a_b..example.com/", id="an-empty-label"),
+        pytest.param("http://%65vil.example/", id="a-percent-encoded-name"),
+        pytest.param("http://127.0.0.1\\.evil.example/", id="a-backslash-in-the-name"),
+        pytest.param("http://foo.123/", id="a-name-ending-in-a-number"),
+    ],
+)
+def test_an_address_whose_host_no_browser_reaches_is_refused(url: str) -> None:
     # when / then
     with pytest.raises(UnsafeUriError):
-        browser_url("http://͸.com/")
+        browser_url(url)
+
+
+@pytest.mark.parametrize("url", ["http:///path", "http://:80/", "mailto:someone@example.com"])
+def test_an_address_without_a_host_is_left_for_the_guard_to_judge(url: str) -> None:
+    # when / then
+    assert browser_url(url) == url
 
 
 @pytest.mark.asyncio

@@ -67,29 +67,31 @@ async def test_mcp_session_establish_of_metadata_address_fails_with_unsafe_uri()
 
 
 @pytest.mark.asyncio
-async def test_mcp_session_status_of_metadata_address_fails_with_unsafe_uri() -> None:
+async def test_mcp_session_status_of_metadata_address_makes_no_request() -> None:
     # given
     from src.api.mcp.mcp_server import session_status
 
     # when
-    with pytest.raises(Exception, match=r"^unsafe_uri: ") as exc_info:
-        await session_status(_METADATA_URL)
+    with patch("src.api.mcp.mcp_server.check_fetch_uri", new_callable=AsyncMock) as guard:
+        result = await session_status(_METADATA_URL)
 
     # then
-    assert str(exc_info.value).startswith("unsafe_uri: ")
+    assert result["url"] == _METADATA_URL
+    guard.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_mcp_session_clear_of_metadata_address_fails_with_unsafe_uri() -> None:
+async def test_mcp_session_clear_of_metadata_address_makes_no_request() -> None:
     # given
     from src.api.mcp.mcp_server import session_clear
 
     # when
-    with pytest.raises(Exception, match=r"^unsafe_uri: ") as exc_info:
-        await session_clear(_METADATA_URL)
+    with patch("src.api.mcp.mcp_server.check_fetch_uri", new_callable=AsyncMock) as guard:
+        result = await session_clear(_METADATA_URL)
 
     # then
-    assert str(exc_info.value).startswith("unsafe_uri: ")
+    assert result["url"] == _METADATA_URL
+    guard.assert_not_awaited()
 
 
 @pytest.mark.asyncio

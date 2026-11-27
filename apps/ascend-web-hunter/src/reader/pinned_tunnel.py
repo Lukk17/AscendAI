@@ -28,7 +28,7 @@ import logging
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any, Final
 from urllib.parse import unquote, urlsplit
@@ -544,8 +544,9 @@ class PinnedTunnel:
 
             return
         self._refusals.pop(_host_and_port(request), None)
+        checked = replace(request, host=target.host or request.host)
         try:
-            site_reader, site_writer = await self._open_site(request, target.addresses, proxy_url)
+            site_reader, site_writer = await self._open_site(checked, target.addresses, proxy_url)
         except _SiteUnreachableError as exc:
             logger.warning("pinned_tunnel: %s: %s", shown, exc)
             await self._answer(writer, _BAD_GATEWAY)

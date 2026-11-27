@@ -10,6 +10,7 @@ from src.session.cookie_shape import (
     is_cookie_domain,
     is_restorable_cookie,
     stored_cookie_host,
+    url_host,
 )
 from tests.api.rest.test_session_import import (
     _ACCEPTED_COOKIES,
@@ -344,3 +345,25 @@ def test_a_domain_with_a_label_of_200000_characters_is_refused_within_one_second
     assert time.perf_counter() - started < 1.0
     assert refused
     assert host == domain.lstrip(".").lower()
+
+
+@pytest.mark.parametrize(
+    ("url", "host"),
+    [
+        pytest.param("https://user@ΟΔΟΣ-a.gr:8443/x", "ΟΔΟΣ-a.gr", id="a-name-as-written"),
+        pytest.param("http://a@b@Example.COM/", "Example.COM", id="after-the-last-at-sign"),
+        pytest.param("http://[0:0::1]:80/", "0:0::1", id="an-address-without-brackets"),
+        pytest.param("http://%65vil.example/", "%65vil.example", id="percent-encoding-kept"),
+    ],
+)
+def test_the_host_of_a_url_is_its_host_text_as_written(url: str, host: str) -> None:
+    # when / then
+    assert url_host(url) == host
+
+
+@pytest.mark.parametrize(
+    "url", ["http:///path", "http://:80/", "http://user@/", "http://[::1/", "example.com"]
+)
+def test_a_url_that_does_not_parse_or_names_no_host_has_no_host(url: str) -> None:
+    # when / then
+    assert url_host(url) is None

@@ -2,7 +2,7 @@
 
 ### Requirement: A pinned fetch to a Unicode name connects to its checked address
 
-Every pinned fetch SHALL check its first address and each redirect location in the form a browser reaches, the host in the ASCII form of the Unicode domain mapping that keeps `ß` and `ς`, and SHALL send and pin the hop under that name, because libcurl looks up that name and ignores a pin under another. A host with no such form SHALL be refused with `unsafe_uri` before anything is sent. A host-only stored cookie SHALL reach libcurl under that name.
+Every pinned fetch SHALL check its first address and each redirect location in the form a browser reaches, the host as written mapped to ASCII by the Unicode domain mapping that keeps `ß` and `ς` and maps `Σ` to `σ`, and SHALL send and pin the hop under that name, as libcurl ignores a pin under another. A host with no such form SHALL be refused with `unsafe_uri` before anything is sent. A host-only cookie SHALL reach libcurl under that name.
 
 #### Scenario: A read of a Unicode name
 
@@ -16,14 +16,19 @@ Every pinned fetch SHALL check its first address and each redirect location in t
 - **THEN** the address check is made for `xn--fa-hia.de`, the name Chromium, Camoufox and libcurl reach, never for `fass.de`
 - **AND** a redirect to `//ςa.com/next` is checked as `xn--a-xmb.com`
 
+#### Scenario: A name with a capital sigma
+
+- **WHEN** a read asks for `https://ΟΔΟΣ-a.gr/`
+- **THEN** the address check is made for `xn---a-k9b7bby.gr`, the name Chromium reaches and a URL field gives
+
 #### Scenario: A name with no ASCII form
 
-- **WHEN** a hop names a host whose label is too long for an ASCII form
+- **WHEN** a hop names a host whose label is too long for an ASCII form, or a redirect names `http://%65vil.example/`
 - **THEN** the hop is refused with `unsafe_uri` and nothing is sent
 
 ### Requirement: Every address check judges the address a browser reaches
 
-Every check of the address guard SHALL judge the address in the form a browser reaches, on REST and MCP, for crawl seeds and links, for downloads and in the browser tiers, and SHALL hand that form on, so one site is never keyed by two spellings. A host that is not ASCII and has no such form SHALL be refused with `unsafe_uri`, or with `validation` where the URL type of a REST body or a crawl seed refuses it first.
+Every check of the address guard SHALL judge the address in the form a browser reaches, on REST and MCP, for crawl seeds and links, for downloads and in the browser tiers, and SHALL hand that form on. The browser tunnel SHALL connect, directly or through a chained proxy, to the host the guard checked. A host with no such form, ASCII or not, SHALL be refused with `unsafe_uri`, or with `validation` where a URL type refuses it first.
 
 #### Scenario: A Unicode address on MCP and for a download
 
@@ -42,3 +47,13 @@ Every check of the address guard SHALL judge the address in the form a browser r
 - **WHEN** a host holds the unassigned code point U+0378
 - **THEN** an MCP tool and a download refuse it with `unsafe_uri` before the guard runs
 - **AND** a REST read, a REST session route and a crawl seed refuse it with `400 validation`
+
+#### Scenario: An ASCII name no browser reaches
+
+- **WHEN** an MCP tool or a download names `https://foo.123/`, `https://%65vil.example/` or `https://127.0.0.1\.evil.example/`
+- **THEN** it is refused with `unsafe_uri` before the guard runs
+
+#### Scenario: A numeric host in another spelling
+
+- **WHEN** the browser tunnel is asked for `0x08080808:443` through a chained proxy
+- **THEN** the proxy is asked for `8.8.8.8:443`
