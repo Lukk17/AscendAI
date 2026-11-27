@@ -1950,7 +1950,7 @@ async def test_fresh_write_captures_the_validators_of_the_read(
 
 def _refuse_crawl_fetches(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     sessions = MagicMock(side_effect=AssertionError("the crawl fetcher opened a session"))
-    monkeypatch.setattr("src.crawl.fetcher.check_fetch_uri", _allow_guard)
+    monkeypatch.setattr("src.crawl.fetcher.check_pinned_uri", _allow_guard)
     monkeypatch.setattr("src.crawl.fetcher.requests.AsyncSession", sessions)
     return sessions
 

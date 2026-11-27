@@ -13,18 +13,20 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from http.cookiejar import Cookie
 from typing import Any, Final
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ascend_python_common.uri_guard import (
     FetchPolicy,
     FetchTarget,
     HopAnswer,
     UnsafeUriError,
+    check_fetch_uri,
     follow_guarded_redirects,
 )
 from curl_cffi import CurlOpt
 from curl_cffi.requests import Cookies
 
+from src.session.cookie_shape import browser_host
 from src.session.site import registrable_site
 from src.session.stored_cookies import StoredCookie, StoredCookies
 
@@ -34,6 +36,65 @@ _HTTPS_SCHEME: Final[str] = "https"
 _STREAM_STOP_GRACE_SECONDS: Final[float] = 1.0
 _IDNA: Final[str] = "idna"
 _ASCII: Final[str] = "ascii"
+_USERINFO_END: Final[str] = "@"
+_PORT_SEPARATOR: Final[str] = ":"
+_ADDRESS_OPEN: Final[str] = "["
+_ADDRESS_CLOSE: Final[str] = "]"
+
+
+def browser_url(url: str) -> str:
+    """*url* with its host in the form a browser reaches, see `browser_host`, all else kept as written.
+
+    A URL that does not parse, and an ASCII host no browser reads, come back unchanged for the guard to judge.
+
+    Raises:
+        UnsafeUriError: when a host that is not ASCII has no form a browser reaches.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    host = parts.hostname
+    reached = browser_host(host) if host else None
+    if reached is None:
+        if host is None or host.isascii():
+            return url
+        raise UnsafeUriError("host has no form a browser reaches")
+    userinfo, at, host_and_port = parts.netloc.rpartition(_USERINFO_END)
+    if host_and_port.startswith(_ADDRESS_OPEN):
+        port = host_and_port.partition(_ADDRESS_CLOSE)[2]
+    else:
+        separator, port_digits = host_and_port.partition(_PORT_SEPARATOR)[1:]
+        port = separator + port_digits
+    written = _ADDRESS_OPEN + reached + _ADDRESS_CLOSE if _PORT_SEPARATOR in reached else reached
+    netloc = userinfo + at + written + port
+
+    return url if netloc == parts.netloc else urlunsplit(parts._replace(netloc=netloc))
+
+
+async def check_pinned_uri(url: str, policy: FetchPolicy) -> FetchTarget:
+    """The guard's check of the first address of a pinned fetch, made on the address a browser reaches.
+
+    Raises:
+        UnsafeUriError: when the guard refuses the address or its host has no form a browser reaches.
+    """
+    return await check_fetch_uri(browser_url(url), policy)
+
+
+def _browser_location(location: str | None, url: str) -> str | None:
+    """*location* resolved against *url* in the form a browser reaches, as written when it does not resolve.
+
+    Raises:
+        UnsafeUriError: when its host is not ASCII and has no form a browser reaches.
+    """
+    if location is None:
+        return None
+    try:
+        resolved = urljoin(url, location)
+    except ValueError:
+        return location
+
+    return browser_url(resolved)
 
 
 def _ascii_host(host: str) -> str:
@@ -126,6 +187,7 @@ def leave_bodies_undecoded(session: Any) -> None:
 
 def _cookie_site(url: str) -> str:
     host = urlsplit(url).hostname or ""
+    host = browser_host(host) or host
 
     return registrable_site(host) or host
 
@@ -199,10 +261,11 @@ def make_send_hop(
     A hop *send_cookies_to* refuses gets no cookie and an emptied session jar. Every other hop gets
     the stored cookies whose domain, path and secure flag match its address (RFC 6265). A hop to a
     Unicode name is sent to its ASCII name, the name its pinned address entry holds, because libcurl
-    looks up the ASCII name and ignores an entry under the Unicode one, measured with curl_cffi.
+    looks up the ASCII name and ignores an entry under the Unicode one, measured with curl_cffi. A redirect
+    location is handed on resolved and in the form a browser reaches, see `browser_url`.
 
     Raises:
-        UnsafeUriError: when the host of a hop has no ASCII form.
+        UnsafeUriError: when the host of a hop or of its redirect location has no ASCII form.
     """
 
     async def send_hop(checked: FetchTarget) -> HopAnswer[Any]:
@@ -225,7 +288,7 @@ def make_send_hop(
         )
         return HopAnswer(
             status=response.status_code,
-            location=response.headers.get("location"),
+            location=_browser_location(response.headers.get("location"), target.url),
             answer=response,
         )
 

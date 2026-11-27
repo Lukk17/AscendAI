@@ -29,7 +29,7 @@ def _extract_registrable(url: str) -> str:
     if site is not None:
         return site
 
-    return url.split("/")[2] if has_scheme else url
+    return host if has_scheme else url
 
 
 def domain_label(url: str) -> str:

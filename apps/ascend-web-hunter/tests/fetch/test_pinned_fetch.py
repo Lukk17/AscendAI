@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
@@ -10,6 +11,8 @@ from curl_cffi import CurlOpt
 
 from src.fetch import pinned_fetch
 from src.fetch.pinned_fetch import (
+    browser_url,
+    check_pinned_uri,
     cookies_stay_on_site,
     curl_cookies,
     leave_bodies_undecoded,
@@ -416,3 +419,172 @@ async def test_stopping_a_stream_waits_only_the_grace_period_for_a_silent_server
 def test_the_stream_stop_grace_period_is_one_second() -> None:
     # then
     assert pinned_fetch._STREAM_STOP_GRACE_SECONDS == 1.0
+
+
+@pytest.mark.parametrize(
+    ("url", "reached"),
+    [
+        pytest.param("http://faß.de/a?q=ß", "http://xn--fa-hia.de/a?q=ß", id="sharp-s-kept"),
+        pytest.param(
+            "https://WWW.FAß.DE:8443/", "https://www.xn--fa-hia.de:8443/", id="capitals-with-a-port"
+        ),
+        pytest.param(
+            "http://\uff46\uff41\u00df\uff0e\uff44\uff45/",
+            "http://xn--fa-hia.de/",
+            id="full-width-letters-and-full-stop",
+        ),
+        pytest.param("http://faß。de/", "http://xn--fa-hia.de/", id="ideographic-full-stop"),
+        pytest.param("http://ςa.com/", "http://xn--a-xmb.com/", id="final-sigma-kept"),
+        pytest.param("http://Σa.com/", "http://xn--a-zmb.com/", id="capital-sigma"),
+        pytest.param("http://é.com./", "http://xn--9ca.com./", id="trailing-dot-kept"),
+        pytest.param("http://example.com/a", "http://example.com/a", id="an-ascii-name-left-as-it-is"),
+        pytest.param("http://[0:0::1]:8080/", "http://[::1]:8080/", id="an-ipv6-address-compressed"),
+        pytest.param("http://0x7f.1/", "http://127.0.0.1/", id="an-ipv4-address-in-hex"),
+        pytest.param(
+            "http://a_b..example.com/", "http://a_b..example.com/", id="an-ascii-host-no-browser-reads"
+        ),
+    ],
+)
+def test_a_fetch_address_is_turned_into_the_address_a_browser_reaches(url: str, reached: str) -> None:
+    # when / then
+    assert browser_url(url) == reached
+
+
+def test_an_address_whose_unicode_name_no_browser_reaches_is_refused() -> None:
+    # when / then
+    with pytest.raises(UnsafeUriError):
+        browser_url("http://͸.com/")
+
+
+@pytest.mark.asyncio
+async def test_the_first_address_of_a_pinned_fetch_is_checked_in_the_form_a_browser_reaches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    checked: list[str] = []
+
+    async def check(url: str, _policy: object) -> FetchTarget:
+        checked.append(url)
+
+        return _target(url)
+
+    monkeypatch.setattr(pinned_fetch, "check_fetch_uri", check)
+
+    # when
+    await check_pinned_uri("https://faß.de/login", MagicMock())
+
+    # then
+    assert checked == ["https://xn--fa-hia.de/login"]
+
+
+class _RedirectSession(_HopSession):
+    def __init__(self, location: str) -> None:
+        super().__init__()
+        self._location = location
+
+    async def get(self, _url: str, **kwargs: Any) -> Any:
+        await super().get(_url, **kwargs)
+
+        return MagicMock(status_code=302, headers={"location": self._location})
+
+
+@pytest.mark.parametrize(
+    ("location", "next_url"),
+    [
+        pytest.param("https://faß.de/next", "https://xn--fa-hia.de/next", id="an-absolute-unicode-location"),
+        pytest.param("//ςa.com/next", "https://xn--a-xmb.com/next", id="a-location-without-a-scheme"),
+        pytest.param("/next", "https://example.com/next", id="a-relative-location"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_redirect_location_is_handed_on_in_the_form_a_browser_reaches(
+    location: str, next_url: str
+) -> None:
+    # given
+    send_hop = make_send_hop(_RedirectSession(location), {}, StoredCookies(), 5.0, {}, lambda _url: True)
+
+    # when
+    answer = await send_hop(_target("https://example.com/start"))
+
+    # then
+    assert answer.location == next_url
+
+
+@pytest.mark.parametrize(
+    ("first_url", "hop_url"),
+    [
+        pytest.param("https://é.com/", "https://xn--9ca.com/next", id="unicode-first-address"),
+        pytest.param("https://WWW.FAß.DE/", "https://login.xn--fa-hia.de/", id="sharp-s-in-capitals"),
+        pytest.param("http://[0:0::1]/", "http://[::1]/next", id="uncompressed-ipv6-address"),
+    ],
+)
+def test_a_hop_to_the_ascii_name_of_a_unicode_first_address_stays_on_its_site(
+    first_url: str, hop_url: str
+) -> None:
+    # when / then
+    assert cookies_stay_on_site(first_url)(hop_url) is True
+
+
+async def _probe(url: str) -> object:
+    from src.crawl.fetcher import conditional_probe
+
+    return await conditional_probe(url)
+
+
+async def _robots(url: str) -> object:
+    from src.crawl.fetcher import fetch_robots_txt
+
+    return await fetch_robots_txt(url, None)
+
+
+async def _read(url: str) -> object:
+    from src.reader.strategies.curl_cffi_fetcher import fetch_with_curl_cffi
+
+    return await fetch_with_curl_cffi(url, lambda: "agent", "test")
+
+
+async def _download(url: str) -> object:
+    from src.fetch.byte_fetch import stream_to_file
+
+    return await stream_to_file(url, 1024, policy=MagicMock())
+
+
+@pytest.mark.parametrize("fetch", [_probe, _robots, _read, _download])
+@pytest.mark.asyncio
+async def test_every_pinned_fetch_checks_its_first_address_in_the_form_a_browser_reaches(
+    monkeypatch: pytest.MonkeyPatch, fetch: Any
+) -> None:
+    # given
+    checked: list[str] = []
+
+    async def refuse(url: str, _policy: object) -> FetchTarget:
+        checked.append(url)
+        raise UnsafeUriError("refused")
+
+    monkeypatch.setattr(pinned_fetch, "check_fetch_uri", refuse)
+
+    # when
+    with contextlib.suppress(UnsafeUriError):
+        await fetch("https://faß.de/page")
+
+    # then
+    assert checked == ["https://xn--fa-hia.de/page"]
+
+
+def test_an_address_that_does_not_parse_is_left_for_the_guard_to_judge() -> None:
+    # when / then
+    assert browser_url("http://[::1/") == "http://[::1/"
+
+
+@pytest.mark.asyncio
+async def test_a_redirect_location_that_does_not_resolve_is_handed_on_as_written() -> None:
+    # given
+    send_hop = make_send_hop(
+        _RedirectSession("http://[::1/next"), {}, StoredCookies(), 5.0, {}, lambda _url: True
+    )
+
+    # when
+    answer = await send_hop(_target("https://example.com/start"))
+
+    # then
+    assert answer.location == "http://[::1/next"

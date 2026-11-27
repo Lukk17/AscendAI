@@ -5,13 +5,14 @@ import logging
 from dataclasses import dataclass
 from typing import Final
 
-from ascend_python_common.uri_guard import UnsafeUriError, check_fetch_uri
+from ascend_python_common.uri_guard import UnsafeUriError
 from curl_cffi import requests
 
 from src.config.config import settings
 from src.fetch.capped_inflate import ContentDecodingError, read_inflated_prefix
 from src.fetch.pinned_fetch import (
     NO_COMPRESSION_HEADERS,
+    check_pinned_uri,
     cookies_stay_on_site,
     follow_pinned_redirects,
     leave_bodies_undecoded,
@@ -68,7 +69,7 @@ async def conditional_probe(
     """
     policy = web_hunter_fetch_policy()
     try:
-        first = await check_fetch_uri(url, policy)
+        first = await check_pinned_uri(url, policy)
     except UnsafeUriError:
         return ConditionalProbe(None, None, None)
     extra = _hop_extra(stream=True)
@@ -125,7 +126,7 @@ async def fetch_robots_txt(url: str, profile: str | None) -> RobotsFetch:
         UnsafeUriError: when the guard refuses the address or a redirect hop.
     """
     policy = web_hunter_fetch_policy()
-    first = await check_fetch_uri(url, policy)
+    first = await check_pinned_uri(url, policy)
     replay = await cookie_manager.get_replay(url, profile, family=BrowserFamily.CHROMIUM)
     cookies = replay.cookies
     headers = {"User-Agent": replay.user_agent or CRAWL_USER_AGENT, **NO_COMPRESSION_HEADERS}

@@ -26,7 +26,7 @@ _PUBLIC = "93.184.216.34"
 _START_URL = "https://start.example/sitemap.xml"
 _HOP_URL = "https://hop.example/sitemap.xml"
 
-_CHECK = "src.reader.strategies.curl_cffi_fetcher.check_fetch_uri"
+_CHECK = "src.reader.strategies.curl_cffi_fetcher.check_pinned_uri"
 _LIBRARY_CHECK = "ascend_python_common.uri_guard.check_fetch_uri"
 _SESSION = "src.reader.strategies.curl_cffi_fetcher.requests.AsyncSession"
 _REPLAY = "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_replay"

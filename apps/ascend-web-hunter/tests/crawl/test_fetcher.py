@@ -76,7 +76,7 @@ async def test_probe_that_never_gets_an_answer_gives_up_at_the_extract_timeout(
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         async with asyncio.timeout(5):
@@ -92,7 +92,7 @@ async def test_probe_sends_conditional_headers_and_reads_304() -> None:
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         probe = await conditional_probe("https://example.com/page", etag='"old"', last_modified="Mon")
@@ -110,7 +110,7 @@ async def test_probe_200_returns_fresh_validators() -> None:
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         probe = await conditional_probe("https://example.com/page")
@@ -134,7 +134,7 @@ async def test_probe_uses_crawl_proxy_in_crawl_context(
 
     # when the probe runs inside the crawl context
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
         crawl_proxy(),
     ):
@@ -153,7 +153,7 @@ async def test_probe_refused_url_answers_none() -> None:
     from ascend_python_common.uri_guard import UnsafeUriError
 
     # when
-    with patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(side_effect=UnsafeUriError("no"))):
+    with patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(side_effect=UnsafeUriError("no"))):
         probe = await conditional_probe("http://127.0.0.1/")
 
     # then
@@ -171,7 +171,7 @@ async def test_probe_refused_redirect_answers_none() -> None:
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
         patch("src.crawl.fetcher.follow_pinned_redirects", new=fail_hop),
     ):
@@ -188,7 +188,7 @@ async def test_probe_transport_error_answers_none() -> None:
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=broken),
     ):
         probe = await conditional_probe("https://example.com/page")
@@ -207,7 +207,7 @@ async def test_probe_uses_the_shared_fetch_policy(monkeypatch: pytest.MonkeyPatc
         return _target()
 
     monkeypatch.setattr("src.crawl.fetcher.web_hunter_fetch_policy", lambda: sentinel)
-    monkeypatch.setattr("src.crawl.fetcher.check_fetch_uri", recording_guard)
+    monkeypatch.setattr("src.crawl.fetcher.check_pinned_uri", recording_guard)
     session = _FakeSession(_response(200))
 
     # when
@@ -231,7 +231,7 @@ async def test_probe_sends_the_stored_cookies_and_user_agent_of_the_profile(stor
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         probe = await conditional_probe("https://example.com/page", etag='"old"', profile="alice")
@@ -251,7 +251,7 @@ async def test_probe_without_a_stored_session_sends_no_cookies_and_no_user_agent
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         await conditional_probe("https://example.com/page")
@@ -269,7 +269,7 @@ async def test_probe_session_lookup_failure_answers_none(stored_session: Any) ->
     stored_session.get_replay.side_effect = RuntimeError("store down")
 
     # when
-    with patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())):
+    with patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())):
         probe = await conditional_probe("https://example.com/page", profile="alice")
 
     # then the caller reads the page unconditionally
@@ -284,7 +284,7 @@ async def test_probe_streams_and_stops_every_hop_without_reading_a_body() -> Non
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         probe = await conditional_probe("https://example.com/page", etag='"v1"')
@@ -304,7 +304,7 @@ async def test_probe_stops_the_opened_hop_when_the_redirect_is_refused() -> None
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         probe = await conditional_probe("https://example.com/page")
@@ -323,7 +323,7 @@ async def test_probe_failure_log_carries_no_userinfo(caplog: pytest.LogCaptureFi
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=broken),
         caplog.at_level("WARNING", logger="src.crawl.fetcher"),
     ):
@@ -375,7 +375,7 @@ async def test_robots_fetch_answers_status_and_body_with_the_crawl_user_agent(st
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         answer = await fetch_robots_txt("https://example.com/robots.txt", None)
@@ -397,7 +397,7 @@ async def test_robots_fetch_sends_the_stored_user_agent(stored_session: Any) -> 
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         answer = await fetch_robots_txt("https://example.com/robots.txt", None)
@@ -416,7 +416,7 @@ async def test_robots_fetch_follows_a_redirect_and_answers_the_final_status() ->
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         answer = await fetch_robots_txt("https://example.com/robots.txt", None)
@@ -436,7 +436,7 @@ async def test_robots_fetch_uses_crawl_proxy_in_crawl_context(monkeypatch: pytes
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
         crawl_proxy(),
     ):
@@ -455,7 +455,7 @@ async def test_robots_fetch_raises_a_refused_address() -> None:
 
     # when / then
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(side_effect=UnsafeUriError("no"))),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(side_effect=UnsafeUriError("no"))),
         pytest.raises(UnsafeUriError),
     ):
         await fetch_robots_txt("http://127.0.0.1/robots.txt", None)
@@ -472,7 +472,7 @@ async def test_robots_fetch_raises_a_refused_redirect() -> None:
 
     # when / then
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
         patch("src.crawl.fetcher.follow_pinned_redirects", new=fail_hop),
         pytest.raises(UnsafeUriError),
@@ -489,7 +489,7 @@ async def test_robots_fetch_transport_error_answers_no_status(caplog: pytest.Log
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=broken),
     ):
         answer = await fetch_robots_txt("https://user:pw@example.com/robots.txt", None)
@@ -514,7 +514,7 @@ async def test_robots_fetch_stops_reading_at_the_cap_and_keeps_the_whole_lines_b
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         answer = await fetch_robots_txt("https://example.com/robots.txt", None)
@@ -539,7 +539,7 @@ async def test_robots_fetch_keeps_a_body_of_exactly_the_cap(monkeypatch: pytest.
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         answer = await fetch_robots_txt("https://example.com/robots.txt", None)
@@ -557,7 +557,7 @@ async def test_robots_fetch_sends_the_cookies_and_user_agent_of_the_job_profile(
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", side_effect=sessions),
     ):
         await fetch_robots_txt("https://example.com/robots.txt", "alice")
@@ -573,7 +573,7 @@ async def test_robots_fetch_sends_the_cookies_and_user_agent_of_the_job_profile(
 
 async def _fetch_robots(session: _FakeSession, url: str = "https://example.com/robots.txt") -> RobotsFetch:
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         return await fetch_robots_txt(url, None)
@@ -596,7 +596,7 @@ async def test_probe_turns_off_decoding_and_keeps_the_default_accept_encoding() 
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         await conditional_probe("https://example.com/page", etag='"old"')
@@ -743,7 +743,7 @@ async def test_robots_fetch_failure_log_carries_no_query_string(caplog: pytest.L
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=broken),
     ):
         answer = await fetch_robots_txt(url, None)
@@ -782,7 +782,7 @@ async def test_a_redirect_to_a_second_host_receives_no_stored_cookies(
 
     # when
     with (
-        patch("src.crawl.fetcher.check_fetch_uri", new=AsyncMock(return_value=_target())),
+        patch("src.crawl.fetcher.check_pinned_uri", new=AsyncMock(return_value=_target())),
         patch("src.crawl.fetcher.requests.AsyncSession", return_value=session),
     ):
         if fetcher_name == "robots":

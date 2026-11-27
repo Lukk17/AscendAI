@@ -37,7 +37,7 @@ async def test_a_failed_fetch_logs_the_reason_without_a_signature(
     # given
     url = "https://example.com/page?X-Amz-Signature=secret"
 
-    monkeypatch.setattr(fetcher, "check_fetch_uri", AsyncMock(return_value=MagicMock()))
+    monkeypatch.setattr(fetcher, "check_pinned_uri", AsyncMock(return_value=MagicMock()))
     monkeypatch.setattr(
         "src.reader.strategies.curl_cffi_fetcher.requests.AsyncSession",
         MagicMock(side_effect=OSError(f"lost {url}")),

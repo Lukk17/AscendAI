@@ -9,7 +9,6 @@ from ascend_python_common.uri_guard import (
     FetchTarget,
     HopAnswer,
     UnsafeUriError,
-    check_fetch_uri,
 )
 from curl_cffi import requests
 
@@ -19,6 +18,7 @@ from src.fetch.capped_inflate import read_inflated_body
 from src.fetch.pinned_fetch import (
     NO_COMPRESSION_HEADERS,
     _resolve_entries,
+    check_pinned_uri,
     cookies_stay_on_site,
     follow_pinned_redirects,
     leave_bodies_undecoded,
@@ -176,7 +176,7 @@ async def fetch_with_curl_cffi(
     policy = web_hunter_fetch_policy()
     safe_url = address_without_query(url)
     try:
-        first = await check_fetch_uri(url, policy)
+        first = await check_pinned_uri(url, policy)
     except UnsafeUriError:
         logger.warning("%s: SSRF guard refused %s", strategy_label, safe_url)
         return ""

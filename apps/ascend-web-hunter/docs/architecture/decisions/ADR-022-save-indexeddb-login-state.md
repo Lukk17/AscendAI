@@ -20,7 +20,10 @@ only with a layout fault and with the remaining lifetime kept, and the host-only
 domain check and the site length check of D12. Amended an eighth time the same day after the review of commit
 `0a83757`: a bounded number of contexts for a failed restore and a closed context for a cancelled read in D10, the
 replay cookie filter, the request host form and the metric label of D12, each part of a key path array converting
-alone in D14, and a pinned hop to a Unicode name (D15).
+alone in D14, and a pinned hop to a Unicode name (D15). Amended a ninth time on 2026-11-27 after the review of commit
+`40cdfd3`: the failed restore memory per browser family, the replay of the origins that restored, the per-origin state
+and the time limit of each background close in D10, the address forms and the session key of D12, the label of a host
+with no site in D12, the key budget of a store in D14, and the address a browser reaches in D15.
 
 ## Context
 
@@ -326,21 +329,29 @@ localStorage value. Since the third amendment the save leaves that break out (D2
 the `href` of a URL object, a property the object only inherits, which no rule reads, and the first read of
 `4-playwright_stealth` makes two contexts and the next read one.
 
-Playwright's `setStorageState` opens every origin of the state for each restore, so restoring N origins alone costs
-about N squared page loads. The helper restores origins alone only while the state holds IndexedDB of at most
+Playwright's `setStorageState` opens every origin of the state for each restore, about 8.5 ms per origin in Chromium,
+measured at 4.25 seconds for one context of 500 origins that hold only localStorage, so each origin restored alone
+gets a state of the cookies and its own entry only, and restoring N origins alone opens N origins instead of N whole
+states. The helper restores origins alone only while the state holds IndexedDB of at most
 `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` origins, default 8. A larger state, such as an import for `victim.com`
 with 500 subdomain origins, replays without IndexedDB for that read, keeps it stored and makes at most that number
-plus 2 contexts. `FailedRestores` in the same file then remembers the state of that site and profile by the SHA-256
-digest of its JSON text, for `FAILED_RESTORE_MEMORY_SECONDS`, one hour, and at most `FAILED_RESTORES_MAX_RECORDS`,
-1024, records, the least recently remembered going first. While it holds the digest, a read replays that state without
-IndexedDB in one context, and a new save changes the digest and ends it. The memory lives in each process, not in
-Redis. It only saves work, so losing it costs one more round of at most that number plus 2 contexts per copy and hour,
-while Redis would add a call to every replay and a second key to keep in step with the record, and one copy never
-waits on another. The import keeps no limit on the number of origins, because the accepted requirement says the
-endpoint does not refuse a storage state for its size. Each restore runs as a task awaited through `asyncio.shield`,
-so a read cancelled while the driver makes a context leaves the task running, and a done callback hands the context to
-`discard` once it is made, which closes it, instead of leaving it in the long-lived browser of the pool. A context
-made alone that is closing when the read is cancelled finishes closing.
+plus 2 contexts. `FailedRestores` in the same file then remembers the state of that site, profile and browser family
+by the SHA-256 digest of its JSON text, with the origins whose IndexedDB the last restore of that read kept, for
+`FAILED_RESTORE_MEMORY_SECONDS`, one hour, and at most `FAILED_RESTORES_MAX_RECORDS`, 1024, records, the least
+recently remembered going first. While it holds the digest, a read replays that state in one context with the
+IndexedDB of those origins, or without IndexedDB when there are none, and a new save changes the digest and ends it.
+When that replay fails on IndexedDB the record keeps no origin, so every later read replays without IndexedDB. The
+family is part of the record, because a Camoufox failure says nothing about Chromium and the reverse. The memory lives
+in each process, not in Redis. It only saves work, so losing it costs one more round of at most that number plus 2
+contexts per copy and hour, while Redis would add a call to every replay and a second key to keep in step with the
+record, and one copy never waits on another. The import keeps no limit on the number of origins, because the accepted
+requirement says the endpoint does not refuse a storage state for its size. Each restore runs as a task awaited
+through `asyncio.shield`, so a read cancelled while the driver makes a context leaves the task running, and a
+background task waits for it at most `BACKGROUND_CLOSE_SECONDS`, 30 seconds, and hands the context to `discard` once
+it is made, which closes it, instead of leaving it in the long-lived browser of the pool. A context made alone that is
+closing when the read is cancelled finishes closing in such a task. Each close there gets at most 30 seconds too, and
+a wait that ends or a close that fails with any error logs one warning with the error type, so no task is left behind
+and no exception goes unread.
 
 ### D11, no number that is not finite
 
@@ -415,13 +426,25 @@ and restores once saved.
 hold one, and Chromium would fail the whole context with `Invalid cookie fields` in every browser tier of the site.
 `StoredCookies.for_url` compares the request host in the form the browsers store a cookie host in, through
 `request_cookie_host` in `src/session/stored_cookies.py`: an IPv6 address in brackets and a name in ASCII, so
-`http://[::1]/` gets a host-only cookie of `[::1]` and `https://é.com/` a cookie stored for `xn--9ca.com`. A request
-host with a trailing dot, or an address with a zone, gets no stored cookie: Chromium 148 and Camoufox both send no
-cookie of `example.com` or `.example.com` to `example.com.` or `www.example.com.`, measured on 2026-11-26, and RFC
-6265 section 5.1.3 matches only identical strings. `domain_label` in `src/observability/domain_label.py` builds its
-metric label from `registrable_site`, so the site rule and the length check exist once. The label of a normal host
-stays the same, a host in capitals is labelled in lower case, a host under a private suffix such as `alice.github.io`
-is labelled by its own site instead of `github.io`, and a host no site can have is labelled `other`.
+`http://[::1]/` gets a host-only cookie of `[::1]` and `https://é.com/` a cookie stored for `xn--9ca.com`.
+`stored_cookie_host` writes an address as the URL standard does, an IPv6 address in lower case hex pieces with the
+first longest run of two or more zero pieces as `::` and an IPv4-mapped address in hex, and an IPv4 address in dotted
+decimal, so `[0:0::1]` is `[::1]`, `[::FFFF:1.2.3.4]` is `[::ffff:102:304]` and `0x7f.1`, `127.1`, `0177.0.0.1` and
+`2130706433` are `127.0.0.1`. Chromium 148 stores an imported address in that form, and both browsers store the
+cookies of a visited address in it, measured on 2026-11-27, while Camoufox keeps an imported address as written, which
+no request of a browser matches. `browser_host` in `src/session/cookie_shape.py` gives a URL host in the form a
+browser reaches it, the same form with the dot at the end of a name kept, and `CookieManager.registrable_domain` and
+the site check of the pinned fetch key by the site of that host, so a login imported for `https://é.com/` is the
+session of `xn--9ca.com`. A request host with a trailing dot, or an address with a zone, gets no stored cookie:
+Chromium 148 and Camoufox both send no cookie of `example.com` or `.example.com` to `example.com.` or
+`www.example.com.`, measured on 2026-11-26, and RFC 6265 section 5.1.3 matches only identical strings. `domain_label`
+in `src/observability/domain_label.py` builds its metric label from `registrable_site`, so the site rule and the
+length check exist once. The label of a normal host stays the same, a host in capitals is labelled in lower case, a
+host under a private suffix such as `alice.github.io` is labelled by its own site instead of `github.io`, and a host
+no site can have is labelled `other`. A host with no site is labelled by `urlsplit(url).hostname` alone, so no user,
+password or port reaches a label. The read path already refuses a URL with a user or a password before `web_reader.py`
+labels it, through `check_fetch_uri` of the library at `rest_endpoints.py` line 590 and through `_check_url` at
+`mcp_server.py` line 156.
 
 ### D13, an IndexedDB record nests at most 200 levels
 
@@ -451,7 +474,17 @@ doubling levels of a key and 2 seconds for 20 levels at an index path, so the ru
 and `unrestorable_records` also refuses a record whose value reaches one array twice at a key path of its store or of
 any index, checked by `_reaches_an_array_twice` without recursion on each part of a key path array alone. Every check
 takes time in proportion to the record, so the import of 40 doubling levels answers `400 validation` and a save leaves
-that record out, each within one second.
+that record out, each within one second. A record is read through `_RecordReader`, which evaluates each distinct path,
+converts each distinct part to a key and checks each distinct part for an array reached twice once per record. A key
+built of such parts still holds each part in full and CPython hashes a tuple again on every use, so a key path array
+of k parts that each reach one array of n items costs k times n steps at each lookup. `_KeyWalk` therefore gives each
+store `INDEXED_DB_KEY_STEPS_PER_NODE`, 64, steps for each value its records hold and each key path step of the store
+and its indexes, and every use of a part key costs its size again. The record read when no step is left, and every
+later record of that store that needs a step, is refused with that reason. The budget is per store, because every
+record evaluates the whole layout again and a budget per record would still let a long layout over many records cost
+their product. No limit is set on the length of a key path array, because the accepted specification sets none. The
+import of 200000 parts that each reach one array of 200000 items answered `400 validation` in 1.5 seconds, and up to
+5.7 seconds with coverage on, where it did not end within 60 seconds before, measured on 2026-11-27.
 
 ### D15, a pinned hop to a Unicode name
 
@@ -465,7 +498,15 @@ to a Unicode name skipped the connect-time pinning of ADR-012 and could reach an
 under that name, and refuses a host with no ASCII form with `unsafe_uri` before anything is sent. `curl_cookies` binds
 a host-only cookie to the ASCII name, which libcurl compares, measured: a cookie bound to `é.com` never reached
 `xn--9ca.com`, while an IPv6 host-only cookie bound to `::1` without brackets did.
-`tests/integration/test_pinned_unicode_hosts.py` checks both with a real curl_cffi session.
+`tests/integration/test_pinned_unicode_hosts.py` checks both with a real curl_cffi session. Python's IDNA codec
+follows IDNA 2003, which maps `ß` to `ss` and `ς` to `σ`, while libcurl, Chromium 148 and Camoufox use the Unicode
+domain mapping (UTS 46) without those mappings, measured on 2026-11-27: all three reached `xn--fa-hia.de` for
+`faß.de`, `FAß.DE` and the name in full width letters with a full width full stop, and `xn--a-xmb.com` for `ςa.com`,
+while the codec gave `fass.de` and `xn--a-zmb.com`, so the guard checked another name than the one libcurl reached.
+`check_pinned_uri` turns the first address of every pinned fetch, the conditional probe and the robots.txt fetch of
+`src/crawl/fetcher.py`, `fetch_with_curl_cffi` and `stream_to_file`, into the address a browser reaches through
+`browser_url` before the guard checks it, and `make_send_hop` hands on each redirect location resolved and in the same
+form, so the redirect loop of the library checks it as well, with no change to `libs/ascend-python-common`.
 
 ## Consequences
 
@@ -523,7 +564,10 @@ a host-only cookie to the ASCII name, which libcurl compares, measured: a cookie
 - A key path array whose parts reach one array is accepted, as both browsers restore it.
 - A request to a host with a trailing dot carries no stored cookie, as in both browsers.
 - A metric label of a host under a private suffix, or of a host in capitals, differs from the label of an earlier
-  release.
+  release. - A state with many origins costs about 8.5 ms per origin for every context Chromium makes from it, 4.25
+  seconds for 500 origins that hold only localStorage, measured. The import does not refuse it for its size. - A store
+  whose layout is long and whose records hold few values can spend its key budget and lose its later records, at the
+  import and at every save.
 
 ## Alternatives considered
 

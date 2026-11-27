@@ -1915,3 +1915,49 @@ async def test_import_refuses_a_record_nested_deeper_than_the_limit_at_its_field
 
     # then
     assert [name.rsplit(".", 1)[-1] for name in fields] == [field]
+
+
+_KEY_PARTS_AND_ITEMS = 200_000
+_TEN_SECONDS = 10.0
+
+
+def _every_key_part_reaching_one_large_array(store: dict[str, Any]) -> None:
+    store.pop("keyPath")
+    store["keyPathArray"] = ["a"] * _KEY_PARTS_AND_ITEMS
+    store["indexes"] = []
+    store["records"] = [{"value": {"a": list(range(_KEY_PARTS_AND_ITEMS))}}]
+
+
+@pytest.mark.asyncio
+async def test_import_refuses_a_key_of_200000_parts_that_each_reach_one_200000_item_array_within_ten_seconds(
+    client: AsyncClient,
+) -> None:
+    # given
+    origin = _with_store(0, _every_key_part_reaching_one_large_array)
+    payload = _payload(storage_state={"cookies": _STORAGE["cookies"], "origins": [origin]})
+    started = time.perf_counter()
+
+    # when
+    fields = await _refused_import_keeps_the_stored_record(client, payload, "records")
+
+    # then
+    assert time.perf_counter() - started < _TEN_SECONDS
+    assert all("records" in name for name in fields)
+
+
+@pytest.mark.asyncio
+async def test_an_import_for_a_unicode_address_is_replayed_for_its_ascii_name(client: AsyncClient) -> None:
+    # given
+    from src.reader.cloudflare.cookie_manager import cookie_manager
+
+    cookie = {"name": "sessionid", "value": "unicode-login", "domain": "xn--9ca.com", "path": "/"}
+    payload = _payload(url="https://é.com/", storage_state={"cookies": [cookie], "origins": []})
+
+    # when
+    with patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0):
+        response = await client.post("/api/v2/web/session/import", json=payload)
+
+    # then
+    assert response.status_code == 200
+    replay = await cookie_manager.get_replay("https://xn--9ca.com/", "e2e", family=BrowserFamily.CHROMIUM)
+    assert cookie_values(replay.cookies) == {"sessionid": "unicode-login"}

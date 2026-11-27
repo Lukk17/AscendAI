@@ -264,7 +264,7 @@ def pinned_public_host() -> Iterator[None]:
 
     with (
         patch(
-            "src.reader.strategies.curl_cffi_fetcher.check_fetch_uri",
+            "src.reader.strategies.curl_cffi_fetcher.check_pinned_uri",
             side_effect=_allow,
         ),
         patch("ascend_python_common.uri_guard.check_fetch_uri", side_effect=_allow),

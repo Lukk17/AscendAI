@@ -16,7 +16,7 @@ from tests.reader.strategies.conftest import HostileCodec, make_streaming
 _URL = "https://start.example/page"
 _POLISH_PAGE = "<html><body>zażółć gęślą jaźń</body></html>"
 
-_CHECK = "src.reader.strategies.curl_cffi_fetcher.check_fetch_uri"
+_CHECK = "src.reader.strategies.curl_cffi_fetcher.check_pinned_uri"
 _SESSION = "src.reader.strategies.curl_cffi_fetcher.requests.AsyncSession"
 _REPLAY = "src.reader.strategies.curl_cffi_fetcher.cookie_manager.get_replay"
 

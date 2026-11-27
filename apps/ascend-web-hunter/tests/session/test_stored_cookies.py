@@ -268,6 +268,10 @@ def _host_only(domain: str) -> StoredCookies:
         ),
         pytest.param("xn--9ca.com", "https://é.com/", id="a-name-in-unicode-stored-in-ascii"),
         pytest.param("é.com", "https://xn--9ca.com/", id="a-name-in-ascii-stored-from-unicode"),
+        pytest.param("[::1]", "http://[0:0::1]/", id="an-ipv6-address-written-uncompressed"),
+        pytest.param("[0:0::1]", "http://[::1]/", id="an-uncompressed-ipv6-address-of-an-older-record"),
+        pytest.param("127.0.0.1", "http://0x7f.1/", id="an-ipv4-address-written-in-hex"),
+        pytest.param("127.1", "http://127.0.0.1/", id="a-short-ipv4-address-of-an-older-record"),
     ],
 )
 def test_a_host_only_cookie_goes_to_its_host_in_the_form_the_browsers_store_it(

@@ -341,6 +341,19 @@ after the last of them. The later three add their own lines.
 - A pinned fetch to a Unicode name connects to the address the guard checked, and a host with no ASCII form is refused
   with `unsafe_uri`. Before, libcurl ignored the pinned address of a Unicode name and made its own lookup. ADR-022 D15
   records it.
+- A pinned fetch checks its first address and every redirect location in the form a browser reaches, so `faß.de` is
+  checked as `xn--fa-hia.de`, the name Chromium, Camoufox and libcurl reach, and no longer as `fass.de`. ADR-022 D15
+  records it.
+- The import of an IndexedDB key whose many parts each reach one large array answers `400 validation` within seconds.
+  Before, 200000 parts that each reach an array of 200000 items held the copy for hours. ADR-022 D14 records it.
+- A stored IPv6 or IPv4 address cookie is kept in the form the browsers write it, so `[0:0::1]` is `[::1]` and
+  `0x7f.1` is `127.0.0.1`, a capture replaces it, and a request written either way carries it. ADR-022 D12 records it.
+- A login imported for a Unicode or full width address is the session of its ASCII name, so a read of `xn--9ca.com`
+  replays a login imported for `é.com`. ADR-022 D12 records it.
+- A failed IndexedDB restore is remembered per browser family, and the next read replays the IndexedDB of the origins
+  that restored. Each origin restored alone carries only its own state, and a context a cancelled read leaves behind
+  is closed within 30 seconds, with any error logged by its type. ADR-022 D10 records it.
+- The metric label of a host with no site carries no user, password or port of the URL. ADR-022 D12 records it.
 - Five NoVNC tests run on a fake clock, so a slow machine no longer fails them.
 
 ## [0.0.15] - <release date>

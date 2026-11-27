@@ -77,7 +77,7 @@ def test_domain_label_bare_hostname_without_scheme() -> None:
 
 def test_domain_label_ip_address_fallback() -> None:
     """When tldextract cannot extract a registrable domain (e.g. bare IP), the
-    fallback extracts the host from the URL string via split('/')."""
+    fallback is the host of the URL, without its user, password or port."""
     # when
     result = domain_label("http://192.168.1.1/path")
 
@@ -126,3 +126,19 @@ def test_a_host_no_site_can_have_is_labelled_other_within_one_second(host: str) 
     # then
     assert time.perf_counter() - started < 1.0
     assert label == "other"
+
+
+@pytest.mark.parametrize(
+    ("url", "label"),
+    [
+        pytest.param("http://user:secret@1.2.3.4/a", "1.2.3.4", id="an-address-with-user-and-password"),
+        pytest.param("http://secret@[2001:db8::1]:8080/", "2001:db8::1", id="an-ipv6-address-with-a-user"),
+    ],
+)
+def test_the_label_of_an_address_carries_no_user_or_password(url: str, label: str) -> None:
+    # when
+    found = domain_label(url)
+
+    # then
+    assert found == label
+    assert "secret" not in found

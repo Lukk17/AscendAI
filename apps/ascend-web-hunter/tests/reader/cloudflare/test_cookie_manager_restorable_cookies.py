@@ -8,6 +8,7 @@ import pytest
 
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, CookieManager
+from tests.stored_cookie_values import cookie_values
 
 _URL = "https://app.example.com/dashboard"
 _PROFILE = "work"
@@ -213,3 +214,38 @@ async def test_a_replay_of_an_older_record_leaves_out_the_cookies_no_browser_res
     # then
     assert replay.storage_state is not None
     assert [cookie["name"] for cookie in replay.storage_state["cookies"]] == ["session", "cf_clearance"]
+
+
+async def test_a_capture_of_an_address_replaces_the_cookie_imported_for_the_address_written_another_way() -> (
+    None
+):
+    # given
+    manager = _fresh()
+    url = "http://[::1]:8080/"
+    imported = {"cookies": [_cookie("sid", "stale-import", domain="[0:0::1]", secure=False)], "origins": []}
+    await manager.save_storage_state(url, imported, None, _PROFILE, PRODUCED_BY_NOVNC, replaces_login=True)
+    capture = {"cookies": [_cookie("sid", "fresh-capture", domain="[::1]", secure=False)], "origins": []}
+
+    # when
+    await manager.save_storage_state(url, capture, None, _PROFILE, PRODUCED_BY_NOVNC)
+
+    # then
+    replay = await manager.get_replay("http://[0:0::1]:8080/", _PROFILE, family=BrowserFamily.CHROMIUM)
+    assert cookie_values(replay.cookies) == {"sid": "fresh-capture"}
+
+
+@pytest.mark.parametrize(
+    ("url", "key"),
+    [
+        pytest.param("https://é.com/a", "xn--9ca.com", id="a-unicode-name"),
+        pytest.param("https://WWW.FAß.DE/a", "xn--fa-hia.de", id="a-name-with-sharp-s-in-capitals"),
+        pytest.param(
+            "https://\uff46\uff41\u00df\uff0e\uff44\uff45/", "xn--fa-hia.de", id="a-full-width-name"
+        ),
+        pytest.param("http://[0:0::1]:8080/", "::1", id="an-uncompressed-ipv6-address"),
+        pytest.param("http://0x7f.1/", "127.0.0.1", id="an-ipv4-address-in-hex"),
+    ],
+)
+def test_a_session_is_keyed_by_the_site_of_the_host_a_browser_reaches(url: str, key: str) -> None:
+    # when / then
+    assert CookieManager.registrable_domain(url) == key

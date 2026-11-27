@@ -12,7 +12,7 @@ import redis.asyncio as redis
 from src.config.config import settings
 from src.observability.metrics import REDIS_OPS_TOTAL
 from src.reader.browser_guard import BrowserFamily
-from src.session.cookie_shape import is_restorable_cookie, stored_cookie_host
+from src.session.cookie_shape import browser_host, is_restorable_cookie, stored_cookie_host
 from src.session.indexed_db_shape import restorable_storage_state
 from src.session.site import registrable_site
 from src.session.stored_cookies import StoredCookies
@@ -377,6 +377,7 @@ class CookieManager:
         host = parsed.hostname or ""
         if not host:
             return ""
+        host = browser_host(host) or host
 
         return registrable_site(host) or host
 

@@ -1,6 +1,7 @@
 """A context made from a stored replay is retried once without IndexedDB when Playwright cannot restore it."""
 
 import asyncio
+import gc
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -471,8 +472,8 @@ async def test_a_data_error_of_one_origin_forgets_only_that_origin_and_replays_t
     forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_FRAME_ORIGIN))
     assert restore.await_args_list == [
         call(_two_origins()),
-        call(_keeping(_SITE_ORIGIN)),
-        call(_keeping(_FRAME_ORIGIN)),
+        call(_alone(_SITE_ORIGIN)),
+        call(_alone(_FRAME_ORIGIN)),
         call(_keeping(_SITE_ORIGIN)),
     ]
     assert context is made[-1]
@@ -525,7 +526,7 @@ async def test_origins_that_restore_alone_but_fail_together_keep_their_indexed_d
     # then
     forget.assert_not_awaited()
     assert restore.await_args_list[-2:] == [
-        call(_keeping(_FRAME_ORIGIN)),
+        call(_alone(_FRAME_ORIGIN)),
         call(without_indexed_db(_two_origins())),
     ]
     assert context is made[-1]
@@ -937,7 +938,7 @@ async def test_a_read_cancelled_while_a_failing_restore_runs_leaves_nothing_to_c
     discard.assert_not_awaited()
 
 
-@pytest.mark.parametrize("error_type", [PlaywrightError, PatchrightError])
+@pytest.mark.parametrize("error_type", [PlaywrightError, PatchrightError, RuntimeError])
 async def test_a_context_a_cancelled_read_made_that_fails_to_close_is_logged_by_its_error_type(
     error_type: type[Exception], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -971,3 +972,301 @@ async def test_a_context_a_cancelled_read_made_that_fails_to_close_is_logged_by_
     assert [record.getMessage() for record in caplog.records] == [
         f"[ReplayContext] Could not close a context a cancelled read made: {error_type.__name__}"
     ]
+
+
+@pytest.mark.parametrize(
+    ("failed_in", "read_in"),
+    [
+        pytest.param(BrowserFamily.FIREFOX, BrowserFamily.CHROMIUM, id="camoufox-then-chromium"),
+        pytest.param(BrowserFamily.CHROMIUM, BrowserFamily.FIREFOX, id="chromium-then-camoufox"),
+    ],
+)
+async def test_a_failed_restore_in_one_browser_family_leaves_the_same_state_whole_in_the_other(
+    failed_in: BrowserFamily, read_in: BrowserFamily
+) -> None:
+    # given
+    with patch(_FORGET, new=AsyncMock()):
+        await restore_replay(
+            _counting_restore(_FRAME_ORIGIN, _OTHER_ERROR),
+            _two_origins(),
+            _URL,
+            _PROFILE,
+            family=failed_in,
+            discard=_close,
+        )
+    restore = _counting_restore(None)
+
+    # when
+    await restore_replay(restore, _two_origins(), _URL, _PROFILE, family=read_in, discard=_close)
+
+    # then
+    assert restore.await_args_list == [call(_two_origins())]
+
+
+def _failing_whole_and_frame_alone(
+    whole: Exception, frame_alone: Exception, site_alone: Exception | None = None
+) -> Callable[[dict[str, Any]], Awaitable[MagicMock]]:
+    async def restore(state: dict[str, Any]) -> MagicMock:
+        holding = {origin["origin"] for origin in state["origins"] if origin.get("indexedDB")}
+        if holding == {_SITE_ORIGIN, _FRAME_ORIGIN}:
+            raise whole
+        if holding == {_FRAME_ORIGIN}:
+            raise frame_alone
+        if holding == {_SITE_ORIGIN} and site_alone is not None:
+            raise site_alone
+
+        return MagicMock(close=AsyncMock())
+
+    return restore
+
+
+async def test_a_second_read_of_a_failed_state_restores_the_indexed_db_of_the_origins_that_restored() -> None:
+    # given
+    restore = _failing_whole_and_frame_alone(_DATA_ERROR, _OTHER_ERROR)
+    with patch(_FORGET, new=AsyncMock()) as forget:
+        await restore_replay(
+            AsyncMock(side_effect=restore),
+            _two_origins(),
+            _URL,
+            _PROFILE,
+            family=BrowserFamily.CHROMIUM,
+            discard=_close,
+        )
+    second = AsyncMock(side_effect=restore)
+
+    # when
+    await restore_replay(
+        second, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=_close
+    )
+
+    # then
+    forget.assert_not_awaited()
+    assert second.await_args_list == [call(_keeping(_SITE_ORIGIN))]
+
+
+async def test_a_remembered_origin_that_fails_again_replays_without_indexed_db_from_then_on() -> None:
+    # given
+    with patch(_FORGET, new=AsyncMock()):
+        await restore_replay(
+            AsyncMock(side_effect=_failing_whole_and_frame_alone(_DATA_ERROR, _OTHER_ERROR)),
+            _two_origins(),
+            _URL,
+            _PROFILE,
+            family=BrowserFamily.CHROMIUM,
+            discard=_close,
+        )
+    failing_now = _failing_whole_and_frame_alone(_DATA_ERROR, _OTHER_ERROR, site_alone=_OTHER_ERROR)
+    second, third = AsyncMock(side_effect=failing_now), AsyncMock(side_effect=failing_now)
+
+    # when
+    await restore_replay(
+        second, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=_close
+    )
+    await restore_replay(third, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=_close)
+
+    # then
+    assert second.await_args_list == [call(_keeping(_SITE_ORIGIN)), call(without_indexed_db(_two_origins()))]
+    assert third.await_args_list == [call(without_indexed_db(_two_origins()))]
+
+
+def _alone(origin: str) -> dict[str, Any]:
+    state = _two_origins()
+
+    return {**state, "origins": [entry for entry in state["origins"] if entry["origin"] == origin]}
+
+
+async def test_each_origin_restored_alone_is_restored_with_only_its_own_state_and_the_cookies() -> None:
+    # given
+    made: list[MagicMock] = []
+    restore = _restoring({_FRAME_ORIGIN: _DATA_ERROR}, made)
+
+    # when
+    with patch(_FORGET, new=AsyncMock()):
+        await restore_replay(
+            restore, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=_close
+        )
+
+    # then
+    assert restore.await_args_list[1:3] == [call(_alone(_SITE_ORIGIN)), call(_alone(_FRAME_ORIGIN))]
+
+
+_CLEANUP_LIMIT = "src.session.replay_context.BACKGROUND_CLOSE_SECONDS"
+_SHORT_LIMIT_SECONDS = 0.05
+_PAST_THE_LIMIT_SECONDS = 0.3
+
+
+def _other_tasks() -> list[asyncio.Task[Any]]:
+    return [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
+
+
+async def test_a_close_a_cancelled_read_hands_on_that_never_finishes_is_given_up_after_its_time_limit(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def restore(state: dict[str, Any]) -> MagicMock:
+        started.set()
+        await release.wait()
+
+        return MagicMock()
+
+    async def never_closes(_context: MagicMock) -> None:
+        await asyncio.Event().wait()
+
+    with patch(_CLEANUP_LIMIT, _SHORT_LIMIT_SECONDS):
+        read = asyncio.ensure_future(
+            restore_replay(
+                restore, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=never_closes
+            )
+        )
+        await started.wait()
+
+        # when
+        with caplog.at_level(logging.WARNING, logger="src.session.replay_context"):
+            read.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await read
+            release.set()
+            await asyncio.sleep(_PAST_THE_LIMIT_SECONDS)
+
+    # then
+    assert [record.getMessage() for record in caplog.records] == [
+        "[ReplayContext] Could not close a context a cancelled read made: TimeoutError"
+    ]
+    assert _other_tasks() == []
+
+
+async def test_a_restore_a_cancelled_read_left_that_never_finishes_is_given_up_after_its_time_limit() -> None:
+    # given
+    started = asyncio.Event()
+
+    async def never_restores(state: dict[str, Any]) -> MagicMock:
+        started.set()
+        await asyncio.Event().wait()
+
+        return MagicMock()
+
+    discard = AsyncMock()
+    with patch(_CLEANUP_LIMIT, _SHORT_LIMIT_SECONDS):
+        read = asyncio.ensure_future(
+            restore_replay(
+                never_restores, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=discard
+            )
+        )
+        await started.wait()
+
+        # when
+        read.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await read
+        await asyncio.sleep(_PAST_THE_LIMIT_SECONDS)
+
+    # then
+    discard.assert_not_awaited()
+    assert _other_tasks() == []
+
+
+@pytest.mark.parametrize(
+    ("ending", "logged"),
+    [
+        pytest.param("fails", "RuntimeError", id="a-close-that-fails"),
+        pytest.param("hangs", "TimeoutError", id="a-close-that-never-finishes"),
+    ],
+)
+async def test_a_close_of_a_context_made_alone_that_ends_badly_after_the_read_is_cancelled_is_logged(
+    caplog: pytest.LogCaptureFixture, ending: str, logged: str
+) -> None:
+    # given
+    loop_errors: list[dict[str, Any]] = []
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: loop_errors.append(context))
+    closing, release = asyncio.Event(), asyncio.Event()
+    made: list[MagicMock] = []
+    restoring = _restoring({_FRAME_ORIGIN: _DATA_ERROR}, made)
+
+    async def bad_close(_context: MagicMock) -> None:
+        closing.set()
+        await release.wait()
+        if ending == "hangs":
+            await asyncio.Event().wait()
+        raise RuntimeError("close failed")
+
+    with patch(_FORGET, new=AsyncMock()), patch(_CLEANUP_LIMIT, _SHORT_LIMIT_SECONDS):
+        read = asyncio.ensure_future(
+            restore_replay(
+                restoring, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=bad_close
+            )
+        )
+        await closing.wait()
+
+        # when
+        with caplog.at_level(logging.WARNING, logger="src.session.replay_context"):
+            read.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await read
+            release.set()
+            await asyncio.sleep(_PAST_THE_LIMIT_SECONDS)
+            gc.collect()
+            await asyncio.sleep(0)
+
+    # then
+    assert [record.getMessage() for record in caplog.records] == [
+        f"[ReplayContext] Could not close a context a cancelled read made: {logged}"
+    ]
+    assert loop_errors == []
+    assert _other_tasks() == []
+
+
+async def test_a_context_a_cancelled_read_with_nothing_to_close_it_made_leaves_no_task_and_no_error() -> None:
+    # given
+    loop_errors: list[dict[str, Any]] = []
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: loop_errors.append(context))
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def restore(state: dict[str, Any]) -> MagicMock:
+        started.set()
+        await release.wait()
+
+        return MagicMock()
+
+    read = asyncio.ensure_future(
+        restore_replay(restore, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+    )
+    await started.wait()
+
+    # when
+    read.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await read
+    release.set()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    # then
+    assert loop_errors == []
+    assert _other_tasks() == []
+
+
+async def test_a_remembered_replay_that_fails_for_another_reason_is_raised() -> None:
+    # given
+    with patch(_FORGET, new=AsyncMock()):
+        await restore_replay(
+            AsyncMock(side_effect=_failing_whole_and_frame_alone(_DATA_ERROR, _OTHER_ERROR)),
+            _two_origins(),
+            _URL,
+            _PROFILE,
+            family=BrowserFamily.CHROMIUM,
+            discard=_close,
+        )
+    closed = PlaywrightError("Target page, context or browser has been closed")
+    second = AsyncMock(side_effect=closed)
+
+    # when
+    with pytest.raises(PlaywrightError) as raised:
+        await restore_replay(
+            second, _two_origins(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=_close
+        )
+
+    # then
+    assert raised.value is closed
+    assert second.await_args_list == [call(_keeping(_SITE_ORIGIN))]

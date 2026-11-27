@@ -787,3 +787,98 @@ def test_a_value_whose_index_path_nests_deeper_than_the_limit_through_references
 
     # then
     assert refused == []
+
+
+_PARTS_AND_ITEMS = 200_000
+_DISTINCT_PATHS = 2_000
+_WALK_TOO_LONG = (
+    "reading the keys of a store's records must take at most 64 steps for each value and key path step "
+    "the store holds"
+)
+
+
+def _store_whose_parts_each_reach_one_large_array() -> dict[str, Any]:
+    return _store([{"value": {"a": list(range(_PARTS_AND_ITEMS))}}], key_path_array=["a"] * _PARTS_AND_ITEMS)
+
+
+def _store_whose_distinct_paths_each_reach_one_shared_large_array() -> dict[str, Any]:
+    paths = [f"p{number}" for number in range(_DISTINCT_PATHS)]
+    shared = {"a": list(range(_PARTS_AND_ITEMS)), "id": 1}
+    fields = [{"k": paths[0], "v": shared}] + [{"k": path, "v": {"ref": 1}} for path in paths[1:]]
+    record = {"valueEncoded": {"o": fields, "id": 0}}
+
+    return _store([record], key_path_array=paths)
+
+
+def _unique_index_whose_parts_each_reach_one_large_array() -> dict[str, Any]:
+    index = {"name": "by_all", "keyPathArray": ["a"] * _PARTS_AND_ITEMS, "multiEntry": False, "unique": True}
+
+    return _store([{"key": "k", "value": {"a": list(range(_PARTS_AND_ITEMS))}}], indexes=[index])
+
+
+@pytest.mark.parametrize(
+    "store",
+    [
+        pytest.param(_store_whose_parts_each_reach_one_large_array(), id="one-path-200000-times"),
+        pytest.param(
+            _store_whose_distinct_paths_each_reach_one_shared_large_array(), id="distinct-paths-to-one-array"
+        ),
+        pytest.param(_unique_index_whose_parts_each_reach_one_large_array(), id="unique-index"),
+    ],
+)
+def test_a_key_whose_parts_each_reach_one_large_array_is_refused_within_ten_seconds(
+    store: dict[str, Any],
+) -> None:
+    # given
+    started = time.perf_counter()
+
+    # when
+    refused = unrestorable_records(store)
+
+    # then
+    assert time.perf_counter() - started < 10.0
+    assert [(item.position, item.reason) for item in refused] == [(0, _WALK_TOO_LONG)]
+
+
+def test_a_large_store_whose_keys_are_read_in_proportion_to_its_records_is_kept_whole() -> None:
+    # given
+    indexes = [
+        {"name": "by_email", "keyPath": "email", "multiEntry": False, "unique": True},
+        {"name": "by_tag", "keyPath": "tags", "multiEntry": True, "unique": False},
+        {"name": "by_pair", "keyPathArray": ["id", "email"], "multiEntry": False, "unique": True},
+        {"name": "by_name_length", "keyPath": "profile.name.length", "multiEntry": False, "unique": False},
+    ]
+    records = [
+        {
+            "value": {
+                "id": number,
+                "email": f"user{number}@example.com",
+                "tags": [f"t{number % 7}", f"u{number % 11}", number],
+                "profile": {"name": f"User {number}", "scores": [[number, number + 1], [number + 2]]},
+            }
+        }
+        for number in range(5_000)
+    ]
+
+    # when
+    refused = unrestorable_records(_store(records, key_path="id", indexes=indexes))
+
+    # then
+    assert refused == []
+
+
+def _record_reaching_one_array_by_two_fields(items: int) -> dict[str, Any]:
+    shared = {"a": list(range(items)), "id": 1}
+
+    return {"valueEncoded": {"o": [{"k": "a", "v": shared}, {"k": "b", "v": {"ref": 1}}], "id": 0}}
+
+
+def test_the_length_of_one_array_reached_through_two_paths_keys_the_record_by_both_lengths() -> None:
+    # given
+    records = [_record_reaching_one_array_by_two_fields(3), _record_reaching_one_array_by_two_fields(3)]
+
+    # when
+    refused = unrestorable_records(_store(records, key_path_array=["a.length", "b.length"]))
+
+    # then
+    assert [(item.position, item.reason) for item in refused] == [(1, "must not hold two records of one key")]

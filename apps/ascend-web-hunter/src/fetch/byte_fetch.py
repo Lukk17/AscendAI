@@ -40,7 +40,6 @@ from ascend_python_common.uri_guard import (
     FetchTarget,
     HopAnswer,
     UnsafeUriError,
-    check_fetch_uri,
     follow_guarded_redirects,
 )
 from curl_cffi import requests
@@ -48,7 +47,13 @@ from curl_cffi.requests.exceptions import RequestException
 
 from src.config.config import settings
 from src.fetch.capped_inflate import BodyOverLimitError, declared_content_length, drain_inflated
-from src.fetch.pinned_fetch import cookies_stay_on_site, leave_bodies_undecoded, make_send_hop, stopping_hops
+from src.fetch.pinned_fetch import (
+    check_pinned_uri,
+    cookies_stay_on_site,
+    leave_bodies_undecoded,
+    make_send_hop,
+    stopping_hops,
+)
 from src.observability.safe_address import address_without_query
 from src.session.stored_cookies import StoredCookies
 
@@ -207,7 +212,7 @@ async def _stream(
     directory: Path | None,
 ) -> StreamResult:
     try:
-        first = await check_fetch_uri(url, policy)
+        first = await check_pinned_uri(url, policy)
     except UnsafeUriError:
         logger.warning("byte_fetch: SSRF guard refused %s", safe_url)
         return FetchRefusal(RefusalKind.UNSAFE_URI)

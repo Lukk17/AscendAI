@@ -9,6 +9,7 @@ utility script serializer, the one `parseEvaluationResultValue` reads.
 import base64
 import binascii
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -21,6 +22,7 @@ KeyIdentity = tuple[object, ...]
 
 MAX_INDEXED_DB_VERSION: Final[int] = 9_007_199_254_740_991
 INDEXED_DB_RECORD_MAX_DEPTH: Final[int] = 200
+INDEXED_DB_KEY_STEPS_PER_NODE: Final[int] = 64
 WEB_ORIGIN_SCHEMES: Final[frozenset[str]] = frozenset({"http", "https"})
 
 _SPECIAL_VALUES: Final[frozenset[str]] = frozenset(
@@ -395,22 +397,45 @@ def _encoded_node(encoded: object, refs: dict[int, _Node]) -> _Node:
     return _plain_leaf(encoded)
 
 
-def _node_key(node: _Node, seen: set[int] | None = None, depth: int = 0) -> KeyIdentity | None:
+class _WalkTooLongError(Exception):
+    """Reading the keys of a store's records took more steps than the store allows."""
+
+
+class _KeyWalk:
+    """The steps left for reading the keys of one store's records."""
+
+    __slots__ = ("remaining",)
+
+    def __init__(self, steps: int) -> None:
+        self.remaining = steps
+
+    def spend(self, steps: int) -> None:
+        if steps > self.remaining:
+            raise _WalkTooLongError
+        self.remaining -= steps
+
+
+def _node_key(
+    node: _Node, seen: set[int] | None = None, depth: int = 0, walk: _KeyWalk | None = None
+) -> KeyIdentity | None:
     """The key *node* converts to, None when it is none.
 
     As the IndexedDB specification converts a value to a key, every array the conversion reaches joins
     one *seen* set and a second visit to any of them makes no key. A key nested more than
-    INDEXED_DB_RECORD_MAX_DEPTH levels deep is no key either.
+    INDEXED_DB_RECORD_MAX_DEPTH levels deep is no key either. Each array visited costs *walk* one step and
+    one more for each of its items, any other value one step.
     """
-    if isinstance(node, _Leaf):
-        return node.identity
     seen = set() if seen is None else seen
-    if isinstance(node, dict) or id(node) in seen or depth == INDEXED_DB_RECORD_MAX_DEPTH:
-        return None
+    if isinstance(node, _Leaf | dict) or id(node) in seen or depth == INDEXED_DB_RECORD_MAX_DEPTH:
+        if walk is not None:
+            walk.spend(1)
+        return node.identity if isinstance(node, _Leaf) else None
+    if walk is not None:
+        walk.spend(1 + len(node))
     seen.add(id(node))
     items: list[KeyIdentity] = []
     for item in node:
-        key = _node_key(item, seen, depth + 1)
+        key = item.identity if isinstance(item, _Leaf) else _node_key(item, seen, depth + 1, walk)
         if key is None:
             return None
         items.append(key)
@@ -418,18 +443,20 @@ def _node_key(node: _Node, seen: set[int] | None = None, depth: int = 0) -> KeyI
     return ("array", *items)
 
 
-def _reaches_an_array_twice(node: _Node) -> bool:
-    """True when walking the arrays of *node* reaches one array a second time, through a cycle or a share."""
+def _reaches_an_array_twice(node: _Node, walk: _KeyWalk) -> bool:
+    """True when walking the arrays of *node* reaches one array a second time, through a cycle or a share.
+
+    Each array visited costs *walk* one step and one more for each of its items.
+    """
     seen: set[int] = set()
-    pending: list[_Node] = [node]
+    pending: list[list[_Node]] = [node] if isinstance(node, list) else []
     while pending:
-        item = pending.pop()
-        if not isinstance(item, list):
-            continue
-        if id(item) in seen:
+        array = pending.pop()
+        if id(array) in seen:
             return True
-        seen.add(id(item))
-        pending.extend(item)
+        seen.add(id(array))
+        walk.spend(1 + len(array))
+        pending.extend(item for item in array if isinstance(item, list))
 
     return False
 
@@ -454,48 +481,6 @@ def _length(node: _Node) -> _Leaf | None:
     return None
 
 
-def _evaluated(node: _Node, key_path: str) -> _Node | _Outcome:
-    """What evaluating *key_path* on *node* yields, as the IndexedDB specification evaluates it."""
-    found = node
-    for step in key_path.split(_KEY_PATH_STEP_SEPARATOR) if key_path else []:
-        length = _length(found) if step == _LENGTH_STEP else None
-        if length is not None:
-            found = length
-        elif isinstance(found, dict):
-            if step not in found:
-                return _Outcome.MISSING
-            found = found[step]
-        elif isinstance(found, list) or found.primitive:
-            return _Outcome.MISSING
-        else:
-            return _Outcome.UNKNOWN
-
-    return found
-
-
-def _evaluated_parts(node: _Node, key_path: str | Sequence[str]) -> list[_Node | _Outcome]:
-    """What each path of *key_path* yields on *node*, a single path being the only part."""
-    return [_evaluated(node, path) for path in ([key_path] if isinstance(key_path, str) else key_path)]
-
-
-def _key_at(node: _Node, key_path: str | Sequence[str]) -> KeyIdentity | _Outcome | None:
-    """The key *node* holds at *key_path*, None when it holds a value there that is no key.
-
-    Each part of a key path array converts to a key on its own, so two parts may reach one array, as
-    Chromium 148 and Camoufox both measured to accept.
-    """
-    parts = _evaluated_parts(node, key_path)
-    for outcome in (_Outcome.MISSING, _Outcome.UNKNOWN):
-        if outcome in parts:
-            return outcome
-    found = [part for part in parts if not isinstance(part, _Outcome)]
-    if isinstance(key_path, str):
-        return _node_key(found[0])
-    keys = [_node_key(part, None, 1) for part in found]
-
-    return None if None in keys else ("array", *keys)
-
-
 def _takes_a_generated_key(node: _Node, key_path: str) -> bool:
     """False only when a generated key surely cannot be written into *node* at *key_path*."""
     *parents, _ = key_path.split(_KEY_PATH_STEP_SEPARATOR)
@@ -510,20 +495,118 @@ def _takes_a_generated_key(node: _Node, key_path: str) -> bool:
     return not (isinstance(found, _Leaf) and found.primitive)
 
 
-def _index_keys(
-    node: _Node | None, key_path: str | Sequence[str], multi_entry: bool
-) -> frozenset[KeyIdentity]:
-    if node is None:
-        return frozenset()
-    found = _evaluated(node, key_path) if isinstance(key_path, str) else None
-    if multi_entry and isinstance(found, list):
-        seen = {id(found)}
-        items = [_node_key(item, seen, 1) for item in found]
+def _paths_of(key_path: str | Sequence[str]) -> Sequence[str]:
+    """The paths of *key_path*, a single path being the only one."""
+    return [key_path] if isinstance(key_path, str) else key_path
 
-        return frozenset(item for item in items if item is not None)
-    key = _key_at(node, key_path)
 
-    return frozenset({key}) if isinstance(key, tuple) else frozenset()
+class _RecordReader:
+    """The keys one record's value holds at the key paths of its store, read through one store's *walk*.
+
+    Each path, part key and array check is worked out once per record, and every use of a part key costs
+    *walk* its size again, because the key built from it is hashed in full on every use.
+    """
+
+    def __init__(self, node: _Node, walk: _KeyWalk) -> None:
+        self.node = node
+        self._walk = walk
+        self._found: dict[str, _Node | _Outcome] = {}
+        self._lengths: dict[int, _Leaf | None] = {}
+        self._keys: dict[tuple[int, int], tuple[KeyIdentity | None, int]] = {}
+        self._reached_twice: dict[int, bool] = {}
+
+    def _length(self, node: _Node) -> _Leaf | None:
+        if id(node) not in self._lengths:
+            self._lengths[id(node)] = _length(node)
+
+        return self._lengths[id(node)]
+
+    def _walked(self, key_path: str) -> _Node | _Outcome:
+        """What evaluating *key_path* yields, as the IndexedDB specification evaluates it."""
+        steps = key_path.split(_KEY_PATH_STEP_SEPARATOR) if key_path else []
+        self._walk.spend(len(steps))
+        found = self.node
+        for step in steps:
+            length = self._length(found) if step == _LENGTH_STEP else None
+            if length is not None:
+                found = length
+            elif isinstance(found, dict):
+                if step not in found:
+                    return _Outcome.MISSING
+                found = found[step]
+            elif isinstance(found, list) or found.primitive:
+                return _Outcome.MISSING
+            else:
+                return _Outcome.UNKNOWN
+
+        return found
+
+    def _evaluated(self, key_path: str) -> _Node | _Outcome:
+        if key_path not in self._found:
+            self._found[key_path] = self._walked(key_path)
+
+        return self._found[key_path]
+
+    def _distinct_parts(self, key_path: str | Sequence[str]) -> dict[str, _Node | _Outcome]:
+        """What each distinct path of *key_path* yields, a single path being the only one, one step a path."""
+        paths = _paths_of(key_path)
+        self._walk.spend(len(paths))
+
+        return {path: self._evaluated(path) for path in dict.fromkeys(paths)}
+
+    def _part_key(self, part: _Node, depth: int, uses: int) -> KeyIdentity | None:
+        if (id(part), depth) not in self._keys:
+            before = self._walk.remaining
+            key = _node_key(part, None, depth, self._walk)
+            self._keys[id(part), depth] = key, before - self._walk.remaining
+        key, size = self._keys[id(part), depth]
+        self._walk.spend(size * uses)
+
+        return key
+
+    def key_at(self, key_path: str | Sequence[str]) -> KeyIdentity | _Outcome | None:
+        """The key the value holds at *key_path*, None when it holds a value there that is no key.
+
+        Each part of a key path array converts to a key on its own, so two parts may reach one array, as
+        Chromium 148 and Camoufox both measured to accept.
+        """
+        parts = self._distinct_parts(key_path)
+        for outcome in (_Outcome.MISSING, _Outcome.UNKNOWN):
+            if outcome in parts.values():
+                return outcome
+        found = {path: part for path, part in parts.items() if not isinstance(part, _Outcome)}
+        if isinstance(key_path, str):
+            return self._part_key(found[key_path], 0, 1)
+        uses = Counter(key_path)
+        keys = {path: self._part_key(part, 1, uses[path]) for path, part in found.items()}
+        if None in keys.values():
+            return None
+
+        return ("array", *[keys[path] for path in key_path])
+
+    def index_keys(self, key_path: str | Sequence[str], multi_entry: bool) -> frozenset[KeyIdentity]:
+        found = self._distinct_parts(key_path)[key_path] if isinstance(key_path, str) else None
+        if multi_entry and isinstance(found, list):
+            seen = {id(found)}
+            items = [_node_key(item, seen, 1, self._walk) for item in found]
+
+            return frozenset(item for item in items if item is not None)
+        key = self.key_at(key_path)
+
+        return frozenset({key}) if isinstance(key, tuple) else frozenset()
+
+    def _reaches_an_array_twice(self, part: _Node) -> bool:
+        if id(part) not in self._reached_twice:
+            self._reached_twice[id(part)] = _reaches_an_array_twice(part, self._walk)
+
+        return self._reached_twice[id(part)]
+
+    def reads_an_array_twice(self, key_paths: Iterable[str | list[str]]) -> bool:
+        return any(
+            not isinstance(part, _Outcome) and self._reaches_an_array_twice(part)
+            for key_path in key_paths
+            for part in self._distinct_parts(key_path).values()
+        )
 
 
 def _key_path_of(shape: Mapping[str, Any]) -> str | list[str] | None:
@@ -573,6 +656,10 @@ _UNIQUE_KEY_REPEATED: Final[str] = "must not hold two records of one key of a un
 _ARRAY_REACHED_TWICE: Final[str] = (
     "a value must reach no array twice at a key path of its store or of an index"
 )
+_WALK_TOO_LONG: Final[str] = (
+    f"reading the keys of a store's records must take at most {INDEXED_DB_KEY_STEPS_PER_NODE} steps for "
+    "each value and key path step the store holds"
+)
 
 
 def _value_node(record: Mapping[str, Any]) -> _Node | None:
@@ -585,9 +672,9 @@ def _value_node(record: Mapping[str, Any]) -> _Node | None:
 
 
 def _in_line_key(
-    node: _Node, key_path: str | list[str], auto_increment: bool
+    reader: _RecordReader, key_path: str | list[str], auto_increment: bool
 ) -> tuple[KeyIdentity | None, str | None]:
-    key = _key_at(node, key_path)
+    key = reader.key_at(key_path)
     if isinstance(key, tuple):
         return key, None
     if key is _Outcome.UNKNOWN:
@@ -596,25 +683,35 @@ def _in_line_key(
         return None, _IN_LINE_KEY_MISSING
     if key is None:
         return None, _IN_LINE_KEY_INVALID
-    if isinstance(key_path, str) and not _takes_a_generated_key(node, key_path):
+    if isinstance(key_path, str) and not _takes_a_generated_key(reader.node, key_path):
         return None, _GENERATED_KEY_REFUSED
 
     return None, None
 
 
-def _record_key(
-    record: Mapping[str, Any], key_path: str | list[str] | None, auto_increment: bool
-) -> tuple[KeyIdentity | None, str | None]:
+def _record_refusal(record: Mapping[str, Any]) -> str | None:
+    """Why *record* is refused before its value is read, None when nothing refuses it yet."""
     if not all(fits_record_depth(record.get(field)) for field in _RECORD_FIELDS):
-        return None, _RECORD_TOO_DEEP
+        return _RECORD_TOO_DEEP
     key, key_encoded = record.get("key"), record.get("keyEncoded")
     value_encoded = record.get("valueEncoded")
     if key is not None and plain_key_identity(key) is None:
-        return None, _KEY_REFUSED
+        return _KEY_REFUSED
     if key_encoded is not None and encoded_key_identity(key_encoded) is None:
-        return None, _ENCODED_KEY_REFUSED
+        return _ENCODED_KEY_REFUSED
     if value_encoded is not None and not is_serialized_value(value_encoded):
-        return None, _ENCODED_VALUE_REFUSED
+        return _ENCODED_VALUE_REFUSED
+
+    return None
+
+
+def _record_key(
+    record: Mapping[str, Any],
+    reader: _RecordReader | None,
+    key_path: str | list[str] | None,
+    auto_increment: bool,
+) -> tuple[KeyIdentity | None, str | None]:
+    key, key_encoded = record.get("key"), record.get("keyEncoded")
     carries_key = key is not None or key_encoded is not None
     if key_path is None:
         if not carries_key:
@@ -623,11 +720,10 @@ def _record_key(
         return (plain_key_identity(key) if key is not None else encoded_key_identity(key_encoded)), None
     if carries_key:
         return None, _KEY_BESIDE_A_KEY_PATH
-    node = _value_node(record)
-    if node is None:
+    if reader is None:
         return None, _VALUE_MISSING
 
-    return _in_line_key(node, key_path, auto_increment)
+    return _in_line_key(reader, key_path, auto_increment)
 
 
 def _read_key_paths(store: Mapping[str, Any]) -> list[str | list[str]]:
@@ -636,14 +732,6 @@ def _read_key_paths(store: Mapping[str, Any]) -> list[str | list[str]]:
     paths = (_key_path_of(shape) for shape in (store, *indexes))
 
     return [path for path in paths if path is not None]
-
-
-def _reads_an_array_twice(node: _Node, key_paths: Iterable[str | list[str]]) -> bool:
-    return any(
-        not isinstance(part, _Outcome) and _reaches_an_array_twice(part)
-        for key_path in key_paths
-        for part in _evaluated_parts(node, key_path)
-    )
 
 
 def _unique_indexes(store: Mapping[str, Any]) -> list[_UniqueIndex]:
@@ -657,41 +745,97 @@ def _unique_indexes(store: Mapping[str, Any]) -> list[_UniqueIndex]:
     ]
 
 
+def _key_path_steps(key_paths: Iterable[str | list[str]]) -> int:
+    return sum(
+        path.count(_KEY_PATH_STEP_SEPARATOR) + 1 for key_path in key_paths for path in _paths_of(key_path)
+    )
+
+
+def _record_values(record: Mapping[str, Any]) -> int:
+    """The values *record* holds in its key and value fields, each list, dict and other value counted once."""
+    values = 0
+    pending: list[object] = [record.get(field) for field in _RECORD_FIELDS]
+    while pending:
+        item = pending.pop()
+        values += 1
+        if isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+
+    return values
+
+
+@dataclass(frozen=True, slots=True)
+class _StoreKeys:
+    key_path: str | list[str] | None
+    auto_increment: bool
+    unique_indexes: list[_UniqueIndex]
+    read_key_paths: list[str | list[str]]
+
+
+def _read_record(
+    record: Mapping[str, Any], store: _StoreKeys, walk: _KeyWalk, kept_keys: set[KeyIdentity]
+) -> tuple[KeyIdentity | None, list[frozenset[KeyIdentity]], str | None]:
+    """The key of *record*, its keys in each unique index and why it is refused, None for no refusal."""
+    no_index_keys: list[frozenset[KeyIdentity]] = [frozenset() for _ in store.unique_indexes]
+    reason = _record_refusal(record)
+    node = _value_node(record) if reason is None else None
+    reader = None if node is None else _RecordReader(node, walk)
+    if reason is not None:
+        return None, no_index_keys, reason
+    key, reason = _record_key(record, reader, store.key_path, store.auto_increment)
+    if reason is None and key is not None and key in kept_keys:
+        reason = _KEY_REPEATED
+    if reason is not None or reader is None:
+        return key, no_index_keys, reason
+    if reader.reads_an_array_twice(store.read_key_paths):
+        return key, no_index_keys, _ARRAY_REACHED_TWICE
+
+    return key, [reader.index_keys(index.key_path, index.multi_entry) for index in store.unique_indexes], None
+
+
 def unrestorable_records(store: Mapping[str, Any]) -> list[UnrestorableRecord]:
     """Each record of *store* Playwright 1.60 cannot add, in the order its restore adds them.
 
     A record whose key, or whose key in a unique index, a record kept before it already holds is refused,
     so the records left restore together. The keys are read from the value or the parsed valueEncoded.
     A record whose value reaches one array twice at a key path of the store or of any index is refused
-    too, because Chromium and Camoufox walk a shared array again on every visit.
+    too, because Chromium and Camoufox walk a shared array again on every visit. Reading the keys of all
+    records may take INDEXED_DB_KEY_STEPS_PER_NODE steps for each value the records hold and each key path
+    step of the store and its indexes. The record being read when no step is left is refused, and so is
+    every later record that needs a step.
     """
-    key_path = _key_path_of(store)
-    auto_increment = store.get("autoIncrement") is True
-    unique_indexes = _unique_indexes(store)
-    read_key_paths = _read_key_paths(store)
-    kept_keys: set[KeyIdentity] = set()
-    kept_index_keys: list[set[KeyIdentity]] = [set() for _ in unique_indexes]
-    refused: list[UnrestorableRecord] = []
+    keys = _StoreKeys(
+        _key_path_of(store),
+        store.get("autoIncrement") is True,
+        _unique_indexes(store),
+        _read_key_paths(store),
+    )
     records: list[Mapping[str, Any]] = store.get("records") or []
+    walk = _KeyWalk(
+        INDEXED_DB_KEY_STEPS_PER_NODE
+        * (_key_path_steps(keys.read_key_paths) + sum(_record_values(record) for record in records))
+    )
+    kept_keys: set[KeyIdentity] = set()
+    kept_index_keys: list[set[KeyIdentity]] = [set() for _ in keys.unique_indexes]
+    refused: list[UnrestorableRecord] = []
     for position, record in enumerate(records):
-        key, reason = _record_key(record, key_path, auto_increment)
-        if reason is None and key is not None and key in kept_keys:
-            reason = _KEY_REPEATED
-        node = _value_node(record) if reason is None else None
-        if node is not None and _reads_an_array_twice(node, read_key_paths):
-            reason, node = _ARRAY_REACHED_TWICE, None
-        index_keys = [_index_keys(node, index.key_path, index.multi_entry) for index in unique_indexes]
-        if reason is None and any(
-            keys & kept for keys, kept in zip(index_keys, kept_index_keys, strict=True)
-        ):
-            reason = _UNIQUE_KEY_REPEATED
+        try:
+            key, index_keys, reason = _read_record(record, keys, walk, kept_keys)
+            if reason is None and any(
+                found & kept for found, kept in zip(index_keys, kept_index_keys, strict=True)
+            ):
+                reason = _UNIQUE_KEY_REPEATED
+        except _WalkTooLongError:
+            reason = _WALK_TOO_LONG
         if reason is not None:
             refused.append(UnrestorableRecord(position, reason))
             continue
         if key is not None:
             kept_keys.add(key)
-        for keys, kept in zip(index_keys, kept_index_keys, strict=True):
-            kept.update(keys)
+        for found, kept in zip(index_keys, kept_index_keys, strict=True):
+            kept.update(found)
 
     return refused
 

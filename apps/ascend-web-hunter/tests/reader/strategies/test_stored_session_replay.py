@@ -288,7 +288,7 @@ async def test_the_fast_tiers_send_the_stored_agent_with_the_stored_cookies(stor
 
     # when
     with (
-        patch.object(curl_cffi_fetcher, "check_fetch_uri", new=AsyncMock(return_value=MagicMock())),
+        patch.object(curl_cffi_fetcher, "check_pinned_uri", new=AsyncMock(return_value=MagicMock())),
         patch("src.reader.strategies.curl_cffi_fetcher.requests.AsyncSession", return_value=session),
         patch.object(curl_cffi_fetcher, "make_send_hop", side_effect=send_hop) as make_send_hop,
         patch.object(curl_cffi_fetcher, "_read_capped", new=AsyncMock(return_value="<html></html>")),
@@ -364,7 +364,7 @@ async def _fast_tier_agent() -> str | None:
     session.__aenter__ = AsyncMock(return_value=session)
     session.__aexit__ = AsyncMock(return_value=False)
     with (
-        patch.object(curl_cffi_fetcher, "check_fetch_uri", new=AsyncMock(return_value=MagicMock())),
+        patch.object(curl_cffi_fetcher, "check_pinned_uri", new=AsyncMock(return_value=MagicMock())),
         patch("src.reader.strategies.curl_cffi_fetcher.requests.AsyncSession", return_value=session),
         patch.object(curl_cffi_fetcher, "make_send_hop", side_effect=MagicMock()) as make_send_hop,
         patch.object(curl_cffi_fetcher, "_read_capped", new=AsyncMock(return_value="<html></html>")),

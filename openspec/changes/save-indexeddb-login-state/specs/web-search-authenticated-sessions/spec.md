@@ -340,7 +340,7 @@ The stored login SHALL lose an origin's IndexedDB only when a Chromium tier fail
 
 ### Requirement: A failed restore makes a bounded number of contexts
 
-After a Chromium restore fails on the stored data, the helper SHALL restore each origin's IndexedDB alone only while the state holds IndexedDB of at most `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` origins, default 8, and otherwise SHALL replay without IndexedDB and keep it stored. Each copy SHALL replay a state whose IndexedDB failed without it in one context for an hour or until a new save changes it. A context a restore makes after its read is cancelled SHALL be closed.
+After a Chromium restore fails on the stored data, the helper SHALL restore each origin alone, with only its own state beside the cookies, while the state holds IndexedDB of at most `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` origins, default 8. Each copy SHALL replay a state that failed in one browser family in one context, with the IndexedDB of the origins that restored or none, for an hour or until a new save. A context a cancelled read leaves SHALL be closed within 30 seconds.
 
 #### Scenario: A login of 500 subdomain origins
 
@@ -352,6 +352,22 @@ After a Chromium restore fails on the stored data, the helper SHALL restore each
 
 - **WHEN** a read is cancelled while a restore makes its context
 - **THEN** that context is closed once it is made
+
+#### Scenario: A restore or a close that never ends
+
+- **WHEN** a read is cancelled and the restore or the close it leaves behind never ends
+- **THEN** it is given up after 30 seconds, one warning names the error type, and no task is left
+
+#### Scenario: The origins that restored
+
+- **WHEN** a Chromium restore fails, the frame origin fails alone for another reason and the site's own origin restores alone
+- **THEN** the next read makes one context with the IndexedDB of the site's origin
+- **AND** once that fails too, every later read makes one context without IndexedDB
+
+#### Scenario: Another browser family
+
+- **WHEN** a restore of a stored state failed in Camoufox
+- **THEN** the next Chromium read of that state restores it whole, and the same holds the other way round
 
 ### Requirement: An IndexedDB record nests at most 200 levels
 
@@ -381,14 +397,33 @@ A key SHALL reach each array once, as the IndexedDB specification converts a val
 - **WHEN** a store keyed by `["a", "b"]` holds a record whose `b` is the array at `a`
 - **THEN** the record is kept, as Chromium 148 and Camoufox restore it
 
+### Requirement: Reading the keys of a store takes time in proportion to the store
+
+Each distinct path, part key and array check SHALL be worked out once per record. Reading the keys of all records of a store SHALL take at most 64 steps for each value its records hold and each key path step of the store and its indexes, and every use of a part key SHALL cost its size again. The record read when no step is left SHALL be refused, with `400 validation` at the import, and every save SHALL leave it out. No limit SHALL apply to the length of a key path array.
+
+#### Scenario: A key path array of 200000 parts
+
+- **WHEN** an imported store keyed by `"a"` 200000 times holds one record whose `a` is an array of 200000 items
+- **THEN** the answer is `400` with code `validation` within ten seconds and the stored record is unchanged
+
+#### Scenario: A large store of ordinary records
+
+- **WHEN** a store of 5000 records with a key path and four indexes is read
+- **THEN** every record is kept
+
 ### Requirement: A cookie domain is stored as the browsers store it
 
-The import SHALL store each cookie domain in the form the browsers store it, the ASCII host with no port and no trailing dot, after its leading dot when it has one. Two stored cookies SHALL be one cookie only when their names, hosts and paths match and both or neither have a leading dot, so a capture replaces a login imported in another form. A stored cookie of a domain both browsers would not restore SHALL go with no request.
+The import SHALL store each cookie domain in the form the browsers store it, the ASCII host with no port and no trailing dot, an address in the form the URL standard writes it, after its leading dot when it has one. Two stored cookies SHALL be one cookie only when their names, hosts and paths match and both or neither have a leading dot, so a capture replaces a login imported in another form. A stored cookie of a domain both browsers would not restore SHALL go with no request.
 
 #### Scenario: An imported trailing dot
 
 - **WHEN** a login imported for the domain `example.com.` is followed by a capture of the same cookie for `example.com`
 - **THEN** the capture replaces the login
+
+#### Scenario: An address written another way
+
+- **WHEN** a login imported for `[0:0::1]` is followed by a capture of the same cookie for `[::1]`
+- **THEN** the capture replaces the login, and `0x7f.1` is stored as `127.0.0.1`
 
 #### Scenario: A host-only cookie beside a domain cookie of one name
 
@@ -402,7 +437,7 @@ The import SHALL store each cookie domain in the form the browsers store it, the
 
 ### Requirement: A request host is compared in the form the browsers store
 
-A stored cookie SHALL go with a request only when its host matches the request host in the form the browsers store a cookie host in, an IPv6 address in brackets and a name in ASCII. A request to a host with a trailing dot, or to an address with a zone, SHALL carry no stored cookie, as Chromium 148 and Camoufox send none. A replay SHALL leave out every stored cookie the save rule refuses.
+A stored cookie SHALL go with a request only when its host matches the request host in the form the browsers store a cookie host in, an address in the form the URL standard writes it and a name in ASCII. A session SHALL be keyed by the site of that host. A request to a host with a trailing dot, or to an address with a zone, SHALL carry no stored cookie, as Chromium 148 and Camoufox send none. A replay SHALL leave out every stored cookie the save rule refuses.
 
 #### Scenario: An IPv6 address
 
@@ -413,6 +448,16 @@ A stored cookie SHALL go with a request only when its host matches the request h
 
 - **WHEN** the stored login holds a cookie for `xn--9ca.com`
 - **THEN** a request to `https://é.com/` carries it
+
+#### Scenario: An address written in full
+
+- **WHEN** the stored login holds a host-only cookie for `[::1]`
+- **THEN** a request to `http://[0:0::1]/` carries it
+
+#### Scenario: An import for a Unicode address
+
+- **WHEN** a login is imported for `https://é.com/`
+- **THEN** a read of `https://xn--9ca.com/` replays it
 
 #### Scenario: A trailing dot
 

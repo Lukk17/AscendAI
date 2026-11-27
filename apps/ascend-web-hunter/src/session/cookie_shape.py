@@ -53,6 +53,9 @@ _IPV4_MAX_PARTS: Final[int] = 4
 _IPV4_PART_MAX: Final[int] = 255
 _IPV4_PART_RANGE: Final[int] = 256
 _IPV4_MAX_SIGNIFICANT_DIGITS: Final[int] = 11
+_IPV6_PIECE_BYTES: Final[int] = 2
+_IPV6_PIECE_SEPARATOR: Final[str] = ":"
+_IPV6_COMPRESSED_RUN: Final[str] = "::"
 _ACE_PREFIX: Final[str] = "xn--"
 _RIGHT_TO_LEFT: Final[frozenset[str]] = frozenset({"R", "AL", "AN"})
 _JOINERS: Final[frozenset[str]] = frozenset("\u200c\u200d")
@@ -115,6 +118,27 @@ def canonical_cookie_domain(domain: str) -> str:
     return _DOMAIN_LEADING_DOT + host if domain.startswith(_DOMAIN_LEADING_DOT) else host
 
 
+def browser_host(host: str) -> str | None:
+    """*host*, a URL host as `urlsplit` gives it, in the form a browser reaches it, None when it has none.
+
+    A name comes back in ASCII and lower case with the dot at its end kept, an address in the form the URL
+    standard writes it, without brackets.
+    """
+    if _PORT_SEPARATOR in host:
+        address = _address_host(_ADDRESS_OPEN + host + _ADDRESS_CLOSE)
+
+        return None if address is None else address.removeprefix(_ADDRESS_OPEN).removesuffix(_ADDRESS_CLOSE)
+    stored = _stored_host(host)
+    if (
+        stored is None
+        or not (_mapped_host(host) or "").endswith(_LABEL_SEPARATOR)
+        or _ends_in_a_number(stored.split(_LABEL_SEPARATOR))
+    ):
+        return stored
+
+    return stored + _LABEL_SEPARATOR
+
+
 def _stored_host(domain: str) -> str | None:
     after_a_leading_dot = domain.startswith(_DOMAIN_LEADING_DOT)
     host_and_port = _split_port(domain.removeprefix(_DOMAIN_LEADING_DOT))
@@ -158,11 +182,38 @@ def _address_host(host: str) -> str | None:
     if not host.endswith(_ADDRESS_CLOSE) or _ADDRESS_ZONE in address:
         return None
     try:
-        ipaddress.IPv6Address(address)
+        packed = ipaddress.IPv6Address(address).packed
     except ValueError:
         return None
 
-    return host.lower()
+    return _ADDRESS_OPEN + _serialized_ipv6(packed) + _ADDRESS_CLOSE
+
+
+def _serialized_ipv6(packed: bytes) -> str:
+    """*packed* as the URL standard writes an IPv6 address: lower case hex pieces, the first longest run of
+    two or more zero pieces written as `::`.
+    """
+    pieces = [
+        int.from_bytes(packed[start : start + _IPV6_PIECE_BYTES])
+        for start in range(0, len(packed), _IPV6_PIECE_BYTES)
+    ]
+    run_start, run_length, start = 0, 1, 0
+    while start < len(pieces):
+        end = start
+        while end < len(pieces) and pieces[end] == 0:
+            end += 1
+        if end - start > run_length:
+            run_start, run_length = start, end - start
+        start = max(end, start + 1)
+    texts = [f"{piece:x}" for piece in pieces]
+    if run_length == 1:
+        return _IPV6_PIECE_SEPARATOR.join(texts)
+
+    return (
+        _IPV6_PIECE_SEPARATOR.join(texts[:run_start])
+        + _IPV6_COMPRESSED_RUN
+        + _IPV6_PIECE_SEPARATOR.join(texts[run_start + run_length :])
+    )
 
 
 def _name_host(host: str, *, after_a_leading_dot: bool) -> str | None:
@@ -173,7 +224,7 @@ def _name_host(host: str, *, after_a_leading_dot: bool) -> str | None:
     if not all(unicode_labels) or not _is_bidi_name([label for label in unicode_labels if label]):
         return None
     if _ends_in_a_number(labels):
-        return _LABEL_SEPARATOR.join(labels) if not after_a_leading_dot and _is_ipv4(labels) else None
+        return None if after_a_leading_dot else _ipv4_address(labels)
     name = _LABEL_SEPARATOR.join(labels)
     if after_a_leading_dot and (len(labels) == 1 or is_public_suffix(name)):
         return None
@@ -257,15 +308,22 @@ def _ends_in_a_number(labels: list[str]) -> bool:
     )
 
 
-def _is_ipv4(labels: list[str]) -> bool:
+def _ipv4_address(labels: list[str]) -> str | None:
+    """The dotted decimal address *labels* name as the URL standard reads them, None when they name none."""
     numbers = [_ipv4_number(label) for label in labels]
     if len(numbers) > _IPV4_MAX_PARTS or None in numbers:
-        return False
+        return None
     *leading, last = [number for number in numbers if number is not None]
-
-    return all(number <= _IPV4_PART_MAX for number in leading) and last < _IPV4_PART_RANGE ** (
+    if any(number > _IPV4_PART_MAX for number in leading) or last >= _IPV4_PART_RANGE ** (
         _IPV4_MAX_PARTS + 1 - len(numbers)
+    ):
+        return None
+    value = last + sum(
+        number * _IPV4_PART_RANGE ** (_IPV4_MAX_PARTS - 1 - position)
+        for position, number in enumerate(leading)
     )
+
+    return str(ipaddress.IPv4Address(value))
 
 
 def _ipv4_number(part: str) -> int | None:
