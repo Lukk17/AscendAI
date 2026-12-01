@@ -21,6 +21,8 @@ Build group 4, position 14 of the owner build order of 2026-10-04. Every change 
 
 Every runner command runs from `apps/ascend-sandbox-runner` and every agent command from `apps/ascend-agent`. Windows PowerShell uses `.\gradlew.bat` with the same arguments. A unit test run is capped at about 3 minutes and an integration run at about 15 minutes. Nothing is committed until the owner says to commit. Every compose command that changes state is asked for in one line first and then run.
 
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-self-built-integrations --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Owner decisions
 
 - [x] 1.1 Owner decision 65.7 of 2026-10-04 recorded in design D18 and Open Questions: running time is the metric `sandbox.services.seconds` for now, and follows the sandbox ledger pattern of `add-agent-sandbox` (a ledger request type of its own, one row when an integration container stops) if billing starts. Owner decisions 40.1 to 40.5 of 2026-10-02 and the decisions of 2026-10-03 (the sandbox is core and no module requires it, this change adds its own foreign keys, tenant rules and login role rows, the foreign key part superseded by the owner build order of 2026-10-04) are already in the design. No question is open

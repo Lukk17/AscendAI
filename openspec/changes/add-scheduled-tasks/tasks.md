@@ -2,6 +2,10 @@
 
 This change is build group 4, position 12 of the owner build order of 2026-10-04. Every task needs `add-shared-scheduler` (the scheduler, the `ManualScheduler` test support of its task 1.4, the registration contract of its task 2.1 and the notification store of its group 3), `add-keycloak-login`, `add-deployment-modules`, `add-agent-skills`, `add-agent-subagents`, `add-agent-soul` and `add-action-approvals`, all of which land earlier. No e2e task of this change needs the scripted harness of `close-agent-test-gaps` any more (answer 91.3 of 2026-10-08). No task waits for a later or a company change (owner rule of 2026-10-04): the tasks that did moved to the change that carries them (dependency fix of 2026-10-05). Every Gradle run below is made from `apps/ascend-agent` with a hard limit of 15 minutes per run, as `./gradlew <task>` on Linux and macOS and `.\gradlew.bat <task>` in Windows PowerShell.
 
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-scheduled-tasks --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Module, data model and configuration
 
 - [ ] 1.1 Fill the catalog entry `scheduler` that `add-shared-scheduler` added with an empty `requires` list: `requires: [subagents]`, no `uses` entry (design D1), and the job tools, `owner_notify` and `/api/v1/scheduled-jobs` as its content, per design D1. Mark every bean of this change `@ConditionalOnModule("scheduler")`. Verify `ModuleMarkingCoverageTest` passes, a context test with `scheduler` off finds no bean of this change and no job tool, and one with `scheduler` on and `subagents` off fails startup naming the missing `requires`.

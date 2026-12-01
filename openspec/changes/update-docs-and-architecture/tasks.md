@@ -4,6 +4,8 @@ Build order: build group 5, position 10 of the owner build order of 2026-10-04 (
 
 ## 0. Scope
 
+- [ ] 0.0 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate update-docs-and-architecture --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 - [ ] 0.1 Run `openspec list` and list `openspec/changes/archive/`, and update the "Changes it consolidates" list in `openspec/changes/update-docs-and-architecture/proposal.md` to what exists, keeping the planned changes in their build groups of the owner build order of 2026-10-04. Acceptance: every change named there exists either as an active folder or in the archive, and each active one is marked shipped or pending.
 
 ## 1. Monorepo architecture and decision records

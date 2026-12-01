@@ -16,6 +16,8 @@ The later changes plug into this one in their own tasks: `add-agent-sandbox` wir
 
 Everything else (the table, the state machine, the validator, the folder and git history, the limits, the cost meter, the run REST layer) is built and tested first against the interfaces named in design.md.
 
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-agent-subagents --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings. This also shortens the accepted requirement it replaces when the change is archived.
+
 ## 1. Dependencies and configuration
 
 - [ ] 1.1 Reuse the `spring-ai-agent-utils` and JGit entries that `add-agent-skills` adds to `gradle/libs.versions.toml` and `build.gradle.kts` (its task 1.1), so the version catalog holds each library once. Run `./gradlew dependencies --configuration runtimeClasspath` and confirm no second Spring AI or Spring Framework version is pulled in. Blocked by: `upgrade-spring-boot-4` and `add-agent-skills`.

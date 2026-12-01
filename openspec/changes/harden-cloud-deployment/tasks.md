@@ -4,6 +4,7 @@ Build order: build group 3, position 4 of the owner build order of 2026-10-04, a
 
 ## 0. Already true in the code (checked 2026-10-01, no work)
 
+- [ ] 0.0 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate harden-cloud-deployment --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings. This also shortens the accepted requirement it replaces when the change is archived.
 - [x] 0.1 `SEARXNG_SECRET` is required by compose (`compose.ascend-web-hunter.yaml:28`) and `infra/searxng/settings.yml` has no `secret_key`
 - [x] 0.2 SearXNG and FlareSolverr are bound to `127.0.0.1` (`compose.ascend-web-hunter.yaml:26`, `:63`). Checked 2026-10-01. FlareSolverr was removed since by `remove-flaresolverr-tier`, so only the SearXNG half still holds.
 - [x] 0.3 `compose.ascend-web-hunter.yaml` defines `x-logging: &default-logging` (`:6-10`) and every service in it uses it

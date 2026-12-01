@@ -6,6 +6,10 @@ Blocked siblings. `add-tenant-isolation` cannot compose an access-list predicate
 
 Every task carries its own verification, and every verification is an observable check: a status code, a response body, a stored row, a call that was or was not made, a value on a resolved object. None of them is a log line.
 
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-auth-and-identity --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Realm additions to the export and the overlay of add-keycloak-login
 
 - [ ] 1.1 Add to the production realm export `keycloak/realm-ascend-ai.json` a protocol mapper emitting the `tenant` user attribute as the `tenant` claim on the `ascend-flutter` client

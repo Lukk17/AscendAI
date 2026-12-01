@@ -1,5 +1,9 @@
 Commands run from the module folder (`apps/ascend-agent` or `apps/ascend-weather-mcp`). On Windows PowerShell use `.\gradlew.bat` in place of `./gradlew`. A unit test run is capped at about 3 minutes and an `integrationTest` run at about 15. A run that gets close to its cap is treated as stuck and diagnosed, not waited on. Nothing in this list is committed until the owner says to commit.
 
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate upgrade-spring-boot-4 --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings. This also shortens the accepted requirement it replaces when the change is archived.
+
 ## 1. Preconditions
 
 The owner settled every open decision on 2026-10-02 (design, "Owner decisions of 2026-10-02"): Flyway replaces Liquibase, the Qdrant server image moves to 1.18.0 with the client, the milestone repository goes, `close-agent-test-gaps` lands first without its task group 3, no OpenRewrite runs, every error is an RFC 7807 problem detail from one global handler in the pattern of the owner's Pharmacy service with Spring MVC's own errors on their correct 4xx status, a validation failure carries the `errors` field, two main specs are corrected to the code, and no existing data is preserved. None of them is asked again.

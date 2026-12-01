@@ -11,6 +11,8 @@ Build group 5, position 7 of the owner build order of 2026-10-04. The framework 
 
 Nothing here is blocked on a directory identifier, a directory-namespaced principal, or a cross-provider identity link. This version captures no permissions from a source, so it consumes none of those. What that costs a customer is stated in the design's Named limitation section.
 
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-document-connectors --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Data model
 
 - [ ] 1.1 Add Flyway migration `apps/ascend-agent/src/main/resources/db/migration/V<n>__connector_type_sharepoint.sql` (`<n>` is the next free version at implementation time) that replaces the named check constraint on `connector.type` of `add-connector-framework` to admit `SHAREPOINT` next to every value already admitted (design D3b), and add `SHAREPOINT` to the connector type enum. Blocked by: `add-connector-framework`, `upgrade-spring-boot-4`.

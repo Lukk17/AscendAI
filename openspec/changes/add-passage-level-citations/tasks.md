@@ -4,6 +4,8 @@ There is no reindex, backfill or compatibility task for points written before th
 
 ## 0. Before starting
 
+- [ ] 0.0 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-passage-level-citations --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 - [ ] 0.1 Build group 4, position 15 of the owner build order of 2026-10-04. Confirm the changes this one needs are applied before starting: `close-agent-test-gaps` (the scripted model harness of its design D5 and task group 4, for spec 11.1), `upgrade-spring-boot-4`, `add-deployment-modules`, `add-document-management-api` and `add-chat-streaming-and-conversations`, which all land earlier. No company change of build group 5 is needed: `add-tenant-isolation` rebases its own delta on this change later. Verify: `openspec list` shows none of them as an active change, or the owner approved starting with a blocker named.
 
 ## 1. Provenance vocabulary and parser page numbers

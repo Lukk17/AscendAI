@@ -2,6 +2,10 @@
 
 Commands run from `apps/ascend-agent` unless a task names another folder. Every docker state change (`up`, `down`, `build`) is announced to the owner in one line and run only after his yes.
 
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-deployment-modules --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings. This also shortens the accepted requirement it replaces when the change is archived.
+
 ## 1. Module catalog and selection check
 
 - [ ] 1.1 Write `ModuleCatalogTest` first (shape, name pattern, unknown `requires` or `uses` names, a `requires` or `uses` entry naming `core-chat` or a core name, `requires` cycle, companion owned by two modules, `core-chat` present and always on, `core-names` holding `rag`, `memory`, `sandbox` and `observability` and none of them used as a module or companion name), then add `src/main/resources/modules/catalog.json` with `core-chat`, the five switchable modules `ocr`, `audio`, `web-search` (companions `redis` and `captcha-intervention`), `weather` and `web-download` (requires `web-search`, companion `clamav`, whose service `add-file-download` added earlier), the `core-names` list and the three presets `personal`, `company-docs` and `core` of design D0, D1, D3 and D13, and `ModuleCatalog` with its JSON loader in `config/modules/`. Verify: `./gradlew test --tests "*ModuleCatalogTest"` passes.

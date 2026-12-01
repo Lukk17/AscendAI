@@ -2,6 +2,10 @@
 
 Build order: build group 5, position 9 of the owner build order of 2026-10-04 (order decision of 2026-10-09 for owner answer 99.1), after every other change except `update-docs-and-architecture` (position 10). Every command runs from the repository root. The Helm, kind, kubectl and kubeconform versions are read at implementation time and written into the chart README (task 8.2). Any command that changes a cluster runs only after the owner's yes, in one line.
 
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate plan-scaled-deployment --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Chart skeleton
 
 - [ ] 1.1 Create `deploy/helm/ascend-ai/Chart.yaml` (`apiVersion: v2`, `name: ascend-ai`, `type: application`, `version: 0.1.0`, `appVersion` the agent version of `apps/ascend-agent/CHANGELOG.md` at implementation time, no `dependencies` until task 6.1), `.helmignore`, `templates/_helpers.tpl` (names, labels `app.kubernetes.io/name`, `app.kubernetes.io/instance`, `app.kubernetes.io/component` and `app.kubernetes.io/part-of: ascend-ai`, the image reference `repository:tag@digest`) and an empty `templates/NOTES.txt` that prints the Ingress hosts. Acceptance: `helm lint deploy/helm/ascend-ai` exits 0.

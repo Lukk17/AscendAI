@@ -17,6 +17,8 @@ The company changes plug in later in their own tasks: `add-tenant-policy` regist
 
 The runner (groups 2 to 7) does not depend on `add-agent-subagents` and is built and tested first. Every runner command runs from `apps/ascend-sandbox-runner` and every agent command from `apps/ascend-agent`. Windows PowerShell uses `.\gradlew.bat` with the same arguments. A unit test run is capped at about 3 minutes and an integration or escape run at about 15 minutes. Nothing is committed until the owner says to commit. Every compose command that changes state is asked for in one line first and then run.
 
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-agent-sandbox --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Owner decisions
 
 - [x] 1.1 Owner decisions recorded. On 2026-10-02 the owner decided the default tool policy, that disk-backed workspaces belong to `add-coding-agent-delegation`, rootless Docker, metering and the default limits of design D4 (1 CPU, 1 GiB memory, 512 MiB workspace, 30 minutes per workspace, 4 per tenant and 4 in total). In answer 21.6 he decided that the main chat also gets `shell`, `file_read` and `file_write` in a sandbox workspace of its own per conversation, and that Ascend's own services do not run under gVisor. Design D10 and D11 hold both. In answer 44 he approved `CODING_AREA_HOST_PATH` and a separate partition at `/srv/ascend/coding` for the coding project area, and in answer 46.2 that the runner holds integration secrets from the separate file `integration-secrets.env`. Design D9 and D15 hold both. No question is open

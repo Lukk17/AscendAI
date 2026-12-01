@@ -4,6 +4,8 @@ Build order: build group 5, position 8 of the owner build order of 2026-10-04, a
 
 ## 0. Owner decision
 
+- [ ] 0.0 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-customer-stack-installer --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 - [x] 0.1 Owner decision 65.5 of 2026-10-04 recorded in design D0 and "Recorded decisions": no provider guide, the installer targets any Linux server with Docker, the deployment target is not chosen now, and on a server without a GPU the audio module uses the OpenAI backend by default. Nothing waits for an owner answer.
 
 ## 1. Image distribution

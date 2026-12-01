@@ -1,3 +1,7 @@
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate close-agent-test-gaps --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Startup banner tests
 
 - [ ] 1.1 In `apps/ascend-agent/src/test/java/com/lukk/ascend/ai/agent/config/StartupLogConfigTest.java`, rename `onReadinessChange_AscendMemoryNon200_LogsWarning` to `onReadinessChange_AscendMemoryConnectionRefused_LogsFailed`, update its `@DisplayName`, and remove the comments that describe the non-200 branch. Acceptance: the test passes and asserts the `[FAILED]` line as before

@@ -4,6 +4,7 @@ Agent commands run from `apps/ascend-agent` (Windows PowerShell uses `.\gradlew.
 
 ## 0. Before any code
 
+- [ ] 0.0 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-openclaw-plugin-host --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
 - [ ] 0.1 Confirm `close-agent-test-gaps`, `upgrade-spring-boot-4`, `add-keycloak-login`, `add-deployment-modules`, `add-shared-scheduler`, `add-chat-streaming-and-conversations`, `add-agent-skills`, `add-agent-subagents`, `add-agent-sandbox`, `add-agent-soul`, `add-action-approvals`, `add-mcp-tool-servers` and `harden-cloud-deployment` are applied. Acceptance: `git grep -l "@interface ConditionalOnModule" -- apps/ascend-agent/src/main`, `git grep -l "interface OwnerNotificationChannel" -- apps/ascend-agent/src/main` and `git grep -l "class McpServerProperties" -- apps/ascend-agent/src/main` each return one file
 - [ ] 0.2 Import the TypeScript and Node.js coding standards skill from the owner's agent-standards repository into `.agents/skills/` the way the other skills are imported, and list it in the proposal's Relevant Skills. Acceptance: the skill folder exists with its `SKILL.md`, and no host code is written before this task is checked
 

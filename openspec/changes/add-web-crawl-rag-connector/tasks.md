@@ -4,6 +4,10 @@ is archived, together with the earlier changes it really uses: `enhance-web-sear
 `add-document-management-api`, which all land earlier. It waits for no company change: `add-tenant-isolation` registers
 the `tenant/{tenantId}/` prefix implementation of `TenantPrefixResolver` later. Commands run from `apps/ascend-agent/`.
 
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-web-crawl-rag-connector --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Connector
 
 - [ ] 1.1 Add the `WEB_CRAWL` connector type and its configuration (seeds, patterns, depth, page budget) under

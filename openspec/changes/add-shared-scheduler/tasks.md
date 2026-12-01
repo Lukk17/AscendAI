@@ -2,6 +2,10 @@
 
 Every task is blocked by `upgrade-spring-boot-4`, `add-keycloak-login` and `add-deployment-modules`, the changes before this one in build group 3 of the owner build order of 2026-10-04 that it uses (this change is position 7, owner answer 94.5 of 2026-10-08). Individual tasks name further blockers. Every Gradle run below is made from `apps/ascend-agent` with a hard limit of 15 minutes per run, as `./gradlew <task>` on Linux and macOS and `.\gradlew.bat <task>` in Windows PowerShell.
 
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-shared-scheduler --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Shared scheduler engine
 
 - [ ] 1.1 Add `db-scheduler-spring-boot-4-starter` 16.12.0 to `apps/ascend-agent/gradle/libs.versions.toml` and `build.gradle.kts`, re-checking on Maven Central that 16.12.0 is still the latest release and recording the check date in the decision record of task 1.8. Verify `./gradlew dependencies --configuration runtimeClasspath` lists the starter and `db-scheduler` 16.12.0, and the Jackson 2 artifacts it pulls resolve to the Spring Boot managed 2.21.5.

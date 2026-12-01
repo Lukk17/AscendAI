@@ -1,3 +1,7 @@
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-audit-and-gdpr-compliance --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Log redaction (ships first - no dependencies)
 
 - [ ] 1.1 In `apps/ascend-agent/src/main/java/com/lukk/ascend/ai/agent/controller/PromptController.java` (lines 90-97), replace the `Prompt: {}` argument with `PromptLength: {}` and `PromptSha256: {}` (SHA-256 hex of the prompt body); extract the digest helper to `util/`

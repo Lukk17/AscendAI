@@ -1,5 +1,9 @@
 # Tasks - add-tenant-administration
 
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-tenant-administration --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Tenant status schema and Keycloak export
 
 - [ ] 1.1 Add Flyway migration `apps/ascend-agent/src/main/resources/db/migration/V<n>__tenant_status.sql` (`<n>` is the next free version at implementation time) adding `status` (`ACTIVE` / `SUSPENDED`, default `ACTIVE`) to the `tenants` table from `add-tenant-isolation`, and add the field to the Spring Data JDBC `Tenant` aggregate. Flyway Community has no undo, so instead of a rollback block the rollback is a forward migration that drops the column (`ALTER TABLE tenants DROP COLUMN status`), written only if the change is abandoned. There is no separate backfill step: the column default `ACTIVE` gives every tenant row that exists when the migration runs, among them the `default` row of `add-tenant-isolation`, the status `ACTIVE`. Nothing here depends on the data in today's development stores, which is disposable (owner answer 73.1 of 2026-10-06). Acceptance: `./gradlew integrationTest` applies it on Testcontainers Postgres and a tenant row inserted without a status reads `ACTIVE`, and a `default` row present before the migration reads `ACTIVE` after it

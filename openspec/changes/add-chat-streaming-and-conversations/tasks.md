@@ -1,3 +1,7 @@
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-chat-streaming-and-conversations --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Database - conversations schema
 
 - [ ] 1.1 Create `apps/ascend-agent/src/main/resources/db/migration/V<n>__conversations.sql` (`<n>` is the next free version after the highest migration present at implementation time), the one migration of design D6: empty `chat_history` (no existing data is kept, owner decision of 2026-10-02, confirmed by owner answer 73.1 of 2026-10-06, valid only until the first real customer deployment), create `conversations` (`id` UUID PK, `tenant_id` VARCHAR(64) not null with no foreign key, `user_id` VARCHAR(255) not null, `title` VARCHAR(255) not null, `created_at` / `updated_at` TIMESTAMP not null) plus index on `user_id`, then add `chat_history.conversation_id` as `UUID NOT NULL` with the FK to `conversations.id` and the index `idx_chat_history_conversation_id`. No backfill, no second migration and no rollback script. Verify: task 1.2 passes.

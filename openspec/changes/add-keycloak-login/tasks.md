@@ -4,6 +4,10 @@ Build order: build group 3, position 3 of the owner build order of 2026-10-04. I
 
 Every task carries its own verification, and every verification is an observable check: a status code, a response body, a stored row, a call that was or was not made, a value on a resolved object. None of them is a log line.
 
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-keycloak-login --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings. This also shortens the accepted requirement it replaces when the change is archived.
+
 ## 1. Identity provider (Keycloak) and password sign-in, additive, nothing consumes it yet
 
 - [ ] 1.1 Author the production realm export `keycloak/realm-ascend-ai.json`: realm `ascend-ai`, realm roles `USER` and `ADMIN` with `USER` as the realm default role, public client `ascend-flutter` (authorization code with PKCE `S256`, no secret, redirect URIs `http://127.0.0.1/callback`, `com.lukk.ascend:/callback` and `${ASCEND_CHAT_WEB_URL}/callback` left out when that variable is empty, with that address as the only web origin, owner decision 65.2 of 2026-10-04, direct access grants disabled), and a protocol mapper emitting `email`. No group mapper, no `tenant` mapper and no brokered provider, which are company additions of `add-auth-and-identity`

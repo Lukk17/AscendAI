@@ -1,5 +1,9 @@
 Build group 4, position 8 of the owner build order of 2026-10-04. This change is the agent part of the former `add-file-download` (its task group 9 and its tasks 10.5 and 10.6), split out on 2026-10-04. It needs `add-file-download`, `close-agent-test-gaps`, `upgrade-spring-boot-4`, `add-keycloak-login`, `add-deployment-modules`, `add-document-management-api`, `add-agent-skills` and `add-mcp-tool-servers` applied, all of them earlier in the order, and depends on no company change. Every agent command runs from `apps/ascend-agent/` with `./gradlew` (or `.\gradlew.bat`), with a hard limit of 15 minutes per run.
 
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-download-ingestion --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Agent side
 
 - [ ] 1.1 Confirm the required edits of `add-mcp-tool-servers` listed in design.md (its D1, D3, D4 and D5): the `_meta` forwarding sends `ascend.ai/tenant_id` and `ascend.ai/request_id` to `trust: internal` servers only, the web-hunter entry's `request-timeout` covers a download, and the per tool module override `tools.overrides.<tool>.module` exists. Then set it to `web-download` for the eight `web_download_*` tools in the `ascend-web-hunter` entry of `application.yaml` per design.md D16. Verify with that change's fake MCP server test capturing `_meta`, and with a `ChatToolset` test that a tenant without the `web-download` grant is offered no `web_download_*` tool and a tenant with it is offered all eight.

@@ -1,5 +1,9 @@
 # Tasks - add-tenant-policy
 
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-tenant-policy --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Policy schema, entity, and defaults
 
 Build group 5, position 3 of the owner build order of 2026-10-04. Depends on `add-auth-and-identity` and `add-tenant-isolation` (build group 5, positions 1 and 2) and on `add-deployment-modules`, `add-agent-skills`, `add-agent-subagents`, `add-agent-sandbox`, `add-agent-soul`, `add-action-approvals`, `add-mcp-tool-servers` and `add-coding-agent-delegation`, which all land earlier. `add-tenant-administration`, `add-audit-and-gdpr-compliance` and `add-usage-metering-and-quotas` land after it and plug into it. See design, Dependencies.

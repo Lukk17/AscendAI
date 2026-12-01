@@ -2,6 +2,8 @@ Build order: build group 3, position 5 of the owner build order of 2026-10-04 (o
 
 ## 0. Preconditions
 
+- [ ] 0.0 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate scale-ocr-and-audio-across-containers --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings. This also shortens the accepted requirement it replaces when the change is archived.
+
 - [ ] 0.1 Confirm `add-ascend-python-common` (tasks 3.15 and 5.8: `REDIS_URL` in both services), `add-python-runtime-upgrades` (stateless HTTP MCP, owner answer 94.2 of 2026-10-08), `fix-linux-docker-host-access` (task 2.1: `extra_hosts` on `ascend-audio-scribe`) and `harden-cloud-deployment` are applied. Read `apps/ascend-ocr/AGENTS.md`, `apps/ascend-audio-scribe/AGENTS.md` and the files the design Context names, and correct any line or name the design cites that has moved. Verify: `git grep -n "REDIS_URL" -- apps/ascend-ocr/src apps/ascend-audio-scribe/src` lists the setting in both services, and `openspec validate scale-ocr-and-audio-across-containers --strict` passes.
 
 ## 1. ascend-ocr: one shared job store

@@ -1,3 +1,7 @@
+## 0. Split long requirements
+
+- [ ] 0.1 Split every requirement in this change's spec deltas that is longer than 500 characters into shorter requirements, so `openspec validate add-flutter-chat-app --strict` reports none. A MODIFIED requirement keeps its exact heading, and the text split off it becomes ADDED requirements with new headings.
+
 ## 1. Project Scaffold
 
 - [ ] 1.1 Create `apps/ascend-chat/` with `flutter create --project-name ascend_chat --platforms android,ios,web,windows,macos,linux apps/ascend-chat`. Verify: `flutter analyze` in `apps/ascend-chat` reports no issues on the generated project.
