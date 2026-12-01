@@ -369,21 +369,37 @@ After a Chromium restore fails on the stored data, the helper SHALL restore each
 - **WHEN** a restore of a stored state failed in Camoufox
 - **THEN** the next Chromium read of that state restores it whole, and the same holds the other way round
 
-### Requirement: A replay restores the localStorage of few other sites
+### Requirement: A replay restores few origins of other sites
 
-Every replay SHALL restore the localStorage of each origin of the session's own site, and of origins of other sites only for the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, in stored order. The stored session SHALL keep every origin. One warning SHALL name the site, the profile and the number of origins skipped, and no key or value. Cookies and IndexedDB SHALL be replayed as before.
+Every replay SHALL restore each origin of the session's own site, and of the origins of other sites that hold localStorage or IndexedDB only the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, whole, in stored order, leaving the rest out whole. The stored session SHALL keep every origin. One warning per read SHALL name the site, the profile and the number left out, and no key or value. Cookies SHALL be replayed as before.
 
 #### Scenario: A login with 500 frame origins of other sites
 
 - **WHEN** an imported login for `example.com` holds localStorage of 500 origins of other sites and a Chromium tier replays it
 - **THEN** the context holds the localStorage of every `example.com` origin and of the first 16 other origins only
 - **AND** the stored session still holds all 500 origins
-- **AND** one warning names 484 skipped origins
+- **AND** one warning names 484 origins left out
+
+#### Scenario: A login with 500 origins of other sites that hold only IndexedDB
+
+- **WHEN** an imported login for `example.com` holds IndexedDB of 500 origins of other sites and a Chromium tier replays it
+- **THEN** the context holds the IndexedDB of the first 16 other origins only
+- **AND** one warning names 484 origins left out
 
 #### Scenario: A login with 500 origins of its own site
 
 - **WHEN** an imported login for `example.com` holds localStorage of 500 `example.com` origins
 - **THEN** a replay restores the localStorage of all 500
+
+#### Scenario: A crawl tier read that opens several pages
+
+- **WHEN** `5-crawlee_adaptive` replays a stored session with more origins of other sites than the cap and opens three pages in one read
+- **THEN** one warning names the origins left out
+
+#### Scenario: A new NoVNC login after a capped replay
+
+- **WHEN** a human logs in through the NoVNC window on a replay that left out origins of other sites
+- **THEN** the new saved login replaces the stored one and holds none of the origins left out
 
 ### Requirement: An IndexedDB record nests at most 200 levels
 

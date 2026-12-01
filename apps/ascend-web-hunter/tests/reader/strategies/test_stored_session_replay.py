@@ -4,6 +4,7 @@ A pass cookie such as Cloudflare's `cf_clearance` is valid only with the user ag
 `4b-camoufox` is the one exception: it keeps its drawn Firefox identity (ADR-015 D1).
 """
 
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -180,6 +181,42 @@ async def test_the_crawlee_tier_restores_the_indexed_db_and_sends_the_stored_age
     assert context_options["user_agent"] == _STORED_AGENT
     assert context_options["extra_http_headers"] == {}
     assert options["fingerprint_generator"] is None
+
+
+async def test_the_crawlee_tier_logs_the_cap_on_origins_of_other_sites_once_per_read(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    pages = 3
+    stored = _stored_state()
+    stored["origins"].extend(
+        {
+            "origin": f"https://login{number}.provider{number}.net",
+            "localStorage": [{"name": "t", "value": "v"}],
+        }
+        for number in range(3)
+    )
+    await cookie_manager.save_storage_state(
+        _URL, stored, _STORED_AGENT, None, PRODUCED_BY_NOVNC, replaces_login=True
+    )
+    set_storage_state = AsyncMock(return_value=None)
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger="src.session.replay_context"),
+        patch("src.session.replay_context.settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS", 1),
+    ):
+        await _crawlee_restores(set_storage_state, pages=pages)
+
+    # then
+    capped = {**stored, "origins": stored["origins"][:2]}
+    assert _replayed_states(set_storage_state) == [capped] * pages
+    assert [
+        record.getMessage() for record in caplog.records if record.name == "src.session.replay_context"
+    ] == [
+        "[ReplayContext] Replayed the stored session of example.com (profile=default) without 2 origins "
+        "of other sites, more than the 1 a replay restores"
+    ]
 
 
 async def test_the_crawlee_tier_keeps_its_drawn_fingerprint_without_a_stored_session() -> None:
@@ -457,7 +494,9 @@ async def _novnc_opens(new_context: AsyncMock, profile: str | None = None) -> No
     await _run_novnc_window(new_context, profile or "default")
 
 
-async def _crawlee_restores(set_storage_state: AsyncMock, profile: str | None = None) -> None:
+async def _crawlee_restores(
+    set_storage_state: AsyncMock, profile: str | None = None, *, pages: int = 1
+) -> None:
     captured: dict[str, Any] = {}
     crawlee_context = MagicMock()
     crawlee_context.page.context.set_storage_state = set_storage_state
@@ -468,7 +507,8 @@ async def _crawlee_restores(set_storage_state: AsyncMock, profile: str | None = 
         crawler.pre_navigation_hook = lambda hook: captured.setdefault("pre_nav", hook)
 
         async def run(_urls: list[str]) -> Any:
-            await captured["pre_nav"](crawlee_context)
+            for _page in range(pages):
+                await captured["pre_nav"](crawlee_context)
 
             return final_statistics(1)
 

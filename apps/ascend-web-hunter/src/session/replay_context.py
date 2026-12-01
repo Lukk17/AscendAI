@@ -15,9 +15,9 @@ or that replay fails, until a new save changes it or FAILED_RESTORE_MEMORY_SECON
 its own memory, so a stored state costs each copy at most one round of restores in that time. Each origin
 restored alone carries only its own state beside the cookies. A context a cancelled read leaves behind is
 closed in the background, and each wait there ends after BACKGROUND_CLOSE_SECONDS. Every replay restores
-the localStorage of each origin of the session's own site, and of the first
-SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS origins of other sites in stored order only, and keeps the stored
-state whole.
+each origin of the session's own site, and of the origins of other sites that hold localStorage or
+IndexedDB only the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS in stored order, whole, and keeps the
+stored state whole. Everything above works on that replayed state.
 """
 
 import asyncio
@@ -130,30 +130,55 @@ def _alone(storage_state: Mapping[str, Any], origin: object) -> dict[str, Any]:
     }
 
 
-def _with_other_sites_capped(storage_state: dict[str, Any], site: str) -> tuple[dict[str, Any], int]:
-    """*storage_state* with the localStorage of the origins of other sites than *site* past the first
-    SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS left out, and how many origins lost it.
+def _holds_storage(origin: Mapping[str, Any]) -> bool:
+    return bool(origin.get("localStorage") or origin.get("indexedDB"))
 
-    An origin left with no IndexedDB is left out whole. *storage_state* is unchanged, and returned as it
-    is when no origin lost its localStorage.
+
+def _with_other_sites_capped(storage_state: dict[str, Any], site: str) -> tuple[dict[str, Any], int]:
+    """*storage_state* with the origins of other sites than *site* that hold localStorage or IndexedDB past
+    the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS left out whole, and how many were left out.
+
+    An origin of another site that holds neither is left out too and not counted. *storage_state* is
+    unchanged, and returned as it is when no origin is left out.
     """
+    stored_origins = storage_state.get("origins", [])
     origins: list[dict[str, Any]] = []
-    restored_other_sites = 0
+    replayed_other_sites = 0
     skipped = 0
-    for origin in storage_state.get("origins", []):
-        if not origin.get("localStorage") or belongs_to_site(str(origin.get("origin", "")), site):
+    for origin in stored_origins:
+        if belongs_to_site(str(origin.get("origin", "")), site):
             origins.append(origin)
-        elif restored_other_sites < settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS:
-            restored_other_sites += 1
+        elif not _holds_storage(origin):
+            continue
+        elif replayed_other_sites < settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS:
+            replayed_other_sites += 1
             origins.append(origin)
         else:
             skipped += 1
-            if origin.get("indexedDB"):
-                origins.append({**origin, "localStorage": []})
-    if not skipped:
+    if len(origins) == len(stored_origins):
         return storage_state, 0
 
     return {**storage_state, "origins": origins}, skipped
+
+
+def replayed_storage_state(storage_state: dict[str, Any], url: str, profile: str | None) -> dict[str, Any]:
+    """*storage_state* as every replay of *url* and *profile* restores it, see the module docstring.
+
+    Logs one warning when it leaves out origins of other sites. *storage_state* is unchanged.
+    """
+    site = CookieManager.registrable_domain(url)
+    replayed, skipped = _with_other_sites_capped(storage_state, site)
+    if skipped:
+        logger.warning(
+            "[ReplayContext] Replayed the stored session of %s (profile=%s) without %d origins of other "
+            "sites, more than the %d a replay restores",
+            site,
+            profile or settings.SESSION_DEFAULT_PROFILE,
+            skipped,
+            settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS,
+        )
+
+    return replayed
 
 
 def _record_of(url: str, profile: str | None, family: BrowserFamily) -> tuple[str, str, BrowserFamily]:
@@ -314,24 +339,16 @@ async def restore_replay[ResultT](
     the stored session of *url* and *profile* loses the IndexedDB of each origin that fails alone on its
     data, see the module docstring. A state whose IndexedDB failed before in a *family* browser is replayed
     at once with the IndexedDB of the origins that restored then, or without IndexedDB. A result made after
-    the read is cancelled is handed to *discard* too. The localStorage of origins of other sites than that
-    of *url* is restored for the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS of them only.
+    the read is cancelled is handed to *discard* too. Everything works on `replayed_storage_state` of
+    *storage_state*, the digest of the remembered failures included, so a state already replayed passes
+    unchanged and logs nothing.
 
     Raises:
         PlaywrightError: when the restore fails for another reason, or fails again without IndexedDB.
     """
     record = _record_of(url, profile, family)
+    storage_state = replayed_storage_state(storage_state, url, profile)
     digest = _digest(storage_state)
-    storage_state, skipped = _with_other_sites_capped(storage_state, record[0])
-    if skipped:
-        logger.warning(
-            "[ReplayContext] Replayed the stored session of %s (profile=%s) without the localStorage of %d "
-            "origins of other sites, more than the %d a replay restores",
-            record[0],
-            record[1],
-            skipped,
-            settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS,
-        )
     remembered = failed_restores.holds(record, digest) if _origins_with_indexed_db(storage_state) else None
     if remembered is not None:
         return await _restored_as_remembered(restore, storage_state, record, digest, remembered, discard)

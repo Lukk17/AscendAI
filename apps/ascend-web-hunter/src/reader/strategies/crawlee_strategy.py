@@ -46,7 +46,7 @@ from src.reader.fingerprint import Fingerprint, get_default_fingerprint
 from src.reader.strategies.base_strategy import BaseStrategy, FetchedHtml
 from src.reader.strategies.browser_read import PageContentError, bounded_page_content
 from src.reader.strategies.main_frame_response import DEFAULT_STATUS, MainFrameResponses
-from src.session.replay_context import restore_replay
+from src.session.replay_context import replayed_storage_state, restore_replay
 
 if TYPE_CHECKING:
     from bs4 import BeautifulSoup, Tag
@@ -221,16 +221,21 @@ class CrawleeStrategy(BaseStrategy):
     ) -> None:
         """Restore the stored session and install the browser guard before each navigation.
 
-        The guard comes with the guarded ``page.goto``.
+        The guard comes with the guarded ``page.goto``. The replayed state is made once per read.
         """
+        storage_state = (
+            None
+            if replay.storage_state is None
+            else replayed_storage_state(replay.storage_state, url, self.profile)
+        )
 
         @crawler.pre_navigation_hook
         async def install_guard(context: AdaptivePlaywrightPreNavCrawlingContext) -> None:
-            if replay.storage_state is not None:
+            if storage_state is not None:
                 page_context = context.page.context
                 await restore_replay(
                     lambda state: page_context.set_storage_state(cast("StorageState", state)),
-                    replay.storage_state,
+                    storage_state,
                     url,
                     self.profile,
                     family=BrowserFamily.CHROMIUM,

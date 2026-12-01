@@ -296,9 +296,9 @@ class Settings(ServiceSettings):
         default=16,
         ge=1,
         description=(
-            "Most origins of other sites whose localStorage a replay restores, in the order the stored "
-            "session lists them. The origins of the session's own site are always restored. The stored "
-            "session keeps every origin"
+            "Most origins of other sites whose localStorage and IndexedDB a replay restores, in the order "
+            "the stored session lists them. The origins of the session's own site are always restored. "
+            "The stored session keeps every origin"
         ),
     )
     TIER_MEMORY_TTL_SECONDS: int = Field(

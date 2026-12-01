@@ -32,6 +32,10 @@ twelfth time the same day after the review of commit `f1a0d02`: in D15 the REST 
 `browser_url`, and a host in brackets is judged as an IPv6 address only. Amended a thirteenth time on 2026-12-01
 (owner decision 155): in D10 a replay restores the localStorage of every origin of the session's own site and of the
 first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` origins of other sites only, and keeps the stored session whole.
+Amended a fourteenth time the same day (owner decisions 162 and 163): in D10 one cap counts every origin of another
+site that holds localStorage or IndexedDB, an origin past it is left out whole, the digest of `FailedRestores` is taken
+after the cap, `5-crawlee_adaptive` logs the cap once per read, and a NoVNC save after a capped replay does not carry
+the origins left out over.
 
 ## Context
 
@@ -361,19 +365,34 @@ closing when the read is cancelled finishes closing in such a task. Each close t
 a wait that ends or a close that fails with any error logs one warning with the error type, so no task is left behind
 and no exception goes unread.
 
-Every replay restores the localStorage of each origin of the session's own site, judged by `belongs_to_site` against
-the site the record is keyed by, and of the origins of other sites, such as the frame of a login provider, only for the
-first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, in the order the stored session lists them.
-`restore_replay` applies the rule once, before any restore, so every tier and every context of one read replays the
-same origins. An origin of another site past that number loses its localStorage for the replay, and is left out whole
-unless it holds IndexedDB, whose restore is unchanged. The stored session keeps every origin, and one warning names the
-site, the profile and the number of origins skipped, never a key or a value. Cookies are not affected. Measured on
-2026-12-01 with Chromium 148 on the host: one context of 500 origins of other sites that hold only localStorage took
-18.81 seconds before (median of 5 runs, 17.03 to 20.62) and 0.69 seconds after (0.62 to 0.76), and 500 origins of the
-session's own site still take 4.86 seconds, because each origin is one navigation of Playwright's restore page and a
-navigation to another site costs about 38 ms against about 10 ms within one site. A stored session of 500 origins of
-other sites that hold only IndexedDB still takes 19.55 seconds, one navigation per origin, and is not changed by this
-rule. The import still refuses no state for its size, as the accepted requirement says.
+Every replay restores each origin of the session's own site, judged by `belongs_to_site` against the site the record is
+keyed by. Of the origins of other sites, such as the frame of a login provider, it restores only the first
+`SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, that hold localStorage or IndexedDB or both, each whole, in the
+order the stored session lists them. One cap counts them whatever they store, because each costs one navigation of
+Playwright's restore page either way. An origin of another site past that number is left out of the replay whole, and
+one that holds neither is left out too and not counted, since it restores nothing. `replayed_storage_state` applies the
+rule. `restore_replay` applies it once, before any restore and before it takes the digest of `FailedRestores`, so every
+tier and every context of one read replays the same origins, the restore of each origin alone and the count against
+`SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` see only the origins the replay restores, and a save that changes only an
+origin left out keeps the remembered failure, because the replayed state is the same. A state the rule already applied
+to passes unchanged and logs nothing. `5-crawlee_adaptive` restores in its pre-navigation hook, which runs for every
+page the crawler opens, so it makes the replayed state once per read and hands that to `restore_replay`. The stored
+session keeps every origin, and one warning per read names the site, the profile and the number of origins left out,
+never a key or a value. Cookies are not affected.
+
+Measured on 2026-12-01 with Chromium 148 on the host, median of 5 contexts each: 500 origins of other sites that hold
+only localStorage took 18.81 seconds before the thirteenth amendment (17.03 to 20.62) and 0.69 seconds after it (0.62 to
+0.76). 500 origins of other sites that hold only IndexedDB took 13.81 seconds before the fourteenth amendment (13.67 to
+13.91) and 0.49 seconds after it (0.46 to 0.56), both measured in one session. The same case took 19.55 seconds in the
+run of the thirteenth amendment. 500 origins of the session's own site still take 4.86 seconds, because each origin is
+one navigation of Playwright's restore page and a navigation to another site costs about 38 ms against about 10 ms
+within one site. The import still refuses no state for its size, as the accepted requirement says.
+
+A NoVNC window replays the capped state too, and its save stores the state of the window, which holds no origin the
+replay left out. A login in that window replaces the stored login through `replaces_login`, so the new login does not
+carry the origins left out over (owner decision 163). This is accepted, because carrying the old data over could mix a
+login provider token of an old account into the new login. The save of a solved CAPTCHA in the window replaces the
+stored entry too while it keeps the site's own login, so it drops the origins left out the same way.
 
 ### D11, no number that is not finite
 
@@ -649,8 +668,10 @@ all seven checks of that time to the library guard, and its tests for status and
 - A state with many origins costs one navigation per origin for every context Chromium makes from it, about 10 ms for
   an origin of the session's own site and about 38 ms for an origin of another site, measured. 500 origins of the own
   site cost 4.86 seconds on every replay, and the import does not refuse them for their size. Origins of other sites
-  beyond `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` lose their localStorage on replay, so a login kept there is not
-  restored, while their IndexedDB still costs one navigation each.
+  that hold localStorage or IndexedDB beyond `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` are left out of the replay
+  whole, so a login kept there is not restored.
+- A NoVNC save after a capped replay, of a new login or of a solved CAPTCHA, stores no origin the replay left out, so
+  the stored session loses them (owner decision 163).
 - A store whose layout is long and whose records hold few values can spend its key budget and lose its later records,
   at the import and at every save.
 

@@ -17,6 +17,7 @@ from src.session.replay_context import (
     FAILED_RESTORES_MAX_RECORDS,
     failed_restores,
     new_replay_context,
+    replayed_storage_state,
     restore_replay,
     without_indexed_db,
 )
@@ -1299,8 +1300,8 @@ def _with_other_sites(count: int, *extra: dict[str, Any]) -> dict[str, Any]:
 
 def _skipped_message(count: int, cap: int) -> str:
     return (
-        f"[ReplayContext] Replayed the stored session of example.com (profile={_PROFILE}) without the "
-        f"localStorage of {count} origins of other sites, more than the {cap} a replay restores"
+        f"[ReplayContext] Replayed the stored session of example.com (profile={_PROFILE}) without "
+        f"{count} origins of other sites, more than the {cap} a replay restores"
     )
 
 
@@ -1366,7 +1367,25 @@ async def test_the_warning_of_a_capped_replay_names_no_local_storage_key_or_valu
     assert _LOCAL_STORAGE_VALUE not in logged
 
 
-async def test_an_other_site_origin_past_the_cap_keeps_its_indexed_db_without_its_local_storage() -> None:
+def _indexed_db_only_origin(number: int) -> dict[str, Any]:
+    return {
+        "origin": f"https://idp{number}.example-identity{number}.org",
+        "localStorage": [],
+        "indexedDB": _database(f"idp{number}"),
+    }
+
+
+def _with_indexed_db_only_other_sites(count: int) -> dict[str, Any]:
+    return {
+        "cookies": [{"name": "session", "value": "secret-cookie", "domain": "app.example.com", "path": "/"}],
+        "origins": [
+            {"origin": _SITE_ORIGIN, "localStorage": _local_storage()},
+            *(_indexed_db_only_origin(number) for number in range(count)),
+        ],
+    }
+
+
+async def test_an_other_site_origin_past_the_cap_is_left_out_whole_with_its_indexed_db() -> None:
     # given
     past_the_cap = {
         "origin": "https://late.example-idp.org",
@@ -1382,18 +1401,12 @@ async def test_an_other_site_origin_past_the_cap_keeps_its_indexed_db_without_it
         await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
 
     # then
-    expected = _with_other_sites(1)
-    expected["origins"].append({**past_the_cap, "localStorage": []})
-    restore.assert_awaited_once_with(expected)
+    restore.assert_awaited_once_with(_with_other_sites(1))
 
 
-async def test_an_other_site_origin_without_local_storage_takes_no_place_under_the_cap() -> None:
+async def test_an_other_site_origin_holding_only_indexed_db_takes_a_place_under_the_cap() -> None:
     # given
-    indexed_db_only = {
-        "origin": "https://early.example-idp.org",
-        "localStorage": [],
-        "indexedDB": _database("i"),
-    }
+    indexed_db_only = _indexed_db_only_origin(0)
     state = _with_other_sites(2, indexed_db_only)
     restore = AsyncMock(return_value="context")
 
@@ -1402,7 +1415,164 @@ async def test_an_other_site_origin_without_local_storage_takes_no_place_under_t
         await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
 
     # then
-    restore.assert_awaited_once_with(_with_other_sites(2, indexed_db_only))
+    restore.assert_awaited_once_with(_with_other_sites(1, indexed_db_only))
+
+
+async def test_a_replay_restores_the_indexed_db_of_other_sites_up_to_the_cap_in_the_stored_order(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    cap = 3
+    state = _with_indexed_db_only_other_sites(_OTHER_SITE_ORIGINS)
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger="src.session.replay_context"),
+        patch(_OTHER_SITE_CAP, cap),
+    ):
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    restore.assert_awaited_once_with(_with_indexed_db_only_other_sites(cap))
+    assert state == _with_indexed_db_only_other_sites(_OTHER_SITE_ORIGINS)
+    assert [record.getMessage() for record in caplog.records] == [
+        _skipped_message(_OTHER_SITE_ORIGINS - cap, cap)
+    ]
+
+
+async def test_the_warning_of_a_capped_replay_counts_every_origin_of_another_site_left_out(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    state = _with_other_sites(2, _indexed_db_only_origin(0), _indexed_db_only_origin(1))
+    state["origins"].append({**_indexed_db_only_origin(2), "localStorage": _local_storage()})
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger="src.session.replay_context"),
+        patch(_OTHER_SITE_CAP, 1),
+    ):
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    restore.assert_awaited_once_with(_with_other_sites(0, _indexed_db_only_origin(0)))
+    assert [record.getMessage() for record in caplog.records] == [_skipped_message(4, 1)]
+
+
+async def test_an_other_site_origin_holding_nothing_is_left_out_and_takes_no_place_under_the_cap(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    holding_nothing = {"origin": "https://empty.example-idp.org", "localStorage": []}
+    state = _with_other_sites(2, holding_nothing)
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger="src.session.replay_context"),
+        patch(_OTHER_SITE_CAP, 2),
+    ):
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    restore.assert_awaited_once_with(_with_other_sites(2))
+    assert caplog.records == []
+
+
+async def test_a_replay_of_a_state_already_capped_restores_it_as_it_is_and_logs_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    with patch(_OTHER_SITE_CAP, 2):
+        capped = replayed_storage_state(_with_other_sites(5), _URL, _PROFILE)
+    caplog.clear()
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger="src.session.replay_context"),
+        patch(_OTHER_SITE_CAP, 2),
+    ):
+        await restore_replay(restore, capped, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert capped == _with_other_sites(2)
+    restore.assert_awaited_once_with(capped)
+    assert caplog.records == []
+
+
+async def test_a_stored_state_changed_only_past_the_cap_replays_as_its_failure_was_remembered() -> None:
+    # given
+    state = _with_indexed_db_only_other_sites(2)
+    state["origins"][0]["indexedDB"] = _database("site")
+    changed_past_the_cap = _with_indexed_db_only_other_sites(2)
+    changed_past_the_cap["origins"][0]["indexedDB"] = _database("site")
+    changed_past_the_cap["origins"][-1]["indexedDB"] = _database("saved-since")
+    capped = _with_indexed_db_only_other_sites(1)
+    capped["origins"][0]["indexedDB"] = _database("site")
+    restore = _restoring({_SITE_ORIGIN: _OTHER_ERROR}, [])
+
+    # when
+    with patch(_OTHER_SITE_CAP, 1), patch(_FORGET, new=AsyncMock()):
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+        await restore_replay(restore, changed_past_the_cap, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert restore.await_args_list == [
+        call(capped),
+        call(without_indexed_db(capped)),
+        call(without_indexed_db(capped)),
+    ]
+
+
+async def test_a_data_error_restores_alone_only_the_origins_the_replay_restores() -> None:
+    # given
+    other_sites = 10
+    cap = 2
+    state = _with_indexed_db_only_other_sites(other_sites)
+    state["origins"][0]["indexedDB"] = _database("site")
+    capped = _with_indexed_db_only_other_sites(cap)
+    capped["origins"][0]["indexedDB"] = _database("site")
+    restore = _restoring({_SITE_ORIGIN: _DATA_ERROR}, [])
+
+    # when
+    with patch(_OTHER_SITE_CAP, cap), patch(_CAP, 8), patch(_FORGET, new=AsyncMock()) as forget:
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=_close)
+
+    # then
+    restored_alone = [
+        [origin["origin"] for origin in replayed.args[0]["origins"]]
+        for replayed in restore.await_args_list[1:-1]
+    ]
+    assert restored_alone == [[origin["origin"]] for origin in capped["origins"]]
+    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping_indexed_db_of_site(capped))
+    assert restore.await_args_list[-1] == call(_keeping_indexed_db_of_others(capped))
+
+
+def _keeping_indexed_db_of_site(state: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **state,
+        "origins": [
+            origin if origin["origin"] == _SITE_ORIGIN else _without_key(origin, "indexedDB")
+            for origin in state["origins"]
+        ],
+    }
+
+
+def _keeping_indexed_db_of_others(state: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **state,
+        "origins": [
+            _without_key(origin, "indexedDB") if origin["origin"] == _SITE_ORIGIN else origin
+            for origin in state["origins"]
+        ],
+    }
+
+
+def _without_key(origin: dict[str, Any], key: str) -> dict[str, Any]:
+    return {name: value for name, value in origin.items() if name != key}
 
 
 async def test_every_context_of_a_failed_indexed_db_replay_skips_the_same_other_site_origins(

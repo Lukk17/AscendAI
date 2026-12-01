@@ -384,6 +384,12 @@ after the last of them. The later three add their own lines.
   warning with the number skipped. The stored session keeps every origin. Before, a login with 500 origins of other
   sites that hold only localStorage added 18.8 seconds to every read in Chromium, and now 0.7 seconds. ADR-022 D10
   records it.
+- `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` counts every origin of another site that holds localStorage or IndexedDB,
+  and a replay leaves an origin past it out whole, so its IndexedDB is not restored either. An origin of another site
+  that holds neither is left out too. Before, an origin that held only IndexedDB was not counted, and a login with 500
+  such origins added 13.8 seconds to every read in Chromium, and now 0.5 seconds. ADR-022 D10 records it.
+- `5-crawlee_adaptive` logs the warning about origins of other sites left out once per read. Before, it logged it for
+  every page the crawler opened. ADR-022 D10 records it.
 
 ## [0.0.15] - <release date>
 

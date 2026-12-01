@@ -1550,3 +1550,11 @@ def test_session_replay_max_other_site_origins_rejects_zero(monkeypatch: pytest.
     # when / then
     with pytest.raises(ValidationError, match="SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS"):
         Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_the_other_site_origin_cap_description_names_local_storage_and_indexed_db() -> None:
+    # when
+    description = Settings.model_fields["SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS"].description or ""
+
+    # then
+    assert "localStorage and IndexedDB" in description
