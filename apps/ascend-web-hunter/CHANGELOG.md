@@ -379,6 +379,11 @@ after the last of them. The later three add their own lines.
   as Chromium and Camoufox refuse it. Before, it was rewritten to `http://v1.evil.example/` and fetched, also as a
   redirect or a crawl link. ADR-022 D15 records it.
 - Five NoVNC tests run on a fake clock, so a slow machine no longer fails them.
+- A replay restores the localStorage of every origin of the session's own site and of the first
+  `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, origins of other sites only, in stored order, and logs one
+  warning with the number skipped. The stored session keeps every origin. Before, a login with 500 origins of other
+  sites that hold only localStorage added 18.8 seconds to every read in Chromium, and now 0.7 seconds. ADR-022 D10
+  records it.
 
 ## [0.0.15] - <release date>
 

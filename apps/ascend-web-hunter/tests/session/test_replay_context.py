@@ -1270,3 +1270,184 @@ async def test_a_remembered_replay_that_fails_for_another_reason_is_raised() -> 
     # then
     assert raised.value is closed
     assert second.await_args_list == [call(_keeping(_SITE_ORIGIN))]
+
+
+_OTHER_SITE_CAP = "src.session.replay_context.settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS"
+_OTHER_SITE_ORIGINS = 500
+_LOCAL_STORAGE_KEY = "login-key"
+_LOCAL_STORAGE_VALUE = "login-value"
+
+
+def _local_storage() -> list[dict[str, str]]:
+    return [{"name": _LOCAL_STORAGE_KEY, "value": _LOCAL_STORAGE_VALUE}]
+
+
+def _other_site_origin(number: int) -> dict[str, Any]:
+    return {"origin": f"https://login{number}.example-provider{number}.net", "localStorage": _local_storage()}
+
+
+def _with_other_sites(count: int, *extra: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "cookies": [{"name": "session", "value": "secret-cookie", "domain": "app.example.com", "path": "/"}],
+        "origins": [
+            {"origin": _SITE_ORIGIN, "localStorage": _local_storage()},
+            *extra,
+            *(_other_site_origin(number) for number in range(count)),
+        ],
+    }
+
+
+def _skipped_message(count: int, cap: int) -> str:
+    return (
+        f"[ReplayContext] Replayed the stored session of example.com (profile={_PROFILE}) without the "
+        f"localStorage of {count} origins of other sites, more than the {cap} a replay restores"
+    )
+
+
+async def test_a_replay_restores_the_local_storage_of_every_origin_of_its_own_site(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    state = {
+        "cookies": [],
+        "origins": [
+            {"origin": f"https://s{number}.example.com", "localStorage": _local_storage()}
+            for number in range(_OTHER_SITE_ORIGINS)
+        ],
+    }
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with caplog.at_level(logging.WARNING, logger="src.session.replay_context"), patch(_OTHER_SITE_CAP, 2):
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    restore.assert_awaited_once_with(state)
+    assert caplog.records == []
+
+
+async def test_a_replay_restores_the_local_storage_of_other_sites_up_to_the_cap_in_the_stored_order(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    cap = 3
+    state = _with_other_sites(_OTHER_SITE_ORIGINS)
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger="src.session.replay_context"),
+        patch(_OTHER_SITE_CAP, cap),
+    ):
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    expected = _with_other_sites(cap)
+    restore.assert_awaited_once_with(expected)
+    assert state == _with_other_sites(_OTHER_SITE_ORIGINS)
+    assert [record.getMessage() for record in caplog.records] == [
+        _skipped_message(_OTHER_SITE_ORIGINS - cap, cap)
+    ]
+
+
+async def test_the_warning_of_a_capped_replay_names_no_local_storage_key_or_value(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with caplog.at_level(logging.DEBUG, logger="src.session.replay_context"), patch(_OTHER_SITE_CAP, 1):
+        await restore_replay(restore, _with_other_sites(4), _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    logged = " ".join(f"{record.getMessage()} {record.args}" for record in caplog.records)
+    assert _LOCAL_STORAGE_KEY not in logged
+    assert _LOCAL_STORAGE_VALUE not in logged
+
+
+async def test_an_other_site_origin_past_the_cap_keeps_its_indexed_db_without_its_local_storage() -> None:
+    # given
+    past_the_cap = {
+        "origin": "https://late.example-idp.org",
+        "localStorage": _local_storage(),
+        "indexedDB": _database("idp"),
+    }
+    state = _with_other_sites(1)
+    state["origins"].append(past_the_cap)
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with patch(_OTHER_SITE_CAP, 1):
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    expected = _with_other_sites(1)
+    expected["origins"].append({**past_the_cap, "localStorage": []})
+    restore.assert_awaited_once_with(expected)
+
+
+async def test_an_other_site_origin_without_local_storage_takes_no_place_under_the_cap() -> None:
+    # given
+    indexed_db_only = {
+        "origin": "https://early.example-idp.org",
+        "localStorage": [],
+        "indexedDB": _database("i"),
+    }
+    state = _with_other_sites(2, indexed_db_only)
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with patch(_OTHER_SITE_CAP, 2):
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    restore.assert_awaited_once_with(_with_other_sites(2, indexed_db_only))
+
+
+async def test_every_context_of_a_failed_indexed_db_replay_skips_the_same_other_site_origins(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    cap = 2
+    state = _with_other_sites(5)
+    state["origins"][0]["indexedDB"] = _database("site")
+    made: list[MagicMock] = []
+    restore = _restoring({_SITE_ORIGIN: _DATA_ERROR}, made)
+    capped = _with_other_sites(cap)
+    capped["origins"][0]["indexedDB"] = _database("site")
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger="src.session.replay_context"),
+        patch(_OTHER_SITE_CAP, cap),
+        patch(_FORGET, new=AsyncMock()) as forget,
+    ):
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=_close)
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM, discard=_close)
+
+    # then
+    assert restore.await_args_list == [
+        call(capped),
+        call(without_indexed_db(capped)),
+        call(without_indexed_db(capped)),
+    ]
+    forget.assert_awaited_once_with(_URL, _PROFILE, capped)
+    skipped = [
+        record.getMessage() for record in caplog.records if "origins of other sites" in record.getMessage()
+    ]
+    assert skipped == [_skipped_message(5 - cap, cap)] * 2
+
+
+async def test_a_new_replay_context_restores_other_site_local_storage_only_up_to_the_cap() -> None:
+    # given
+    new_context = AsyncMock(return_value="context")
+
+    # when
+    with patch(_OTHER_SITE_CAP, 1):
+        await new_replay_context(
+            new_context, _URL, _PROFILE, _with_other_sites(3), family=BrowserFamily.FIREFOX, locale="en-US"
+        )
+
+    # then
+    new_context.assert_awaited_once_with(locale="en-US", storage_state=_with_other_sites(1))

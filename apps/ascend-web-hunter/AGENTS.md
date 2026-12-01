@@ -226,6 +226,7 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 - `CAMOUFOX_ENABLED` - Route reads through the 4b-camoufox tier (default: `true`)
 - `TIER_MEMORY_TTL_SECONDS` - TTL in seconds for the per-domain tier memory (default: `86400`)
 - `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` - Most origins whose IndexedDB a Chromium replay restores one at a time after a restore fails on the stored data. A stored session with more such origins replays without IndexedDB for that read and keeps it (default: `8`)
+- `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` - Most origins of other sites, such as the frame of a login provider, whose localStorage a replay restores, in the order the stored session lists them. The localStorage of every origin of the session's own site is always restored. The replay skips the rest and logs one warning with the count, and the stored session keeps every origin (default: `16`)
 - `EXTRACTION_SCHEMA_MAX_BYTES` - Maximum size in bytes of the caller-supplied extraction schema (default: `16384`)
 - `EXTRACTION_LLM_BASE_URL` - Base URL of the OpenAI-compatible endpoint schema extraction calls; empty turns the schema format off (default: empty)
 - `EXTRACTION_LLM_MODEL` - Model name sent to the extraction endpoint (default: empty)

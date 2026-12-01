@@ -369,6 +369,22 @@ After a Chromium restore fails on the stored data, the helper SHALL restore each
 - **WHEN** a restore of a stored state failed in Camoufox
 - **THEN** the next Chromium read of that state restores it whole, and the same holds the other way round
 
+### Requirement: A replay restores the localStorage of few other sites
+
+Every replay SHALL restore the localStorage of each origin of the session's own site, and of origins of other sites only for the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, in stored order. The stored session SHALL keep every origin. One warning SHALL name the site, the profile and the number of origins skipped, and no key or value. Cookies and IndexedDB SHALL be replayed as before.
+
+#### Scenario: A login with 500 frame origins of other sites
+
+- **WHEN** an imported login for `example.com` holds localStorage of 500 origins of other sites and a Chromium tier replays it
+- **THEN** the context holds the localStorage of every `example.com` origin and of the first 16 other origins only
+- **AND** the stored session still holds all 500 origins
+- **AND** one warning names 484 skipped origins
+
+#### Scenario: A login with 500 origins of its own site
+
+- **WHEN** an imported login for `example.com` holds localStorage of 500 `example.com` origins
+- **THEN** a replay restores the localStorage of all 500
+
 ### Requirement: An IndexedDB record nests at most 200 levels
 
 A `key`, `keyEncoded`, `value` or `valueEncoded` SHALL nest at most 200 levels of arrays and objects. The import SHALL refuse a deeper one with `400 validation`, also when the body nests too deep to parse, and SHALL never answer `500`. Every save SHALL leave such a record out instead of failing.

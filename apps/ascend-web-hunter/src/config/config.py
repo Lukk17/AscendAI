@@ -292,6 +292,15 @@ class Settings(ServiceSettings):
             "that read and keeps it"
         ),
     )
+    SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS: int = Field(
+        default=16,
+        ge=1,
+        description=(
+            "Most origins of other sites whose localStorage a replay restores, in the order the stored "
+            "session lists them. The origins of the session's own site are always restored. The stored "
+            "session keeps every origin"
+        ),
+    )
     TIER_MEMORY_TTL_SECONDS: int = Field(
         default=86400,
         ge=60,

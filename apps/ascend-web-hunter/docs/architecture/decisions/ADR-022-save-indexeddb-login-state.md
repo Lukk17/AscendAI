@@ -29,7 +29,9 @@ D15. Amended an eleventh time the same day after the review of commit `51aaa71`:
 the store in D14, and in D15 the host read as written, the refusal of every host with no browser form, the name
 libcurl is sent to, the checked host of the tunnel, and no address check for session status and clear. Amended a
 twelfth time the same day after the review of commit `f1a0d02`: in D15 the REST status passes its address through
-`browser_url`, and a host in brackets is judged as an IPv6 address only.
+`browser_url`, and a host in brackets is judged as an IPv6 address only. Amended a thirteenth time on 2026-12-01
+(owner decision 155): in D10 a replay restores the localStorage of every origin of the session's own site and of the
+first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` origins of other sites only, and keeps the stored session whole.
 
 ## Context
 
@@ -359,6 +361,20 @@ closing when the read is cancelled finishes closing in such a task. Each close t
 a wait that ends or a close that fails with any error logs one warning with the error type, so no task is left behind
 and no exception goes unread.
 
+Every replay restores the localStorage of each origin of the session's own site, judged by `belongs_to_site` against
+the site the record is keyed by, and of the origins of other sites, such as the frame of a login provider, only for the
+first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, in the order the stored session lists them.
+`restore_replay` applies the rule once, before any restore, so every tier and every context of one read replays the
+same origins. An origin of another site past that number loses its localStorage for the replay, and is left out whole
+unless it holds IndexedDB, whose restore is unchanged. The stored session keeps every origin, and one warning names the
+site, the profile and the number of origins skipped, never a key or a value. Cookies are not affected. Measured on
+2026-12-01 with Chromium 148 on the host: one context of 500 origins of other sites that hold only localStorage took
+18.81 seconds before (median of 5 runs, 17.03 to 20.62) and 0.69 seconds after (0.62 to 0.76), and 500 origins of the
+session's own site still take 4.86 seconds, because each origin is one navigation of Playwright's restore page and a
+navigation to another site costs about 38 ms against about 10 ms within one site. A stored session of 500 origins of
+other sites that hold only IndexedDB still takes 19.55 seconds, one navigation per origin, and is not changed by this
+rule. The import still refuses no state for its size, as the accepted requirement says.
+
 ### D11, no number that is not finite
 
 Starlette's `json.loads` accepts `NaN`, `Infinity` and `-Infinity`. Playwright for Python writes such a float as the
@@ -629,10 +645,14 @@ all seven checks of that time to the library guard, and its tests for status and
 - A key path array whose parts reach one array is accepted, as both browsers restore it.
 - A request to a host with a trailing dot carries no stored cookie, as in both browsers.
 - A metric label of a host under a private suffix, or of a host in capitals, differs from the label of an earlier
-  release. - A state with many origins costs about 8.5 ms per origin for every context Chromium makes from it, 4.25
-  seconds for 500 origins that hold only localStorage, measured. The import does not refuse it for its size. - A store
-  whose layout is long and whose records hold few values can spend its key budget and lose its later records, at the
-  import and at every save.
+  release.
+- A state with many origins costs one navigation per origin for every context Chromium makes from it, about 10 ms for
+  an origin of the session's own site and about 38 ms for an origin of another site, measured. 500 origins of the own
+  site cost 4.86 seconds on every replay, and the import does not refuse them for their size. Origins of other sites
+  beyond `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` lose their localStorage on replay, so a login kept there is not
+  restored, while their IndexedDB still costs one navigation each.
+- A store whose layout is long and whose records hold few values can spend its key budget and lose its later records,
+  at the import and at every save.
 
 ## Alternatives considered
 

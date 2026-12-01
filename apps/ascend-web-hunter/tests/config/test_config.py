@@ -1530,3 +1530,23 @@ def test_the_public_endpoint_description_names_ocr_results_and_download_links() 
     # then
     assert "ascend-ocr" in description
     assert "download links" in description
+
+
+def test_session_replay_max_other_site_origins_defaults_to_sixteen(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.delenv("SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS", raising=False)
+
+    # when
+    loaded = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert loaded.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS == 16
+
+
+def test_session_replay_max_other_site_origins_rejects_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.setenv("SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS", "0")
+
+    # when / then
+    with pytest.raises(ValidationError, match="SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS"):
+        Settings(_env_file=None)  # type: ignore[call-arg]

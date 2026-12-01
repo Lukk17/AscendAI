@@ -14,7 +14,10 @@ restored, and replays it with the IndexedDB of those origins only, or without In
 or that replay fails, until a new save changes it or FAILED_RESTORE_MEMORY_SECONDS pass. Each copy keeps
 its own memory, so a stored state costs each copy at most one round of restores in that time. Each origin
 restored alone carries only its own state beside the cookies. A context a cancelled read leaves behind is
-closed in the background, and each wait there ends after BACKGROUND_CLOSE_SECONDS.
+closed in the background, and each wait there ends after BACKGROUND_CLOSE_SECONDS. Every replay restores
+the localStorage of each origin of the session's own site, and of the first
+SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS origins of other sites in stored order only, and keeps the stored
+state whole.
 """
 
 import asyncio
@@ -33,7 +36,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
-from src.reader.cloudflare.cookie_manager import CookieManager, cookie_manager
+from src.reader.cloudflare.cookie_manager import CookieManager, belongs_to_site, cookie_manager
 from src.session.indexed_db_shape import holds_an_uncreatable_layout
 
 logger = logging.getLogger(__name__)
@@ -125,6 +128,32 @@ def _alone(storage_state: Mapping[str, Any], origin: object) -> dict[str, Any]:
         **storage_state,
         "origins": [entry for entry in storage_state.get("origins", []) if entry.get("origin") == origin],
     }
+
+
+def _with_other_sites_capped(storage_state: dict[str, Any], site: str) -> tuple[dict[str, Any], int]:
+    """*storage_state* with the localStorage of the origins of other sites than *site* past the first
+    SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS left out, and how many origins lost it.
+
+    An origin left with no IndexedDB is left out whole. *storage_state* is unchanged, and returned as it
+    is when no origin lost its localStorage.
+    """
+    origins: list[dict[str, Any]] = []
+    restored_other_sites = 0
+    skipped = 0
+    for origin in storage_state.get("origins", []):
+        if not origin.get("localStorage") or belongs_to_site(str(origin.get("origin", "")), site):
+            origins.append(origin)
+        elif restored_other_sites < settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS:
+            restored_other_sites += 1
+            origins.append(origin)
+        else:
+            skipped += 1
+            if origin.get("indexedDB"):
+                origins.append({**origin, "localStorage": []})
+    if not skipped:
+        return storage_state, 0
+
+    return {**storage_state, "origins": origins}, skipped
 
 
 def _record_of(url: str, profile: str | None, family: BrowserFamily) -> tuple[str, str, BrowserFamily]:
@@ -285,13 +314,24 @@ async def restore_replay[ResultT](
     the stored session of *url* and *profile* loses the IndexedDB of each origin that fails alone on its
     data, see the module docstring. A state whose IndexedDB failed before in a *family* browser is replayed
     at once with the IndexedDB of the origins that restored then, or without IndexedDB. A result made after
-    the read is cancelled is handed to *discard* too.
+    the read is cancelled is handed to *discard* too. The localStorage of origins of other sites than that
+    of *url* is restored for the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS of them only.
 
     Raises:
         PlaywrightError: when the restore fails for another reason, or fails again without IndexedDB.
     """
     record = _record_of(url, profile, family)
     digest = _digest(storage_state)
+    storage_state, skipped = _with_other_sites_capped(storage_state, record[0])
+    if skipped:
+        logger.warning(
+            "[ReplayContext] Replayed the stored session of %s (profile=%s) without the localStorage of %d "
+            "origins of other sites, more than the %d a replay restores",
+            record[0],
+            record[1],
+            skipped,
+            settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS,
+        )
     remembered = failed_restores.holds(record, digest) if _origins_with_indexed_db(storage_state) else None
     if remembered is not None:
         return await _restored_as_remembered(restore, storage_state, record, digest, remembered, discard)
