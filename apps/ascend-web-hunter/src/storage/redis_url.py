@@ -1,6 +1,6 @@
 import redis.asyncio as redis
 
-from src.storage.redis_scheme import require_readable_redis_url
+from src.storage.readable_redis_url import require_readable_redis_url
 
 
 def redis_from_url(url: str) -> redis.Redis:

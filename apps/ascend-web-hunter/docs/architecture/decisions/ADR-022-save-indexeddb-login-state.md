@@ -562,8 +562,8 @@ twenty-first amendment the settings also refuse, when they load and so before `s
 message that names no part of the value. Since the twenty-third amendment that message is `REDIS_URL is not a redis://
 or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`, because the rule refuses
 more than a wrong scheme. Since the twenty-second amendment that rule, `require_readable_redis_url` (named
-`require_redis_scheme` before the twenty-third amendment) in `src/storage/redis_scheme.py`, refuses a value that does
-not start with the literal `redis://` or `rediss://`, so an uppercase scheme or a leading space is refused when the
+`require_redis_scheme` before the twenty-third amendment) in `src/storage/readable_redis_url.py`, refuses a value that
+does not start with the literal `redis://` or `rediss://`, so an uppercase scheme or a leading space is refused when the
 settings load and not first by the rate limiter, and a value that redis-py's `parse_url` or Python's URL parser
 refuses, such as a password with an unencoded `/` whose first part the parser reads as the port. Since the
 twenty-third amendment it also refuses a value with an `@` in the path, the query or the fragment as `urlsplit` reads

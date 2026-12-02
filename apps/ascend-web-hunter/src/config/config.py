@@ -9,7 +9,7 @@ from pydantic import Field, field_validator, model_validator
 from src.config.display import check_display_pair, parse_display_size
 from src.download.families import DOWNLOAD_MODULE, FILE_FAMILIES
 from src.session.profile_pattern import PROFILE_PATTERN, is_valid_profile
-from src.storage.redis_scheme import require_readable_redis_url
+from src.storage.readable_redis_url import require_readable_redis_url
 
 DOWNLOAD_TEMP_FOLDER: Final[str] = "ascend-web-hunter-downloads"
 
