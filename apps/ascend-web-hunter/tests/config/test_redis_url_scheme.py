@@ -1,5 +1,6 @@
-"""A REDIS_URL whose scheme is not redis or rediss refuses the settings before the rate limiter or any Redis
-client is built, and neither the refusal, a log line nor the startup output shows any part of the address."""
+"""A REDIS_URL that is not a redis:// or rediss:// URL redis-py can read refuses the settings before the rate
+limiter or any Redis client is built, and neither the refusal, a log line nor the startup output shows any
+part of the address."""
 
 import logging
 import os
@@ -15,7 +16,21 @@ from src.config.config import Settings
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PASSWORD = "s3cret"
 _SOCKET_URL = f"unix:///run/redis.sock?password={_PASSWORD}"
-_SCHEME_REFUSAL = "REDIS_URL must use the scheme redis or rediss"
+_REFUSAL = (
+    "REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, "
+    "percent-encode reserved characters in the password"
+)
+_AT_AFTER_THE_NETWORK_LOCATION = (
+    "redis://:123/abc@redis:6379/0",
+    "redis://:/abc@host:6379/0",
+    "redis://us/er:pw@host",
+)
+_AT_AFTER_THE_NETWORK_LOCATION_IDS = (
+    "slash-in-the-password-read-as-port",
+    "password-starts-with-a-slash",
+    "slash-in-the-user-name",
+)
+_CREDENTIAL_FRAGMENTS = (":123", "123/", "/abc", "abc@", "us/er", ":pw")
 _INTERPRETER_VARIABLES = ("PATH", "SYSTEMROOT")
 
 
@@ -62,7 +77,7 @@ def _run_python(
         "unencoded-slash-in-the-password",
     ],
 )
-def test_a_redis_url_without_the_redis_or_rediss_scheme_refuses_the_settings_without_showing_it(
+def test_a_redis_url_redis_py_cannot_read_refuses_the_settings_without_showing_it(
     redis_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     # given
@@ -74,15 +89,39 @@ def test_a_redis_url_without_the_redis_or_rediss_scheme_refuses_the_settings_wit
 
     # then
     assert "REDIS_URL" in str(refused.value)
-    assert _SCHEME_REFUSAL in str(refused.value)
+    assert _REFUSAL in str(refused.value)
     assert _PASSWORD[:3] not in str(refused.value)
     assert _PASSWORD[:3] not in caplog.text
 
 
+@pytest.mark.parametrize("redis_url", _AT_AFTER_THE_NETWORK_LOCATION, ids=_AT_AFTER_THE_NETWORK_LOCATION_IDS)
+def test_a_redis_url_with_an_at_sign_after_the_network_location_refuses_the_settings_without_showing_it(
+    redis_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    monkeypatch.setenv("REDIS_URL", redis_url)
+
+    # when
+    with caplog.at_level(logging.DEBUG), pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused.value)
+    for fragment in _CREDENTIAL_FRAGMENTS:
+        assert fragment not in str(refused.value)
+        assert fragment not in caplog.text
+
+
 @pytest.mark.parametrize(
     "redis_url",
-    [f"redis://:{_PASSWORD}@redis.internal:6379/0", f"rediss://:{_PASSWORD}@redis.internal:6380/0", ""],
-    ids=["redis", "rediss", "empty-keeps-sessions-in-memory"],
+    [
+        f"redis://:{_PASSWORD}@redis.internal:6379/0",
+        f"rediss://:{_PASSWORD}@redis.internal:6380/0",
+        "redis://:pw@host:6379/0",
+        "rediss://user:pw@host:6380",
+        "",
+    ],
+    ids=["redis", "rediss", "redis-password", "rediss-user-and-password", "empty-keeps-sessions-in-memory"],
 )
 def test_a_redis_or_rediss_url_and_an_empty_one_are_accepted(
     redis_url: str, monkeypatch: pytest.MonkeyPatch
@@ -103,7 +142,7 @@ def test_the_startup_check_refuses_a_unix_socket_url_without_showing_it(tmp_path
 
     # then
     assert answer.returncode == 1
-    assert f"REDIS_URL: Value error, {_SCHEME_REFUSAL}" in answer.stderr
+    assert f"REDIS_URL: Value error, {_REFUSAL}" in answer.stderr
     assert _PASSWORD not in answer.stderr
     assert _PASSWORD not in answer.stdout
 
@@ -115,7 +154,7 @@ def test_the_service_refuses_a_unix_socket_url_before_building_the_rate_limiter(
     # then
     assert answer.returncode == 1
     assert "pydantic_core._pydantic_core.ValidationError" in answer.stderr
-    assert _SCHEME_REFUSAL in answer.stderr
+    assert _REFUSAL in answer.stderr
     assert "unknown storage scheme" not in answer.stderr
     assert _PASSWORD not in answer.stderr
     assert _PASSWORD not in answer.stdout
@@ -135,6 +174,26 @@ def test_the_service_refuses_a_url_redis_py_cannot_read_at_settings_load_without
     # then
     assert answer.returncode == 1
     assert "pydantic_core._pydantic_core.ValidationError" in answer.stderr
-    assert f"Value error, {_SCHEME_REFUSAL}" in answer.stderr
+    assert f"Value error, {_REFUSAL}" in answer.stderr
     assert "pa55" not in answer.stderr
     assert "pa55" not in answer.stdout
+
+
+def test_the_service_refuses_an_at_sign_after_the_network_location_before_building_the_rate_limiter(
+    tmp_path: Path,
+) -> None:
+    # when
+    answer = _run_python(
+        PROJECT_ROOT,
+        "-c",
+        "import src.main",
+        HOME=str(tmp_path),
+        REDIS_URL=_AT_AFTER_THE_NETWORK_LOCATION[0],
+    )
+
+    # then
+    assert answer.returncode == 1
+    assert f"Value error, {_REFUSAL}" in answer.stderr
+    for fragment in _CREDENTIAL_FRAGMENTS:
+        assert fragment not in answer.stderr
+        assert fragment not in answer.stdout

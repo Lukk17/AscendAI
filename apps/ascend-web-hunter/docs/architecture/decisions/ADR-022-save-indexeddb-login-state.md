@@ -74,6 +74,10 @@ Amended a twenty-second time on 2026-12-02 after the security review of commit `
 `redis_from_url` refuse a `REDIS_URL` that does not start with `redis://` or `rediss://` or that redis-py cannot read,
 such as an uppercase scheme or a password with an unencoded `/`, the startup banner shows only the scheme, host and port
 of `REDIS_URL`, and the promise covers the password and the user name of `REDIS_URL`, not its host.
+Amended a twenty-third time on 2026-12-02 after the review of commit `7b82e82`: in D10 the rule also refuses a
+`REDIS_URL` with an `@` after the host, such as `redis://:123/abc@redis:6379/0`, its one fixed message names both
+causes, the rule is `require_readable_redis_url`, and the startup banner shows an empty `REDIS_URL` as not configured,
+with sessions kept in memory.
 
 ## Context
 
@@ -554,20 +558,28 @@ because `REDIS_URL` is empty. Since the twentieth amendment a `REDIS_URL` that i
 startup with `RuntimeError("REDIS_URL is not a Redis URL: <type>")`, raised without its cause, so a typing error in the
 address never moves sessions to memory and no log line or error shows its password or its user name. Since the
 twenty-first amendment the settings also refuse, when they load and so before `src/api/rest/download_endpoints.py` and
-`src/main.py` hand `REDIS_URL` to the rate limiter, a `REDIS_URL` that is set and that the rule refuses, with the fixed
-message `REDIS_URL must use the scheme redis or rediss`. Since the twenty-second amendment that rule,
-`require_redis_scheme` in `src/storage/redis_scheme.py`, refuses a value that does not start with the literal
-`redis://` or `rediss://`, so an uppercase scheme or a leading space is refused when the settings load and not first by
-the rate limiter, and a value that redis-py's `parse_url` or Python's URL parser refuses, such as a password with an
-unencoded `/` whose first part the parser reads as the port. The `limits` package behind the rate limiter reads the raw
+`src/main.py` hand `REDIS_URL` to the rate limiter, a `REDIS_URL` that is set and that the rule refuses, with one fixed
+message that names no part of the value. Since the twenty-third amendment that message is `REDIS_URL is not a redis://
+or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`, because the rule refuses
+more than a wrong scheme. Since the twenty-second amendment that rule, `require_readable_redis_url` (named
+`require_redis_scheme` before the twenty-third amendment) in `src/storage/redis_scheme.py`, refuses a value that does
+not start with the literal `redis://` or `rediss://`, so an uppercase scheme or a leading space is refused when the
+settings load and not first by the rate limiter, and a value that redis-py's `parse_url` or Python's URL parser
+refuses, such as a password with an unencoded `/` whose first part the parser reads as the port. Since the
+twenty-third amendment it also refuses a value with an `@` in the path, the query or the fragment as `urlsplit` reads
+them, such as `redis://:123/abc@redis:6379/0`, `redis://:/abc@host:6379/0` or `redis://us/er:pw@host`. redis-py reads
+the first as the host `localhost` and the port 123, so a redis-py connection error would carry `123`, the first part of
+the password. A real Redis URL never holds an `@` there. The `limits` package behind the rate limiter reads the raw
 value with redis-py: it names the whole address when it refuses a scheme, such as `unix://` with a `password` query
 that redis-py accepts, and redis-py names the part of the password it read as the port. Pydantic shows no input of a
 refused setting, and `redis_from_url` calls the same rule, as `REDIS_URL is not a Redis URL: ValueError`. An empty
-`REDIS_URL` stays accepted. A password with `/` or another reserved character must be percent-encoded. The startup
-banner shows only the scheme, host and port of `REDIS_URL`, read with `url_origin` of `ascend-python-common`, and shows
-the unreadable address text without a probe when that gives nothing, because a password with an unencoded `/` that
-redis-py still reads, such as `redis://:123/abc@redis:6379/0`, leaves the rest of the password in what the URL parser
-takes for the path. The promise covers the password and the user name of `REDIS_URL`, not its host: the banner shows
+`REDIS_URL` stays accepted and keeps sessions in memory, and the startup banner shows it as `sessions kept in memory
+[Not configured]`, without a probe, as it shows a document route that is off. A password with `/` or another reserved
+character must be percent-encoded. The startup banner shows only the scheme, host and port of a `REDIS_URL` that is
+set, read with `url_origin` of `ascend-python-common`, and shows the unreadable address text without a probe when that
+gives nothing, because a password with an unencoded `/`, such as `redis://:123/abc@redis:6379/0`, leaves the rest of
+the password in what the URL parser takes for the path. The settings already refuse such a value, so this is a second
+guard. The promise covers the password and the user name of `REDIS_URL`, not its host: the banner shows
 the host and port by design, and a redis-py connection error carries them.
 Every other Redis client of the service, the crawl jobs, the downloads, the crawl worker, the extraction recipes and the
 readiness probe, is made through the same `redis_from_url` in `src/storage/redis_url.py`. With a Redis client, a Redis call that fails during a read
@@ -914,8 +926,9 @@ all seven checks of that time to the library guard, and its tests for status and
 - A `REDIS_URL` that is set but is no Redis URL, or whose scheme is not `redis` or `rediss`, stops the service at
   startup. A Redis reached through a Unix socket (`unix://`) is not supported. A `REDIS_URL` that does not start with
   the lowercase `redis://` or `rediss://`, or whose password holds an unencoded `/` or another reserved character that
-  redis-py cannot read, stops it too, so such a password must be percent-encoded. The startup banner shows the host and
-  port of Redis, never its password or user name.
+  redis-py cannot read or that leaves an `@` after the host, stops it too, so such a password must be percent-encoded.
+  The startup banner shows the host and port of Redis, never its password or user name, and an empty `REDIS_URL` as not
+  configured, with sessions kept in memory.
 
 ## Alternatives considered
 

@@ -162,7 +162,33 @@ def test_a_url_without_the_redis_or_rediss_scheme_is_refused_by_its_type_name_on
 
 
 @pytest.mark.parametrize(
-    "redis_url", ["redis://:pa55word@redis.internal:6379/0", "rediss://:pa55word@redis.internal:6380/0"]
+    "redis_url",
+    ["redis://:123/abc@redis:6379/0", "redis://:/abc@host:6379/0", "redis://us/er:pw@host"],
+    ids=["slash-in-the-password-read-as-port", "password-starts-with-a-slash", "slash-in-the-user-name"],
+)
+def test_a_url_with_an_at_sign_after_the_network_location_is_refused_by_its_type_name_only(
+    redis_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # when
+    with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as raised:
+        redis_from_url(redis_url)
+
+    # then
+    assert str(raised.value) == _REFUSAL
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__ is True
+    for fragment in (":123", "123/", "/abc", "abc@", "us/er", ":pw"):
+        assert fragment not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "redis_url",
+    [
+        "redis://:pa55word@redis.internal:6379/0",
+        "rediss://:pa55word@redis.internal:6380/0",
+        "redis://:pw@host:6379/0",
+        "rediss://user:pw@host:6380",
+    ],
 )
 def test_a_redis_or_rediss_url_makes_a_client(redis_url: str) -> None:
     # when

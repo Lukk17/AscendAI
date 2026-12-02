@@ -47,6 +47,7 @@ _ROUTE_OFF = "route off"
 _PROCESS_DISPLAY = "the display of the service process"
 _NO_PROCESS_DISPLAY = "no DISPLAY"
 _AUTOMATIC_BROWSER_DISPLAY_LABEL = "Automatic browser display"
+_SESSIONS_IN_MEMORY = "sessions kept in memory"
 
 
 def _probe_url_sync(label: str, url: str) -> BannerCheck:
@@ -92,6 +93,8 @@ def _redis_origin() -> str:
 
 
 def _redis_check_sync() -> BannerCheck:
+    if not settings.REDIS_URL:
+        return BannerCheck(label="Redis", target=_SESSIONS_IN_MEMORY, status=NOT_CONFIGURED)
     target = _redis_origin()
     if not target:
         return BannerCheck(label="Redis", target=UNREADABLE_ADDRESS, status=FAILED)

@@ -479,7 +479,7 @@ after the last of them. The later three add their own lines.
 - No log line of a NoVNC window, the browser pool or the browser guard shows the text of a browser error, which can
   repeat the address with its query. The failed first navigation of a window logs its address without the query.
 - A `REDIS_URL` whose scheme is not `redis` or `rediss`, such as `unix:///run/redis.sock?password=...`, or that
-  Python's URL parser refuses, stops the service when the settings load with `REDIS_URL must use the scheme redis or rediss`. Before,
+  Python's URL parser refuses, stops the service when the settings load with a fixed message that names no part of it. Before,
   the rate limiter refused the scheme with an error that showed the whole address with its password. `redis_from_url`
   refuses the same schemes. A Redis reached through a Unix socket is not supported. ADR-022 D10 records it.
 - A `REDIS_URL` that does not start with the lowercase `redis://` or `rediss://`, such as `REDIS://redis:6379/0` or
@@ -491,6 +491,14 @@ after the last of them. The later three add their own lines.
   redis-py still reads, such as `redis://:123/abc@redis:6379/0`, showed its rest in the banner line. The promise
   covers the password and the user name of `REDIS_URL`: the banner shows its host and port by design. ADR-022 D10
   records it.
+- A `REDIS_URL` with an `@` after the host, such as `redis://:123/abc@redis:6379/0` with an unencoded `/` in the
+  password, stops the service when the settings load and is refused by every Redis client. Before, redis-py read it
+  as `localhost` port 123, so a connection error could show `123`, the first part of the password. The refusal now
+  reads `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in
+  the password`, for a wrong scheme and an unreadable value alike. Before, it read `REDIS_URL must use the scheme
+  redis or rediss` for a value whose scheme was right. An empty `REDIS_URL`, which keeps sessions in memory, shows in
+  the startup banner as `sessions kept in memory [Not configured]`. Before, it showed `<unreadable address> [FAILED]`,
+  which read as an error. ADR-022 D10 records it.
 
 ## [0.0.15] - <release date>
 

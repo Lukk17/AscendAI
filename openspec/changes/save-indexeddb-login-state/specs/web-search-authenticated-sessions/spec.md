@@ -618,30 +618,36 @@ A NoVNC save that replaces the login SHALL also keep no cookie, localStorage ite
 
 ### Requirement: A REDIS_URL that is no Redis URL stops the service
 
-When `REDIS_URL` is set and does not start with `redis://` or `rediss://`, or redis-py cannot read it, the settings SHALL refuse it as they load, before the rate limiter is built, with a fixed message, and a Redis client made from it SHALL name only the type of the failure. The service SHALL NOT keep sessions in memory. No log line, banner line or error SHALL show the password or the user name of `REDIS_URL`. The banner SHALL show only its scheme, host and port.
+When `REDIS_URL` is set and does not start with `redis://` or `rediss://`, redis-py cannot read it, or it holds an `@` after the host, the settings SHALL refuse it as they load, before the rate limiter is built, with a fixed message, and a Redis client from it SHALL name only the failure type. Sessions SHALL NOT fall back to memory. No log, banner line or error SHALL show its password or user name. The banner SHALL show only its scheme, host and port, or not configured when it is empty.
 
 #### Scenario: A password with a slash
 
 - **WHEN** `REDIS_URL` is `redis://:pa55/word@redis.internal:6379/0`
-- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL must use the scheme redis or rediss`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
 - **AND** no log line and no error holds `pa55`
 
 #### Scenario: An uppercase scheme
 
 - **WHEN** `REDIS_URL` is `REDIS://:pa55word@redis.internal:6379/0`
-- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL must use the scheme redis or rediss`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
 - **AND** no log line and no error holds `pa55`
 
-#### Scenario: A password with a slash that redis-py reads
+#### Scenario: An at sign in the path
 
-- **WHEN** `REDIS_URL` is `redis://:123/abc@redis:6379/0`
-- **THEN** the Redis line of the startup banner shows the unreadable address text
-- **AND** no banner line and no log line holds `abc`
+- **WHEN** `REDIS_URL` is `redis://:123/abc@redis:6379/0`, which redis-py reads as `localhost` port 123
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+- **AND** no log line and no error holds `123` or `abc`
+
+#### Scenario: An empty REDIS_URL
+
+- **WHEN** `REDIS_URL` is empty
+- **THEN** the service keeps sessions in memory
+- **AND** the Redis line of the startup banner reads `sessions kept in memory [Not configured]`, with no probe and no `FAILED`
 
 #### Scenario: A Unix socket address with a password
 
 - **WHEN** `REDIS_URL` is `unix:///run/redis.sock?password=s3cret`
-- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL must use the scheme redis or rediss`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
 - **AND** no log line and no error holds `s3cret`
 
 ### Requirement: A stored session text that is no JSON object reads as no session
