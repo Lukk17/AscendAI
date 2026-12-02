@@ -20,12 +20,13 @@ IndexedDB only the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS, whole, those hol
 or a localStorage key of login state first, see `replay_origins`. Everything above works on that replayed
 state. Leaving an origin out changes no stored state. The save of a NoVNC window that does not replace the
 login, such as a solved CAPTCHA, keeps at most SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS of the origins its
-replay left out while the stored login is still the one it replayed and the window still holds each
-own-site login entry of it unchanged, and keeps a stored login that changed since the window opened. A save
-of a new login keeps none of them, no cookie, localStorage item or IndexedDB record of another site whose
-identity the replay gave, and none of the site itself the replay gave unchanged, see `WindowReplay`. The
-digest of a replayed state is computed off the event loop, and only for a state that holds IndexedDB or once
-a restore failed.
+replay left out while the stored login is still valid and the one it replayed and the window still holds
+each own-site login entry of it unchanged, and writes only its WAF entry once the stored login changed since
+the window opened. A removal of stored IndexedDB by the window's own replay moves the basis the window
+compares against, see `ReplayBasis`. A save of a new login keeps none of them, no cookie, localStorage item
+or IndexedDB record of another site whose identity the replay gave, and none of the site itself the replay
+gave unchanged, see `WindowReplay`. The digest of a replayed state is computed off the event loop, and only
+for a state that holds IndexedDB or once a restore failed.
 """
 
 import asyncio
@@ -174,6 +175,15 @@ def replayed_storage_state(storage_state: dict[str, Any], url: str, profile: str
     return replayed
 
 
+@dataclass(slots=True)
+class ReplayBasis:
+    """The `storage_state_digest` of the stored auth state a replay read whatever its validity, None without
+    one. A removal of the IndexedDB the replay could not restore that replaced that state moves it to the
+    digest of the state it wrote."""
+
+    digest: str | None
+
+
 def _record_of(url: str, profile: str | None, family: BrowserFamily) -> tuple[str, str, BrowserFamily]:
     return CookieManager.registrable_domain(url), profile or settings.SESSION_DEFAULT_PROFILE, family
 
@@ -318,6 +328,7 @@ async def restore_replay[ResultT](
     *,
     family: BrowserFamily,
     discard: Callable[[ResultT], Awaitable[object]] | None = None,
+    basis: ReplayBasis | None = None,
 ) -> ResultT:
     """Restore *storage_state* through *restore*, then without the IndexedDB Playwright cannot restore.
 
@@ -328,7 +339,7 @@ async def restore_replay[ResultT](
     at once with the IndexedDB of the origins that restored then, or without IndexedDB. A result made after
     the read is cancelled is handed to *discard* too. Everything works on `replayed_storage_state` of
     *storage_state*, the digest of the remembered failures included, so a state already replayed passes
-    unchanged and logs nothing.
+    unchanged and logs nothing. A removal of the stored IndexedDB moves *basis*, see `ReplayBasis`.
 
     Raises:
         PlaywrightError: when the restore fails for another reason, or fails again without IndexedDB.
@@ -370,9 +381,14 @@ async def restore_replay[ResultT](
             record[0],
             type(failure).__name__,
         )
-        await cookie_manager.forget_unrestorable_indexed_db(
-            url, profile, _keeping_indexed_db_of(storage_state, on_the_data)
+        rebased = await cookie_manager.forget_unrestorable_indexed_db(
+            url,
+            profile,
+            _keeping_indexed_db_of(storage_state, on_the_data),
+            basis=None if basis is None else basis.digest,
         )
+        if basis is not None and rebased is not None:
+            basis.digest = rebased
     elif fails_on_the_data and above_the_cap:
         logger.warning(
             "[ReplayContext] Replayed the stored session of %s without its IndexedDB for this read only "
@@ -445,12 +461,13 @@ async def new_replay_context[ContextT: _Closable](
     storage_state: dict[str, Any] | None,
     *,
     family: BrowserFamily,
+    basis: ReplayBasis | None = None,
     **options: Any,
 ) -> ContextT:
     """A context from *new_context* with *options* and the stored *storage_state* of *url* and *profile*,
     in a *family* browser.
 
-    See `restore_replay`.
+    See `restore_replay`, which moves *basis*.
 
     Raises:
         PlaywrightError: when the context cannot be made, see `restore_replay`.
@@ -465,4 +482,5 @@ async def new_replay_context[ContextT: _Closable](
         profile,
         family=family,
         discard=_close,
+        basis=basis,
     )

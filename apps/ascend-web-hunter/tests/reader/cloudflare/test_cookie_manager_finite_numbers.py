@@ -5,9 +5,11 @@ import logging
 from typing import Any
 from unittest.mock import AsyncMock
 
+import fakeredis
+import fakeredis.aioredis
 import pytest
 
-from src.reader.cloudflare.cookie_manager import CookieManager
+from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, CookieManager
 
 _DOMAIN = "example.com"
 _PROFILE = "default"
@@ -82,3 +84,27 @@ async def test_a_record_in_redis_holding_a_number_that_is_not_finite_is_not_repl
     assert record is None
     assert f"holds the number {constant}" in caplog.text
     assert "secret" not in caplog.text
+
+
+async def test_a_save_replaces_a_record_in_redis_holding_a_number_that_is_not_finite() -> None:
+    # given
+    server = fakeredis.FakeServer()
+    manager = _fresh(None)
+    manager.redis_client = fakeredis.aioredis.FakeRedis(server=server, decode_responses=True)
+    direct = fakeredis.FakeRedis(server=server, decode_responses=True)
+    key = f"session:{_DOMAIN}:{_PROFILE}"
+    direct.set(key, json.dumps(_record(float("nan"))))
+    capture = {
+        "cookies": [{"name": "session", "value": "new", "domain": _DOMAIN, "path": "/"}],
+        "origins": [],
+    }
+
+    # when
+    await manager.save_storage_state(
+        f"https://{_DOMAIN}/", capture, "ua", None, PRODUCED_BY_IMPORT, replaces_login=True
+    )
+
+    # then
+    raw = direct.get(key)
+    assert isinstance(raw, str)
+    assert json.loads(raw)["auth"]["storage_state"] == capture

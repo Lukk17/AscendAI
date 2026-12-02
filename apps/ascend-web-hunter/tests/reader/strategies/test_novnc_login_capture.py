@@ -2,6 +2,7 @@
 succeeded, under the right site and profile, and a later read replays it."""
 
 import asyncio
+import copy
 import logging
 import threading
 import time
@@ -12,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.config.config import settings
-from src.reader.browser_guard import BrowserFamily
+from src.reader.browser_guard import BrowserFamily, install_browser_guard
 from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_IMPORT,
     PRODUCED_BY_LOGIN_SEED,
@@ -99,6 +100,8 @@ class _ScriptedBrowser:
     steps: list[_Step]
     index: int = 0
     polled: _Step | None = None
+    navigated: bool = False
+    at_open: dict[str, Any] | None = None
     probed_selectors: list[str] = field(default_factory=list)
     page: MagicMock = field(default_factory=MagicMock)
     context: MagicMock = field(default_factory=MagicMock)
@@ -106,7 +109,7 @@ class _ScriptedBrowser:
 
     def __post_init__(self) -> None:
         self.page.url = self.steps[0].url
-        self.page.goto = AsyncMock(return_value=None)
+        self.page.goto = AsyncMock(side_effect=self._goto)
         self.page.evaluate = AsyncMock(return_value="UA/scripted")
         self.page.is_closed = MagicMock(return_value=False)
         self.page.content = AsyncMock(side_effect=self._content)
@@ -134,7 +137,14 @@ class _ScriptedBrowser:
 
         return list(step.cookies)
 
+    async def _goto(self, *_args: Any, **_kwargs: Any) -> None:
+        self.navigated = True
+
     async def _storage_state(self, *, indexed_db: bool = False) -> dict[str, Any]:
+        if not self.navigated:
+            restored = self.at_open or self.browser.new_context.call_args.kwargs.get("storage_state")
+
+            return copy.deepcopy(restored or {"cookies": [], "origins": []})
         step = self.polled or self._current()
 
         return {"cookies": list(step.cookies), "origins": list(step.origins)}
@@ -1516,6 +1526,82 @@ async def test_a_new_login_window_saves_no_other_site_cookie_it_kept_as_the_old_
     assert [(cookie["name"], cookie["value"]) for cookie in stored["cookies"]] == [("session", "NEW")]
 
 
+async def test_a_new_login_window_drops_an_imported_item_its_browser_holds_in_another_form() -> None:
+    # given
+    url = "https://www.shop-site.com/"
+    await cookie_manager.save_storage_state(
+        url,
+        {
+            "cookies": [_cookie("session", "OLD")],
+            "origins": [_local_storage("https://App.shop-site.com:443", "theme", "old-account")],
+        },
+        "UA/stored",
+        "work",
+        PRODUCED_BY_IMPORT,
+        replaces_login=True,
+    )
+    as_restored = _local_storage("https://App.shop-site.com:443", "theme", "old-account")
+    as_navigated = _local_storage("https://app.shop-site.com", "theme", "old-account")
+    scripted = _ScriptedBrowser(
+        [
+            _Step(url, _LOGIN_FORM, [_cookie("session", "OLD")], [as_restored]),
+            _Step(
+                "https://www.shop-site.com/inventory.html",
+                _ARTICLE,
+                [_cookie("session", "NEW")],
+                [as_navigated, as_restored],
+            ),
+        ]
+    )
+
+    # when
+    await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=2.0)
+
+    # then
+    assert await _stored_cookies(url, "work") == {"session": "NEW"}
+    assert await _stored_origins(url, "work") == []
+
+
+def _generated_key_origin(*records: dict[str, Any]) -> dict[str, Any]:
+    store = {"name": "events", "autoIncrement": True, "records": list(records), "indexes": []}
+
+    return {
+        "origin": "https://www.shop-site.com",
+        "localStorage": [],
+        "indexedDB": [{"name": "app", "version": 1, "stores": [store]}],
+    }
+
+
+async def test_a_new_login_window_drops_an_imported_record_its_browser_holds_in_another_form() -> None:
+    # given
+    url = "https://www.shop-site.com/"
+    await cookie_manager.save_storage_state(
+        url,
+        {
+            "cookies": [_cookie("session", "OLD")],
+            "origins": [_generated_key_origin({"value": "old-account"})],
+        },
+        "UA/stored",
+        "work",
+        PRODUCED_BY_IMPORT,
+        replaces_login=True,
+    )
+    held = _generated_key_origin({"key": 1, "value": "old-account"})
+    scripted = _ScriptedBrowser(
+        [
+            _Step(url, _LOGIN_FORM, [_cookie("session", "OLD")], [held]),
+            _Step("https://www.shop-site.com/inventory.html", _ARTICLE, [_cookie("session", "NEW")], [held]),
+        ],
+        at_open={"cookies": [_cookie("session", "OLD")], "origins": [held]},
+    )
+
+    # when
+    await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=2.0)
+
+    # then
+    assert await _stored_origins(url, "work") == []
+
+
 async def test_a_window_builds_the_record_of_its_replay_off_the_event_loop() -> None:
     # given
     url = "https://www.shop-site.com/"
@@ -1535,3 +1621,37 @@ async def test_a_window_builds_the_record_of_its_replay_off_the_event_loop() -> 
     # then
     assert threads
     assert threading.get_ident() not in threads
+
+
+async def test_a_window_reads_what_it_holds_after_its_guard_and_before_its_first_navigation() -> None:
+    # given
+    url = "https://www.shop-site.com/"
+    await _store_login(url, "work")
+    scripted = _ScriptedBrowser([_Step(url, _ARTICLE, [])])
+    calls: list[str] = []
+    real_guard = install_browser_guard
+    scripted.context.storage_state.side_effect = _recording(
+        calls, "read", scripted.context.storage_state.side_effect
+    )
+    scripted.page.goto.side_effect = _recording(calls, "navigate", scripted.page.goto.side_effect)
+
+    async def recording_guard(*args: Any, **kwargs: Any) -> Any:
+        calls.append("guard")
+
+        return await real_guard(*args, **kwargs)
+
+    # when
+    with patch("src.reader.strategies.novnc_strategy.install_browser_guard", new=recording_guard):
+        await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=0.05)
+
+    # then
+    assert calls[:3] == ["guard", "read", "navigate"]
+
+
+def _recording(calls: list[str], name: str, call: Any) -> Any:
+    async def recorded(*args: Any, **kwargs: Any) -> Any:
+        calls.append(name)
+
+        return await call(*args, **kwargs)
+
+    return recorded

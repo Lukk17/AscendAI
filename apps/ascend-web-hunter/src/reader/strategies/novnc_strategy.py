@@ -5,7 +5,7 @@ import socket
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib.metadata import version as package_version
 from typing import Any
 from urllib.parse import urlsplit
@@ -57,7 +57,7 @@ from src.reader.novnc.flow_registry import (
 from src.reader.strategies.base_strategy import BaseStrategy
 from src.reader.strategies.browser_read import bounded_page_content
 from src.reader.strategies.main_frame_response import MainFrameResponses
-from src.session.replay_context import new_replay_context
+from src.session.replay_context import ReplayBasis, new_replay_context
 from src.validator.url_validator import url_validator as shared_url_validator
 
 logger = logging.getLogger(__name__)
@@ -984,17 +984,30 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
     if proxy is not None:
         context_kwargs["proxy"] = browser_tunnel.chained_proxy(proxy)
     restored: list[dict[str, Any] | None] = []
+    basis = ReplayBasis(replay.auth_digest)
     context = await new_replay_context(
         _recording_restores(browser.new_context, restored),
         flow.url,
         flow.profile,
         replay.storage_state,
         family=BrowserFamily.CHROMIUM,
+        basis=basis,
         **context_kwargs,
     )
-    progress.window_replay = await asyncio.to_thread(window_replay_of, replay, progress.site, restored[-1])
     progress.refused_navigations = await install_browser_guard(
         context, shared_url_validator, family=BrowserFamily.CHROMIUM
+    )
+    try:
+        held = await _whole_storage_state(context, flow)
+    except Exception as e:
+        if not looks_like_browser_gone(e):
+            raise
+        _log_browser_closed(flow, _BROWSER_GONE_OUTCOME)
+
+        return _BROWSER_GONE_OUTCOME
+    held_states = (held.state,) if held.indexed_db_read else (held.state, restored[-1])
+    progress.window_replay = await asyncio.to_thread(
+        window_replay_of, replace(replay, auth_digest=basis.digest), progress.site, *held_states
     )
 
     page = await context.new_page()

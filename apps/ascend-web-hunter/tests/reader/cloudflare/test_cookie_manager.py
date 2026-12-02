@@ -99,7 +99,7 @@ async def test_redis_get_returns_parsed_payload() -> None:
 
 
 @pytest.mark.asyncio
-async def test_redis_get_miss_falls_through_to_memory() -> None:
+async def test_a_redis_miss_answers_no_session_while_memory_holds_one() -> None:
     # given
     manager = _fresh_manager()
     mock_redis = AsyncMock()
@@ -123,12 +123,11 @@ async def test_redis_get_miss_falls_through_to_memory() -> None:
     data = await manager.get_storage_state("https://example.com")
 
     # then
-    assert data is not None
-    assert _cookie_values(data)["k"] == "m"
+    assert data is None
 
 
 @pytest.mark.asyncio
-async def test_redis_get_error_falls_back_to_memory() -> None:
+async def test_a_redis_read_error_answers_no_session_while_memory_holds_one() -> None:
     # given
     manager = _fresh_manager()
     mock_redis = AsyncMock()
@@ -152,8 +151,7 @@ async def test_redis_get_error_falls_back_to_memory() -> None:
     data = await manager.get_storage_state("https://example.com")
 
     # then
-    assert data is not None
-    assert _cookie_values(data)["k"] == "m"
+    assert data is None
 
 
 @pytest.mark.asyncio
@@ -174,7 +172,7 @@ async def test_save_via_redis_success() -> None:
 
 
 @pytest.mark.asyncio
-async def test_save_via_redis_error_falls_back_to_memory() -> None:
+async def test_a_redis_save_error_writes_nothing_to_memory() -> None:
     # given
     manager = _fresh_manager()
     mock_redis = AsyncMock()
@@ -186,10 +184,7 @@ async def test_save_via_redis_error_falls_back_to_memory() -> None:
     await manager.save_session_data("https://example.com", {"k": "v"}, "UA")
 
     # then
-    # Memory key is now "{domain}:default"
-    record = manager._memory_store["example.com:default"]
-    auth_cookies = {c["name"]: c["value"] for c in record["auth"]["storage_state"]["cookies"]}
-    assert auth_cookies["k"] == "v"
+    assert manager._memory_store == {}
 
 
 @pytest.mark.asyncio
@@ -353,7 +348,7 @@ async def test_clear_session_deletes_via_redis() -> None:
 
 
 @pytest.mark.asyncio
-async def test_clear_session_redis_error_falls_back_to_memory_result() -> None:
+async def test_a_redis_clear_error_answers_that_nothing_was_cleared() -> None:
     # given
     manager = _fresh_manager()
     await manager.save_session_data("https://example.com", {"k": "v"}, "UA")
@@ -365,7 +360,8 @@ async def test_clear_session_redis_error_falls_back_to_memory_result() -> None:
     existed = await manager.clear_session("https://example.com")
 
     # then
-    assert existed is True
+    assert existed is False
+    mock_redis.delete.assert_awaited_once_with("session:example.com:default")
 
 
 @pytest.mark.asyncio

@@ -15,6 +15,7 @@ from src.reader.browser_guard import BrowserFamily
 from src.session.replay_context import (
     FAILED_RESTORE_MEMORY_SECONDS,
     FAILED_RESTORES_MAX_RECORDS,
+    ReplayBasis,
     failed_restores,
     new_replay_context,
     replayed_storage_state,
@@ -184,12 +185,35 @@ async def test_an_indexed_db_restore_failure_is_retried_once_without_the_indexed
 
     # then
     assert context == "context"
-    forget.assert_awaited_once_with(_URL, _PROFILE, _state())
+    forget.assert_awaited_once_with(_URL, _PROFILE, _state(), basis=None)
     assert new_context.await_args_list == [
         call(locale="en-US", storage_state=_state()),
         call(locale="en-US", storage_state=_without_indexed_db()),
     ]
     assert [record.getMessage() for record in caplog.records] == [_FORGOTTEN]
+
+
+@pytest.mark.parametrize(("written", "basis_after"), [("written", "written"), (None, "read")])
+async def test_a_forget_moves_the_basis_of_a_window_only_onto_a_state_it_wrote_over_that_basis(
+    written: str | None, basis_after: str
+) -> None:
+    # given
+    basis = ReplayBasis("read")
+    new_context = AsyncMock(side_effect=[PlaywrightError(_RESTORE_FAILURE), "context"])
+
+    # when
+    with patch(_FORGET, new=AsyncMock(return_value=written)) as forget:
+        await new_replay_context(
+            new_context, _URL, _PROFILE, _state(), family=BrowserFamily.CHROMIUM, basis=basis, locale="en-US"
+        )
+
+    # then
+    forget.assert_awaited_once_with(_URL, _PROFILE, _state(), basis="read")
+    assert basis.digest == basis_after
+    assert new_context.await_args_list == [
+        call(locale="en-US", storage_state=_state()),
+        call(locale="en-US", storage_state=_without_indexed_db()),
+    ]
 
 
 @pytest.mark.parametrize("detail", _CHROMIUM_DATA_ERRORS)
@@ -210,7 +234,7 @@ async def test_a_chromium_restore_failure_on_the_stored_data_forgets_the_stored_
 
     # then
     assert context == "context"
-    forget.assert_awaited_once_with(_URL, _PROFILE, _state())
+    forget.assert_awaited_once_with(_URL, _PROFILE, _state(), basis=None)
     assert restore.await_args_list == [call(_state()), call(_without_indexed_db())]
     assert [record.getMessage() for record in caplog.records] == [_FORGOTTEN]
 
@@ -303,7 +327,7 @@ async def test_a_second_indexed_db_restore_failure_is_raised() -> None:
     ):
         await restore_replay(restore, _state(), _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
     assert restore.await_args_list == [call(_state()), call(_without_indexed_db())]
-    forget.assert_awaited_once_with(_URL, _PROFILE, _state())
+    forget.assert_awaited_once_with(_URL, _PROFILE, _state(), basis=None)
 
 
 _UPGRADE_ABORTED = "Version change transaction was aborted in upgradeneeded event handler."
@@ -366,7 +390,7 @@ async def test_an_aborted_upgrade_of_a_layout_chromium_cannot_create_forgets_the
 
     # then
     assert context == "context"
-    forget.assert_awaited_once_with(_URL, _PROFILE, state)
+    forget.assert_awaited_once_with(_URL, _PROFILE, state, basis=None)
 
 
 @pytest.mark.parametrize(
@@ -470,7 +494,7 @@ async def test_a_data_error_of_one_origin_forgets_only_that_origin_and_replays_t
         )
 
     # then
-    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_FRAME_ORIGIN))
+    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_FRAME_ORIGIN), basis=None)
     assert restore.await_args_list == [
         call(_two_origins()),
         call(_alone(_SITE_ORIGIN)),
@@ -494,7 +518,7 @@ async def test_an_origin_that_fails_alone_for_another_reason_is_left_out_of_this
         )
 
     # then
-    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_SITE_ORIGIN))
+    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_SITE_ORIGIN), basis=None)
     assert restore.await_args_list[-1] == call(_keeping())
     assert context is made[-1]
 
@@ -551,7 +575,7 @@ async def test_a_restore_that_returns_nothing_needs_nothing_discarded() -> None:
 
     # then
     assert restored is None
-    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_FRAME_ORIGIN))
+    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_FRAME_ORIGIN), basis=None)
     assert restore.await_args_list[-1] == call(_keeping(_SITE_ORIGIN))
 
 
@@ -579,7 +603,7 @@ async def test_a_replay_of_the_origins_left_that_fails_again_replays_without_ind
 
     # then
     assert context == "context"
-    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_FRAME_ORIGIN))
+    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping(_FRAME_ORIGIN), basis=None)
     assert restore.await_args_list[-2:] == [
         call(_keeping(_SITE_ORIGIN)),
         call(without_indexed_db(_two_origins())),
@@ -1547,7 +1571,7 @@ async def test_a_data_error_restores_alone_only_the_origins_the_replay_restores(
         for replayed in restore.await_args_list[1:-1]
     ]
     assert restored_alone == [[origin["origin"]] for origin in capped["origins"]]
-    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping_indexed_db_of_site(capped))
+    forget.assert_awaited_once_with(_URL, _PROFILE, _keeping_indexed_db_of_site(capped), basis=None)
     assert restore.await_args_list[-1] == call(_keeping_indexed_db_of_others(capped))
 
 
@@ -1602,7 +1626,7 @@ async def test_every_context_of_a_failed_indexed_db_replay_skips_the_same_other_
         call(without_indexed_db(capped)),
         call(without_indexed_db(capped)),
     ]
-    forget.assert_awaited_once_with(_URL, _PROFILE, capped)
+    forget.assert_awaited_once_with(_URL, _PROFILE, capped, basis=None)
     skipped = [
         record.getMessage() for record in caplog.records if "origins of other sites" in record.getMessage()
     ]

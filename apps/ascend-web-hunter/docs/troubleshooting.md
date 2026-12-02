@@ -66,8 +66,9 @@ interface the container can see.
 
 For a native run outside Docker, point `REDIS_URL` at `127.0.0.1` rather than `localhost`. Where `localhost`
 resolves to the IPv6 address first, as measured on a Windows host, the asyncio Redis client times out against a
-Redis that listens on IPv4 only and the cookie store falls back to memory. `127.0.0.1` behaves the same on
-Windows, Linux and macOS, which is why it is the default.
+Redis that listens on IPv4 only. Every read of a stored session then answers that none is stored, and every save,
+slide and clear writes nothing and logs one `[CookieManager] Could not ... Redis failed` error line. `127.0.0.1`
+behaves the same on Windows, Linux and macOS, which is why it is the default.
 
 `docker compose exec` is identical in both shells.
 
@@ -83,8 +84,9 @@ PowerShell:
 docker compose exec ascend-web-hunter redis-cli -u "$env:REDIS_URL" PING
 ```
 
-If Redis is intentionally optional, the service still works (cookies fall back to an in-process dict), but
-sessions will not survive a restart and will not be shared across replicas.
+If Redis is intentionally left out, set `REDIS_URL` empty. The service then keeps sessions in an in-process
+memory store, so they do not survive a restart and are not shared across replicas. A service with a Redis client
+never moves a session to that memory store when Redis fails.
 
 ---
 
@@ -95,8 +97,8 @@ longer to solve, the task exits without saving the session.
 
 - Verify the user actually navigated away from the challenge page; the monitor exits early once `page.url`
   changes off the challenge URL.
-- Confirm Redis is reachable, otherwise the cookie capture silently lands in the per-process memory store
-  and is lost on the next restart.
+- Confirm Redis is reachable. While Redis fails, the capture is not saved anywhere, and the log holds one
+  `[CookieManager] Could not save the session of ...` error line with the site, the profile and the error type.
 - Inspect `human_intervention_total` and `redis_ops_total{op="set"}` in `/metrics` to see whether the
   428 actually fired and whether the cookie was persisted.
 

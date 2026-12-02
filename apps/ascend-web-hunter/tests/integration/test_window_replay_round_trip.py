@@ -140,3 +140,79 @@ async def test_a_restored_indexed_db_record_comes_back_under_the_same_identity_a
 
     # then
     assert _given(read).restored_records == _given(restored).restored_records
+
+
+def _state_in_another_form() -> dict[str, Any]:
+    database = {
+        "name": "auth",
+        "version": 1,
+        "stores": [
+            {
+                "name": "generated",
+                "autoIncrement": True,
+                "records": [{"value": "old-account"}],
+                "indexes": [],
+            },
+            {
+                "name": "in-line",
+                "keyPath": "id",
+                "autoIncrement": False,
+                "records": [{"value": {"id": "user", "version": 1.0}}],
+                "indexes": [],
+            },
+        ],
+    }
+
+    return {
+        "cookies": [],
+        "origins": [
+            {
+                "origin": "https://WWW.Shop-Site.example:443",
+                "localStorage": [{"name": "account", "value": "old-account"}],
+                "indexedDB": [database],
+            }
+        ],
+    }
+
+
+async def _reads_at_open_and_after_navigation(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        try:
+            context = await browser.new_context(storage_state=state)  # type: ignore[arg-type]
+            await context.route("**/*", _blank_page)
+            at_open = await context.storage_state(indexed_db=True)
+            page = await context.new_page()
+            await page.goto(f"{_OWN_ORIGIN}/")
+            after_navigation = await context.storage_state(indexed_db=True)
+            await context.close()
+        finally:
+            await browser.close()
+
+    return dict(at_open), dict(after_navigation)
+
+
+async def test_a_read_at_open_names_each_item_a_later_read_holds_even_when_restored_in_another_form() -> None:
+    # given
+    restored = _state_in_another_form()
+
+    # when
+    at_open, after_navigation = await _reads_at_open_and_after_navigation(restored)
+
+    # then
+    assert _given(after_navigation).restored_local_storage == _given(at_open).restored_local_storage
+    assert _given(after_navigation).restored_local_storage == _given(restored).restored_local_storage
+
+
+async def test_a_read_at_open_names_each_record_a_later_read_holds_even_when_restored_in_another_form() -> (
+    None
+):
+    # given
+    restored = _state_in_another_form()
+
+    # when
+    at_open, after_navigation = await _reads_at_open_and_after_navigation(restored)
+
+    # then
+    assert _given(after_navigation).restored_records == _given(at_open).restored_records
+    assert _given(after_navigation).restored_records != _given(restored).restored_records

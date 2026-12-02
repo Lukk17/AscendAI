@@ -40,6 +40,8 @@ _ADDRESS_OPEN: Final[str] = "["
 _ADDRESS_CLOSE: Final[str] = "]"
 _ADDRESS_ZONE: Final[str] = "%"
 _USERINFO_END: Final[str] = "@"
+_SCHEME_END: Final[str] = "://"
+_DEFAULT_PORTS: Final[dict[str, int]] = {"http": 80, "https": 443}
 _HIGHEST_PORT: Final[int] = 65_535
 _PORT_MAX_DIGITS: Final[int] = 5
 _DECIMAL_DIGITS: Final[frozenset[str]] = frozenset("0123456789")
@@ -160,6 +162,26 @@ def browser_host(host: str) -> str | None:
         return stored
 
     return stored + _LABEL_SEPARATOR
+
+
+def browser_origin(origin: str) -> str:
+    """*origin* as a browser serializes it: scheme and host in lower case, the host in ASCII, and no port
+    when it is the default of the scheme. *origin* unchanged when it names no scheme or no host a browser
+    reaches."""
+    try:
+        parts = urlsplit(origin)
+        port = parts.port
+    except ValueError:
+        return origin
+    written_host = url_host(origin)
+    host = browser_host(written_host) if written_host else None
+    if not parts.scheme or host is None:
+        return origin
+    scheme = parts.scheme.lower()
+    shown_host = _ADDRESS_OPEN + host + _ADDRESS_CLOSE if _PORT_SEPARATOR in host else host
+    shown_port = "" if port in {None, _DEFAULT_PORTS.get(scheme)} else f"{_PORT_SEPARATOR}{port}"
+
+    return f"{scheme}{_SCHEME_END}{shown_host}{shown_port}"
 
 
 def _stored_host(domain: str) -> str | None:

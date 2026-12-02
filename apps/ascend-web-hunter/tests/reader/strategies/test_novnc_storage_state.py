@@ -72,7 +72,9 @@ async def test_novnc_monitor_saves_the_whole_storage_state() -> None:
     context.route = AsyncMock()
     context.route_web_socket = None
     context.new_page = AsyncMock(return_value=page)
-    context.storage_state = AsyncMock(side_effect=[{"cookies": [], "origins": []}, mock_storage_state])
+    context.storage_state = AsyncMock(
+        side_effect=[{"cookies": [], "origins": []}, {"cookies": [], "origins": []}, mock_storage_state]
+    )
     context.cookies = AsyncMock(side_effect=[[], mock_storage_state["cookies"]])
 
     browser = MagicMock()

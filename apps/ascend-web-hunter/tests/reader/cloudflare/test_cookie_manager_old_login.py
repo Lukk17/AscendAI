@@ -1,7 +1,11 @@
 """Data of an old login never mixes into a new login: a window save that keeps the login keeps a login that
 landed since the window opened, and a save of a new login drops what the replay gave the window."""
 
+from dataclasses import replace
 from typing import Any
+from unittest.mock import AsyncMock
+
+from playwright.async_api import Error as PlaywrightError
 
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
@@ -10,9 +14,11 @@ from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_NOVNC,
     CookieManager,
     WindowReplay,
+    cookie_manager,
     replay_origins,
     window_replay_of,
 )
+from src.session.replay_context import ReplayBasis, restore_replay, without_indexed_db
 
 _URL = "https://app.example.com/dashboard"
 _SITE = "example.com"
@@ -101,6 +107,129 @@ async def test_a_second_captcha_save_of_a_window_that_kept_a_newer_login_keeps_i
 
     # then
     assert _stored(manager)["auth"]["storage_state"] == _login("l2")
+
+
+async def test_a_captcha_save_of_a_window_whose_login_was_cleared_since_stores_only_the_waf_entry() -> None:
+    # given
+    manager = _fresh()
+    await _import(manager, _login("l1"))
+    window = await _open_window(manager)
+    await manager.clear_session(_URL)
+    capture = _login("l1")
+    capture["cookies"] = [*capture["cookies"], _clearance()]
+
+    # when
+    handed_back = await _save(manager, capture, replaces_login=False, window=window)
+
+    # then
+    stored = _stored(manager)
+    assert "auth" not in stored
+    assert stored["waf"]["storage_state"]["cookies"] == [_clearance()]
+    assert handed_back.lost is True
+
+
+async def test_a_captcha_save_of_a_window_whose_login_a_waf_only_save_replaced_keeps_that_record() -> None:
+    # given
+    manager = _fresh()
+    await _import(manager, _login("l1"))
+    window = await _open_window(manager)
+    await manager.clear_session(_URL)
+    await manager.save_storage_state(
+        _URL, {"cookies": [_clearance()], "origins": []}, "ua", None, "4a-patchright"
+    )
+    waf_only_auth = _stored(manager)["auth"]
+
+    # when
+    await _save(manager, _login("l1"), replaces_login=False, window=window)
+
+    # then
+    assert _stored(manager)["auth"] == waf_only_auth
+
+
+async def test_a_captcha_save_of_a_window_whose_login_left_the_store_stores_no_auth_entry() -> None:
+    # given
+    manager = _fresh()
+    await _import(manager, _login("l1"))
+    window = await _open_window(manager)
+    del manager._memory_store[_MEMORY_KEY]
+
+    # when
+    await _save(manager, _login("l1"), replaces_login=False, window=window)
+
+    # then
+    assert "auth" not in manager._memory_store.get(_MEMORY_KEY, {})
+
+
+async def test_a_second_captcha_save_after_the_kept_newer_login_was_cleared_stores_no_auth_entry() -> None:
+    # given
+    manager = _fresh()
+    await _import(manager, _login("l1"))
+    window = await _open_window(manager)
+    await _import(manager, _login("l2"))
+    handed_back = await _save(manager, _login("l1"), replaces_login=False, window=window)
+    await manager.clear_session(_URL)
+    capture = _login("l1")
+    capture["cookies"] = [*capture["cookies"], _clearance()]
+
+    # when
+    await _save(manager, capture, replaces_login=False, window=handed_back)
+
+    # then
+    stored = _stored(manager)
+    assert "auth" not in stored
+    assert stored["waf"]["storage_state"]["cookies"] == [_clearance()]
+
+
+async def test_a_new_login_save_of_a_window_that_lost_its_login_stores_the_new_login() -> None:
+    # given
+    manager = _fresh()
+    await _import(manager, _login("l1"))
+    window = await _open_window(manager)
+    await manager.clear_session(_URL)
+    lost = await _save(manager, _login("l1"), replaces_login=False, window=window)
+
+    # when
+    handed_back = await _save(manager, _login("l3"), replaces_login=True, window=lost)
+
+    # then
+    assert _stored(manager)["auth"]["storage_state"] == _login("l3")
+    assert handed_back.lost is False
+
+
+_DATA_FAILURE = PlaywrightError(
+    "Browser.new_context: Error setting storage state:\nError: Unable to restore IndexedDB: "
+    "Failed to execute 'add' on 'IDBObjectStore': The parameter is not a valid key.\n    at restore (utility)"
+)
+
+
+async def test_a_captcha_save_after_the_window_restore_forgot_its_indexed_db_stores_the_capture() -> None:
+    # given
+    database = {"name": "auth", "version": 1, "stores": []}
+    login = _login("l1")
+    login["origins"] = [{**login["origins"][0], "indexedDB": [database]}]
+    await cookie_manager.save_storage_state(_URL, login, "ua", None, PRODUCED_BY_IMPORT, replaces_login=True)
+    replay = await cookie_manager.get_replay(_URL, family=BrowserFamily.CHROMIUM, with_auth_digest=True)
+    assert replay.storage_state is not None
+    basis = ReplayBasis(replay.auth_digest)
+    restore = AsyncMock(side_effect=[_DATA_FAILURE, "context"])
+    await restore_replay(
+        restore, replay.storage_state, _URL, None, family=BrowserFamily.CHROMIUM, basis=basis
+    )
+    window = window_replay_of(
+        replace(replay, auth_digest=basis.digest), _SITE, without_indexed_db(replay.storage_state)
+    )
+    capture = _login("l1")
+    capture["cookies"] = [*capture["cookies"], _cookie("csrf", "fresh")]
+
+    # when
+    await cookie_manager.save_storage_state(
+        _URL, capture, "ua", None, PRODUCED_BY_NOVNC, window_replay=window
+    )
+
+    # then
+    stored = await cookie_manager.get_storage_state(_URL)
+    assert stored is not None
+    assert [cookie["name"] for cookie in stored["cookies"]] == ["session", "csrf"]
 
 
 async def test_a_save_without_a_window_over_a_login_with_the_same_names_writes_the_capture() -> None:

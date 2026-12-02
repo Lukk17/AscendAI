@@ -121,7 +121,9 @@ def _script_login(context: Any, page: Any, *, first_state_error: bool = False) -
         return state["cookies"]
 
     context.cookies = AsyncMock(side_effect=_next_cookies)
-    context.storage_state = AsyncMock(side_effect=lambda **_options: polled[-1])
+    context.storage_state = AsyncMock(
+        side_effect=lambda **_options: polled[-1] if polled else {"cookies": [], "origins": []}
+    )
 
 
 @pytest.mark.asyncio
@@ -452,7 +454,9 @@ async def test_capture_survives_later_failure_of_own_flow(monkeypatch: pytest.Mo
     context = MagicMock()
     context.route = AsyncMock()
     context.route_web_socket = None
-    context.storage_state = AsyncMock(side_effect=[{"cookies": [], "origins": []}, saved_state])
+    context.storage_state = AsyncMock(
+        side_effect=[{"cookies": [], "origins": []}, {"cookies": [], "origins": []}, saved_state]
+    )
     context.cookies = AsyncMock(side_effect=[[], saved_state["cookies"]])
     context.new_page = AsyncMock(return_value=page)
     browser = MagicMock()

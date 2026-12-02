@@ -7,6 +7,7 @@ import pytest
 
 from src.session.cookie_shape import (
     browser_host,
+    browser_origin,
     canonical_cookie_domain,
     is_cookie_domain,
     is_restorable_cookie,
@@ -388,3 +389,28 @@ def test_a_bracketed_host_reaches_its_ipv6_address(host: str, reached: str) -> N
 def test_a_bracketed_host_that_is_no_ipv6_address_has_no_browser_form(host: str) -> None:
     # when / then
     assert browser_host(host) is None
+
+
+@pytest.mark.parametrize(
+    ("origin", "serialized"),
+    [
+        pytest.param("https://app.example.com", "https://app.example.com", id="already-in-browser-form"),
+        pytest.param("HTTPS://App.Example.COM", "https://app.example.com", id="upper-case-scheme-and-host"),
+        pytest.param("https://app.example.com:443", "https://app.example.com", id="default-https-port"),
+        pytest.param("http://app.example.com:80", "http://app.example.com", id="default-http-port"),
+        pytest.param("https://app.example.com:8443", "https://app.example.com:8443", id="another-port"),
+        pytest.param("https://bücher.example", "https://xn--bcher-kva.example", id="unicode-host"),
+        pytest.param("https://[0:0::1]:443", "https://[::1]", id="ipv6-address"),
+    ],
+)
+def test_an_origin_comes_back_as_a_browser_serializes_it(origin: str, serialized: str) -> None:
+    # when / then
+    assert browser_origin(origin) == serialized
+
+
+@pytest.mark.parametrize(
+    "origin", ["", "not an origin", "https://", "https://[v1.example]", "https://a:99999"]
+)
+def test_an_origin_a_browser_cannot_reach_comes_back_unchanged(origin: str) -> None:
+    # when / then
+    assert browser_origin(origin) == origin

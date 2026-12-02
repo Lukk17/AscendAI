@@ -4,15 +4,21 @@ import json
 import logging
 import time
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import fakeredis
 import fakeredis.aioredis
 import pytest
 
 from src.config.config import settings
+from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare import cookie_manager as cookie_manager_module
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, CookieManager
+from src.reader.cloudflare.cookie_manager import (
+    PRODUCED_BY_NOVNC,
+    CookieManager,
+    StoredReplay,
+    storage_state_digest,
+)
 from src.session.tenant_sessions import stored_sessions_for
 from tests.shared_encoded_arrays import doubling_encoded_array
 
@@ -325,46 +331,92 @@ async def test_a_stored_session_that_changes_on_every_attempt_keeps_its_indexed_
     assert "secret" not in caplog.text
 
 
-async def test_a_stored_session_only_in_memory_beside_redis_loses_the_failed_indexed_db() -> None:
+async def test_a_forget_with_a_redis_client_never_touches_a_memory_record() -> None:
     # given
     manager, direct = _with_redis()
     await _save(manager, _capture(_database("first", [_LOGIN_RECORD])))
     replayed = await manager.get_storage_state(_URL)
     assert replayed is not None
-    manager._memory_store[_MEMORY_KEY] = json.loads(_raw(direct))
+    memory_record = json.loads(_raw(direct))
+    manager._memory_store[_MEMORY_KEY] = memory_record
     direct.delete(_REDIS_KEY)
 
     # when
-    await manager.forget_unrestorable_indexed_db(_URL, None, replayed)
+    rebased = await manager.forget_unrestorable_indexed_db(_URL, None, replayed)
 
     # then
-    assert manager._memory_store[_MEMORY_KEY]["auth"]["storage_state"]["origins"] == [
-        {"origin": _ORIGIN, "localStorage": []}
-    ]
+    assert rebased is None
+    assert manager._memory_store[_MEMORY_KEY] is memory_record
     assert direct.get(_REDIS_KEY) is None
 
 
-async def test_a_redis_failure_while_removing_the_failed_indexed_db_falls_back_to_memory(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # given
-    manager = _fresh()
+async def _replay_for_a_window(manager: CookieManager) -> StoredReplay:
     await _save(manager, _capture(_database("first", [_LOGIN_RECORD])))
-    replayed = await manager.get_storage_state(_URL)
-    assert replayed is not None
-    broken = MagicMock()
-    broken.get = AsyncMock(side_effect=ConnectionError("redis is down"))
-    manager.redis_client = broken
+    replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM, with_auth_digest=True)
+    assert replay.storage_state is not None
+
+    return replay
+
+
+async def test_a_forget_in_redis_hands_back_the_digest_it_wrote_over_the_state_of_its_basis() -> None:
+    # given
+    manager, direct = _with_redis()
+    replay = await _replay_for_a_window(manager)
+    assert replay.storage_state is not None
 
     # when
-    with caplog.at_level(logging.WARNING, logger="src.reader.cloudflare.cookie_manager"):
-        await manager.forget_unrestorable_indexed_db(_URL, None, replayed)
+    rebased = await manager.forget_unrestorable_indexed_db(
+        _URL, None, replay.storage_state, basis=replay.auth_digest
+    )
 
     # then
-    assert manager._memory_store[_MEMORY_KEY]["auth"]["storage_state"]["origins"] == [
-        {"origin": _ORIGIN, "localStorage": []}
-    ]
-    assert "redis is down" in caplog.text
+    assert rebased == storage_state_digest(json.loads(_raw(direct))["auth"]["storage_state"])
+    assert rebased != replay.auth_digest
+
+
+async def test_a_forget_in_memory_hands_back_the_digest_it_wrote_over_the_state_of_its_basis() -> None:
+    # given
+    manager = _fresh()
+    replay = await _replay_for_a_window(manager)
+    assert replay.storage_state is not None
+
+    # when
+    rebased = await manager.forget_unrestorable_indexed_db(
+        _URL, None, replay.storage_state, basis=replay.auth_digest
+    )
+
+    # then
+    assert rebased == storage_state_digest(_stored_auth(manager)["storage_state"])
+
+
+async def test_a_forget_over_a_state_other_than_its_basis_hands_back_no_digest() -> None:
+    # given
+    manager, direct = _with_redis()
+    replay = await _replay_for_a_window(manager)
+    assert replay.storage_state is not None
+
+    # when
+    rebased = await manager.forget_unrestorable_indexed_db(_URL, None, replay.storage_state, basis="another")
+
+    # then
+    assert rebased is None
+    stored_origins = json.loads(_raw(direct))["auth"]["storage_state"]["origins"]
+    assert stored_origins == [{"origin": _ORIGIN, "localStorage": []}]
+
+
+@pytest.mark.parametrize("with_basis", [False, True], ids=["no-basis", "basis"])
+async def test_a_forget_that_removes_nothing_hands_back_no_digest(with_basis: bool) -> None:
+    # given
+    manager = _fresh()
+    replay = await _replay_for_a_window(manager)
+
+    # when
+    rebased = await manager.forget_unrestorable_indexed_db(
+        _URL, None, {"cookies": [], "origins": []}, basis=replay.auth_digest if with_basis else None
+    )
+
+    # then
+    assert rebased is None
 
 
 async def test_a_failed_replay_of_another_tenant_changes_no_stored_session() -> None:

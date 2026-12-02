@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from playwright.async_api import Error as PlaywrightError
 
+from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare import cookie_manager as cookie_manager_module
 from src.reader.cloudflare.cookie_manager import (
@@ -104,23 +105,58 @@ async def test_a_save_of_a_window_hands_back_the_digest_it_stored_computed_off_t
         )
 
     # then
-    assert handed_back == WindowReplay(auth_digest=storage_state_digest(_LOGIN))
+    assert handed_back == WindowReplay(basis=storage_state_digest(_LOGIN))
     assert threads
     assert threading.get_ident() not in threads
 
 
-async def test_a_save_that_writes_nothing_hands_back_no_digest() -> None:
+async def test_a_save_that_writes_nothing_hands_back_the_window_record_unchanged() -> None:
+    # given
+    manager = _fresh()
+    opened = WindowReplay(basis="opened")
+
+    # when
+    with patch.object(cookie_manager_module, "stored_sessions_allowed", return_value=False):
+        handed_back = await manager.save_storage_state(
+            _URL, _LOGIN, "ua", None, PRODUCED_BY_NOVNC, window_replay=opened
+        )
+
+    # then
+    assert handed_back == opened
+
+
+async def test_a_new_login_save_that_writes_nothing_hands_back_the_window_record_as_lost() -> None:
     # given
     manager = _fresh()
 
     # when
     with patch.object(cookie_manager_module, "stored_sessions_allowed", return_value=False):
         handed_back = await manager.save_storage_state(
-            _URL, _LOGIN, "ua", None, PRODUCED_BY_NOVNC, window_replay=WindowReplay(auth_digest="opened")
+            _URL,
+            _LOGIN,
+            "ua",
+            None,
+            PRODUCED_BY_NOVNC,
+            replaces_login=True,
+            window_replay=WindowReplay(basis="opened"),
         )
 
     # then
-    assert handed_back == WindowReplay()
+    assert handed_back == WindowReplay(basis="opened", lost=True)
+
+
+async def test_a_replay_for_a_window_hands_back_the_digest_of_an_expired_stored_login() -> None:
+    # given
+    manager = _fresh()
+    await _stored_login(manager)
+    manager._memory_store[f"example.com:{settings.SESSION_DEFAULT_PROFILE}"]["auth"]["saved_at"] = 0
+
+    # when
+    replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM, with_auth_digest=True)
+
+    # then
+    assert replay.storage_state is None
+    assert replay.auth_digest == storage_state_digest(_LOGIN)
 
 
 async def test_a_restore_of_a_state_without_indexed_db_computes_no_digest() -> None:

@@ -454,12 +454,26 @@ async def _login_a_then_b_on_every_merge(
     return window, landings
 
 
+async def _login_a_with_a_new_waf_entry_on_every_merge(
+    manager: CookieManager, direct: fakeredis.FakeRedis
+) -> tuple[WindowReplay, list[str]]:
+    await _save(manager, _stored_login(), replaces_login=True)
+    window = await _open_window(manager)
+    login_a = json.loads(_raw(direct))
+    landings = [
+        json.dumps({**login_a, "waf": {**_landed_waf(), "saved_at": float(landing)}})
+        for landing in range(cookie_manager_module.SAVE_UNCHANGED_ATTEMPTS)
+    ]
+
+    return window, landings
+
+
 async def test_a_captcha_save_over_a_session_that_changes_on_every_attempt_writes_nothing_without_waf_cookies(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # given
     manager, direct = _with_redis()
-    window, landings = await _login_a_then_b_on_every_merge(manager, direct)
+    window, landings = await _login_a_with_a_new_waf_entry_on_every_merge(manager, direct)
     last_landing = landings[-1]
 
     # when
@@ -535,13 +549,14 @@ async def test_a_new_login_save_over_a_session_that_changes_on_every_attempt_wri
     assert "waf" not in saved
 
 
-async def test_a_redis_failure_while_a_captcha_save_merges_saves_to_memory(
+async def test_a_redis_failure_while_a_captcha_save_merges_writes_nothing_anywhere(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # given
     manager = _fresh()
     await _save(manager, _stored_login(), replaces_login=True)
     window = await _open_window(manager)
+    stored = manager._memory_store[_MEMORY_KEY]
     broken = MagicMock()
     broken.get = AsyncMock(side_effect=ConnectionError("redis is down"))
     broken.set = AsyncMock(side_effect=ConnectionError("redis is down"))
@@ -552,8 +567,9 @@ async def test_a_redis_failure_while_a_captcha_save_merges_saves_to_memory(
         await _save(manager, _window_state(_other_site(0, "window")), replaces_login=False, window=window)
 
     # then
-    assert _stored_origins(manager._memory_store[_MEMORY_KEY])[2:] == [_other_site(2), _other_site(3)]
-    assert "redis is down" in caplog.text
+    assert manager._memory_store[_MEMORY_KEY] is stored
+    broken.set.assert_not_awaited()
+    assert "redis is down" not in caplog.text
 
 
 async def test_a_redis_failure_after_another_login_landed_while_a_captcha_save_merges_saves_that_login() -> (
@@ -1009,7 +1025,7 @@ async def test_a_new_login_save_in_memory_over_a_record_changing_on_every_attemp
     assert saved["landing"] == cookie_manager_module.SAVE_UNCHANGED_ATTEMPTS - 1
 
 
-async def test_a_new_login_save_whose_last_write_to_redis_fails_is_kept_in_memory(
+async def test_a_new_login_save_whose_last_write_to_redis_fails_writes_nothing_anywhere(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # given
@@ -1028,8 +1044,9 @@ async def test_a_new_login_save_whose_last_write_to_redis_fails_is_kept_in_memor
         await _save(manager, new_login, replaces_login=True, window=window)
 
     # then
-    assert manager._memory_store[_MEMORY_KEY]["auth"]["storage_state"] == new_login
-    assert "redis refused the write" in caplog.text
+    assert manager._memory_store == {}
+    assert json.loads(_raw(direct))["auth"]["storage_state"] != new_login
+    assert "redis refused the write" not in caplog.text
 
 
 async def test_a_plain_write_for_another_tenant_writes_nothing() -> None:

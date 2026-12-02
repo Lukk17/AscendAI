@@ -652,7 +652,7 @@ async def test_each_save_of_a_login_window_that_polls_on_hands_on_the_record_the
     storage_state = AsyncMock(
         side_effect=[_signed_out_state(), unreadable, _signed_out_state(), unreadable, _signed_out_state()]
     )
-    after_first, after_second = WindowReplay(auth_digest="first"), WindowReplay(auth_digest="second")
+    after_first, after_second = WindowReplay(basis="first"), WindowReplay(basis="second")
     save = AsyncMock(side_effect=[after_first, after_second])
 
     # when

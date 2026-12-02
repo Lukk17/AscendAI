@@ -54,8 +54,13 @@ and a restore that needs it, off the event loop, and a database with an empty na
 eighteenth time the same day after the security review of commit `ecf27e3` (owner decisions 163 and 165): in D10 a
 window save that keeps the login keeps a stored login that changed since the window opened and merges only its WAF
 entry, a save of a new login drops what the replay gave on other sites by identity and on the site itself by value, a
-successful Redis write removes the memory record, of a Redis record and a memory record the one saved last wins, and a
-slide never re-dates an expired auth entry.
+successful Redis write removes the memory record, of a Redis record and a memory record the one saved last wins (both
+replaced by the nineteenth amendment), and a slide never re-dates an expired auth entry. Amended a nineteenth time the
+same day after the security review of commit `2648de6` (owner decisions 163 and 165): in D10 the memory store serves
+only a service with no Redis client, and with one a Redis failure writes nothing and reads as no stored session, a
+window compares the stored auth state with its basis whatever its validity and stays lost once its login changed, the
+window record is read from the browser after the guard and compares origins in the form a browser serializes them,
+and the window's own removal of IndexedDB moves its basis.
 
 ## Context
 
@@ -312,53 +317,53 @@ with the `login` record alone.
 
 Every tier that replays a stored session makes its context through `new_replay_context` in
 `src/session/replay_context.py`: `4-playwright_stealth`, `4a-patchright`, `4b-camoufox`, the NoVNC window and the
-browser download step. Crawlee makes its context inside the library, so its pre-navigation hook restores the replay
-with `BrowserContext.set_storage_state` through `restore_replay`, the same helper. When the restore raises a
-Playwright or Patchright error holding `Unable to restore IndexedDB`, the text both drivers write in front of every
-IndexedDB restore failure, the helper restores once more with `without_indexed_db`, the same cookies and localStorage
-and no IndexedDB, and logs one warning with the site and the error type name. Playwright's restore script rethrows the
-error as `Unable to restore IndexedDB: ` and its message, so the name of the DOMException is lost and the helper reads
-the message, up to its first line break. Each caller names its browser family. Only when the family is Chromium and
-the message is one Chromium 148 was measured to give, on 2026-11-26, for a DataError, a DataCloneError, a
-ConstraintError, a SyntaxError, a TypeError or an InvalidAccessError, does the helper look for the origin that failed.
-Playwright's error names no origin, so with more than one origin holding IndexedDB the helper restores each origin's
-IndexedDB alone, hands each context made that way to `discard`, which `new_replay_context` sets to closing it, and
-calls `cookie_manager.forget_unrestorable_indexed_db`, with the URL and profile of the tier, for only the origins that
-fail alone on their data. The second restore keeps the IndexedDB of every origin that restored alone, and goes on with
-no IndexedDB when it still fails or when no origin failed alone. The capture requirement of the change keeps the full
+browser download step. Crawlee makes its context inside the library, so its pre-navigation hook restores the replay with
+`BrowserContext.set_storage_state` through `restore_replay`, the same helper. When the restore raises a Playwright or
+Patchright error holding `Unable to restore IndexedDB`, the text both drivers write in front of every IndexedDB restore
+failure, the helper restores once more with `without_indexed_db`, the same cookies and localStorage and no IndexedDB,
+and logs one warning with the site and the error type name. Playwright's restore script rethrows the error as `Unable to
+restore IndexedDB: ` and its message, so the name of the DOMException is lost and the helper reads the message, up to
+its first line break. Each caller names its browser family. Only when the family is Chromium and the message is one
+Chromium 148 was measured to give, on 2026-11-26, for a DataError, a DataCloneError, a ConstraintError, a SyntaxError, a
+TypeError or an InvalidAccessError, does the helper look for the origin that failed. Playwright's error names no origin,
+so with more than one origin holding IndexedDB the helper restores each origin's IndexedDB alone, hands each context
+made that way to `discard`, which `new_replay_context` sets to closing it, and calls
+`cookie_manager.forget_unrestorable_indexed_db`, with the URL and profile of the tier, for only the origins that fail
+alone on their data. The second restore keeps the IndexedDB of every origin that restored alone, and goes on with no
+IndexedDB when it still fails or when no origin failed alone. The capture requirement of the change keeps the full
 storage state, meaning cookies, per-origin localStorage and per-origin IndexedDB, the origins of frames of other sites
 included, so the failure of a frame origin must not remove the login of the site. That call removes from the stored
-login each origin's IndexedDB equal to the one that failed, keeps the cookies, the localStorage and every other field
-of the entry, and logs one warning with the site, the profile and the number of origins. Chromium reports a
-SyntaxError, an InvalidAccessError and a repeated store or index name in the upgrade handler only as `Version change
-transaction was aborted in upgradeneeded event handler.`, the message of an AbortError, measured for each of those
-layouts. Chromium gives the same message when the upgrade transaction fails to commit for want of quota, measured with
-a record added inside an upgrade under a quota override, so it counts as a data error only when
-`holds_an_uncreatable_layout` in `src/session/indexed_db_shape.py` finds a repeated store name, a repeated index name
-in one store, a key path or key path array that is no valid key path, an empty key path array, autoIncrement over an
-empty or array key path, or multiEntry over an array key path in the stored layout. Playwright's own upgrade creates
-stores and indexes only, which a quota of one byte does not stop, a record over the quota is lost without an error,
-and a full disk gives `Internal error.`, all measured, so the stored IndexedDB is kept in each case. Of the messages
-`Cannot read properties of null` only the fields `m`, `p` and `b` count, which Playwright's parser reads on an error,
-a regular expression and a typed array or buffer, measured, because `databases`, read when the page has no
-`indexedDB`, says nothing about the data. A value `add` cannot clone, such as the URL object of
-`tests/integration/test_replay_without_unrestorable_indexed_db.py`, fails with the DataCloneError `URL object could
-not be cloned.`, measured, and counts as a data error too. Every other message, a QuotaExceededError, an UnknownError,
-an AbortError, an InvalidStateError and an InvalidCharacterError among them, and every failure in `4b-camoufox`,
-replays without IndexedDB for that read only, keeps the stored IndexedDB and logs one warning that says so. The
-removal is a compare and set in Redis: a Lua script writes the new record with `SET ... KEEPTTL` only while the key
-still holds the text it read, the pattern of the NoVNC flow registry, so the record keeps the lifetime it had left,
-because removing an IndexedDB is no new login. `KEEPTTL` needs Redis 6.0, and the local Redis and the
-`redis:8.10.1-alpine` image of both compose files run 8.10.1, measured. It reads again up to
-`FORGET_INDEXED_DB_ATTEMPTS`, 3, times and then keeps the record with one warning, so a save of another copy that
-lands between the read and the write is never overwritten. The memory store reads and writes with no await between
-them, so nothing lands there in between. In both stores an IndexedDB saved since that replay differs from the one
-replayed and is kept. The next read makes one context. Any other error, and a second failure, is raised. Measured on
-2026-11-26 in `tests/integration/test_replay_without_unrestorable_indexed_db.py`: a stored unique index break held in
-`valueEncoded` values fails `4-playwright_stealth`, `4a-patchright` and `5-crawlee_adaptive` with `Unable to add key
-to index 'by_email'` without the helper, and with it each read returns the page with the stored cookie and the stored
-localStorage value. Since the third amendment the save leaves that break out (D2), so the test stores a store keyed by
-the `href` of a URL object, a property the object only inherits, which no rule reads, and the first read of
+login each origin's IndexedDB equal to the one that failed, keeps the cookies, the localStorage and every other field of
+the entry, and logs one warning with the site, the profile and the number of origins. Chromium reports a SyntaxError, an
+InvalidAccessError and a repeated store or index name in the upgrade handler only as `Version change transaction was
+aborted in upgradeneeded event handler.`, the message of an AbortError, measured for each of those layouts. Chromium
+gives the same message when the upgrade transaction fails to commit for want of quota, measured with a record added
+inside an upgrade under a quota override, so it counts as a data error only when `holds_an_uncreatable_layout` in
+`src/session/indexed_db_shape.py` finds a repeated store name, a repeated index name in one store, a key path or key
+path array that is no valid key path, an empty key path array, autoIncrement over an empty or array key path, or
+multiEntry over an array key path in the stored layout. Playwright's own upgrade creates stores and indexes only, which
+a quota of one byte does not stop, a record over the quota is lost without an error, and a full disk gives `Internal
+error.`, all measured, so the stored IndexedDB is kept in each case. Of the messages `Cannot read properties of null`
+only the fields `m`, `p` and `b` count, which Playwright's parser reads on an error, a regular expression and a typed
+array or buffer, measured, because `databases`, read when the page has no `indexedDB`, says nothing about the data. A
+value `add` cannot clone, such as the URL object of `tests/integration/test_replay_without_unrestorable_indexed_db.py`,
+fails with the DataCloneError `URL object could not be cloned.`, measured, and counts as a data error too. Every other
+message, a QuotaExceededError, an UnknownError, an AbortError, an InvalidStateError and an InvalidCharacterError among
+them, and every failure in `4b-camoufox`, replays without IndexedDB for that read only, keeps the stored IndexedDB and
+logs one warning that says so. The removal is a compare and set in Redis: a Lua script writes the new record with `SET
+... KEEPTTL` only while the key still holds the text it read, the pattern of the NoVNC flow registry, so the record
+keeps the lifetime it had left, because removing an IndexedDB is no new login. `KEEPTTL` needs Redis 6.0, and the local
+Redis and the `redis:8.10.1-alpine` image of both compose files run 8.10.1, measured. It reads again up to
+`FORGET_INDEXED_DB_ATTEMPTS`, 3, times and then keeps the record with one warning, so a save of another copy that lands
+between the read and the write is never overwritten. The memory store, which only a service with no Redis client uses,
+writes only while it still holds the record it read. In both stores an IndexedDB saved since that replay differs from
+the one replayed and is kept. When Redis fails during the removal, nothing is removed and one error line names the site,
+the profile and the exception type. The next read makes one context. Any other error, and a second failure, is raised.
+Measured on 2026-11-26 in `tests/integration/test_replay_without_unrestorable_indexed_db.py`: a stored unique index
+break held in `valueEncoded` values fails `4-playwright_stealth`, `4a-patchright` and `5-crawlee_adaptive` with `Unable
+to add key to index 'by_email'` without the helper, and with it each read returns the page with the stored cookie and
+the stored localStorage value. Since the third amendment the save leaves that break out (D2), so the test stores a store
+keyed by the `href` of a URL object, a property the object only inherits, which no rule reads, and the first read of
 `4-playwright_stealth` makes two contexts and the next read one.
 
 Playwright's `setStorageState` opens every origin of the state for each restore, about 8.5 ms per origin in Chromium,
@@ -455,7 +460,21 @@ and a domain cookie of the site itself, a localStorage item on each origin, and 
 holding a plain record and a record whose `valueEncoded` holds a date, and a store with out-of-line keys holding a plain
 key, a `valueEncoded` date value and a `keyEncoded` date key, came back from `storage_state(indexed_db=True)` with every
 identity and every value equal. Only the order of the origins and of the records within a store changed, and neither is
-part of an identity, so no normalising was needed.
+part of an identity.
+
+That round trip navigated a page to every origin before it read. Measured on 2026-12-02 with the same versions in the
+same file, a read of a context before any navigation names each restored origin as it was written, such as
+`https://WWW.Shop-Site.example:443`, while a read after a page reached that origin names it twice, as written and as the
+browser serializes it, `https://www.shop-site.example`, and a Unicode host likewise as written and in ASCII. Both reads
+give the values in the browser's form: a record restored without a key in a store with a key generator comes back with
+`"key": 1`, and a number `1.0` comes back as `1`. A window record built from the state sent to the browser therefore
+missed an item or a record of the old login whose form the browser changed, and a new login kept it. Since the
+nineteenth amendment the window reads `storage_state(indexed_db=True)` of its context after `install_browser_guard` and
+before its first navigation, through `_whole_storage_state`, and builds its cookies, items and records from that read,
+and the window record and the save of a new login both compare an origin as `browser_origin` in
+`src/session/cookie_shape.py` gives it: scheme and host in lower case, the host in ASCII, and no default port. When that
+read falls back to no IndexedDB, the records also come from the state sent to the browser. `left_out` still comes from
+the replay.
 
 A save that does not replace the login, such as a solved CAPTCHA while the site's own login is still there, keeps the
 origins left out (owner decision 165). When such a save replaces a valid stored auth entry whose state still has the
@@ -471,33 +490,47 @@ another login, the save carries nothing over, because it cannot tell which origi
 replayed. A save without a recorded window, such as the WAF clearance a browser tier stores, carries nothing over. An
 origin the window holds comes from the window, and the origins of the session's own site come from the window only.
 
-A save of a window that does not replace the login and finds a valid stored login whose digest differs from the digest
-the window recorded keeps that stored login and merges only its WAF entry. Comparing cookie and storage names alone
-let such a save write the capture of the window over a login that landed while the window was open, for example an
-import of another account under the same cookie names. The window then gets no digest back, so its next save keeps the
-stored login again. A save without a window still judges the stored login by names alone, as before.
+A save of a window that does not replace the login compares the digest of the stored auth state, whatever its
+validity, with the basis of the window, the same digest of the auth state its replay read, None when no auth entry was
+stored. When they differ, or the window is already lost, it keeps the stored session as it is, merges only its WAF
+entry, and hands the window back marked lost, so no later save of that window that keeps the login writes an auth
+entry. Comparing cookie and storage names alone let such a save write the capture of the window over a login that
+landed while the window was open, for example an import of another account under the same cookie names. Comparing the
+digest of a valid stored login only, as the eighteenth amendment did, let it write the capture back as the stored login
+after `POST /api/v2/session/clear`, after the login expired and left Redis, or after a browser tier stored a record of
+WAF clearance only, because each of those leaves no valid stored login to compare. The lost mark closes the same gap for
+a second save after the first one kept a newer login that was then cleared. A save that stores nothing for the window
+hands the window back unchanged, and a save of a new login that stores nothing hands it back lost, because the browser
+then holds a login the store does not. A save of a new login writes whatever the window's mark and hands back the
+basis of the login it stored. When the window's own replay removes stored IndexedDB Chromium could not restore,
+`forget_unrestorable_indexed_db` returns the digest of the auth state it wrote when the record it replaced had the
+window's basis, and `restore_replay` moves the window's `ReplayBasis` to it, so that removal does not make every later
+save of the window look like a changed login. A save without a window still judges the stored login by names alone,
+as before.
 
-Every save is a compare and set like the removal above, in Redis and in the memory store alike. In Redis a Lua script
-writes the record only while the key still holds the text it was built from, with `SET ... EX` and a new lifetime,
-because a save starts a new lifetime as every save does. In the memory store the record is written only while the store
-still holds the record it was built from. Each attempt reads the record again and builds it again off the event loop,
-up to `SAVE_UNCHANGED_ATTEMPTS`, 3, times, so a save that lands in between is merged, not lost. A browser tier that
-stores its WAF clearance while a new NoVNC login lands therefore never writes the old login back. After 3 changed
-reads a save of a new login writes the record built from its last read over the stored one with one warning, because a
-new login must not be lost. Any other save then merges only its WAF entry, again as a compare and set, and never writes
-the auth entry, with one warning. A save with no WAF cookie, or whose WAF merge also finds the record changed 3 times,
-writes nothing. When a Redis call fails, the save goes on in the memory store, the store `_load_record` reads when Redis
-fails. Every successful Redis write, a save, a write over, a slide and a removal of IndexedDB alike, removes the record
-of the memory store, so an old login kept there during a Redis outage is never served again once Redis takes a write.
-A read that finds a record in Redis and one in the memory store serves the one whose auth entry was saved or slid last.
-When that is the memory record, it is written into Redis through the same compare and set and then leaves the memory
-store, and when Redis changed meanwhile the new Redis record is served. When the Redis record wins, the memory record
-leaves the memory store at once. Sliding the lifetime of a login after a read is the same compare and set, so it never
-writes an old login back either, and a record that changes 3 times keeps its lifetime. A slide of an auth entry that no
-longer authenticates writes nothing, so an expired login is never made valid again by a new date. Like every other read and write of a stored session, a
-save writes nothing while `stored_sessions_allowed` refuses. One log line names the number of origins kept, never a key
-or a value. `SESSION_AUTH_TTL_SECONDS` is at least 1 and refused at startup below it, because every save in Redis sets
-it as the lifetime of the key and Redis refuses a lifetime of 0.
+Every save is a compare and set like the removal above, in Redis and, for a service with no Redis client, in the memory
+store. In Redis a Lua script writes the record only while the key still holds the text it was built from, with `SET ...
+EX` and a new lifetime, because a save starts a new lifetime as every save does. In the memory store the record is
+written only while the store still holds the record it was built from. Each attempt reads the record again and builds it
+again off the event loop, up to `SAVE_UNCHANGED_ATTEMPTS`, 3, times, so a save that lands in between is merged, not
+lost. A browser tier that stores its WAF clearance while a new NoVNC login lands therefore never writes the old login
+back. After 3 changed reads a save of a new login writes the record built from its last read over the stored one with
+one warning, because a new login must not be lost. Any other save then merges only its WAF entry, again as a compare and
+set, and never writes the auth entry, with one warning. A save with no WAF cookie, or whose WAF merge also finds the
+record changed 3 times, writes nothing. The memory store serves only a service that has no Redis client at all, because
+`REDIS_URL` is empty or no client could be made from it. With a Redis client, a Redis call that fails during a read
+makes the read answer that no session is stored, as when Redis holds no key, and a Redis call that fails during a save,
+a write over, a slide, a removal of IndexedDB or a clear writes nothing more, in Redis or in memory, and logs one error
+line that names the site, the profile and the exception type only, never the exception text, which can hold the Redis
+address. The eighteenth amendment kept a save in the memory store during a Redis outage and reconciled the two stores by
+`saved_at` on the next read. Such a memory copy could later replace a newer login in Redis, or a newer login could be
+lost, so it is gone. A Redis text that is no JSON, or holds a number that is not finite, reads as no record with one
+warning, and the next save replaces it. Sliding the lifetime of a login after a read is the same compare and set, so it
+never writes an old login back either, and a record that changes 3 times keeps its lifetime. A slide of an auth entry
+that no longer authenticates writes nothing, so an expired login is never made valid again by a new date. Like every
+other read and write of a stored session, a save writes nothing while `stored_sessions_allowed` refuses. One log line
+names the number of origins kept, never a key or a value. `SESSION_AUTH_TTL_SECONDS` is at least 1 and refused at
+startup below it, because every save in Redis sets it as the lifetime of the key and Redis refuses a lifetime of 0.
 
 `5-crawlee_adaptive` restores the replay with `set_storage_state` in a context Crawlee made. Measured on 2026-12-02 with
 Chromium 148.0.7778.96 on the host in `tests/integration/test_set_storage_state_replaces_state.py`: after a second
@@ -790,9 +823,13 @@ all seven checks of that time to the library guard, and its tests for status and
 - A save of a new login that finds the stored session changed on each of its 3 reads saves the record built from its
   last read over the stored one, so the save of another copy in that moment is lost. Any other save that gives up
   keeps only its WAF clearance, or nothing, so a solved CAPTCHA can be lost under heavy contention.
-- A save whose Redis call fails is kept in the memory of that copy only, so another copy does not see it. Once that
-  copy reads the session again with Redis back, the record saved last wins, so a save written to memory during the
-  outage can replace a login another copy wrote to Redis earlier.
+- While Redis fails, no session is saved and none is read: a solved CAPTCHA or a new NoVNC login is not stored, and
+  the human has to solve or log in again once Redis is back. Every read in that time runs as if no session was stored.
+- A NoVNC window whose stored login changed, was cleared, expired out of Redis or was replaced by a record of WAF
+  clearance only after it opened saves only its WAF clearance for the rest of its life, also when the human then
+  solved a CAPTCHA on a login that would have been fine to keep.
+- An item or a record stored under two forms of one origin, such as `https://App.example.com` and
+  `https://app.example.com`, counts as one for the save of a new login.
 - A save of a new login drops a part of another site the replay gave even when the new account set it to a new value
   under the same identity, so a login provider shared by both accounts is logged in again on the next window.
 - A save of a new login drops a part of the site itself the old login left unchanged, so a site that keeps one session

@@ -418,10 +418,11 @@ after the last of them. The later three add their own lines.
   unchanged, and keeps only what changed. Before, it compared whole origins, so a session cookie of the old account's
   login provider, an unchanged token next to one changed key, and an origin whose IndexedDB the window could not read
   were saved into the new login. ADR-022 D10 records it.
-- Every save of a stored session, and the slide of its lifetime, is a compare and set in Redis and in memory. A save
-  that is not a new login and finds the record changed on all 3 attempts merges only its WAF clearance, or writes
-  nothing. Before, a save that carried nothing over wrote the record it read first, so a browser tier storing its WAF
-  clearance while a new NoVNC login landed could write the old login back. ADR-022 D10 records it.
+- Every save of a stored session, and the slide of its lifetime, is a compare and set, in Redis, or in memory while
+  the service has no Redis client. A save that is not a new login and finds the record changed on all 3 attempts
+  merges only its WAF clearance, or writes nothing. Before, a save that carried nothing over wrote the record it read
+  first, so a browser tier storing its WAF clearance while a new NoVNC login landed could write the old login back.
+  ADR-022 D10 records it.
 - A solved CAPTCHA keeps no origin the replay left out after the human changed account in the window, judged by the
   own-site login entries of the stored login and their values. ADR-022 D10 records it.
 - The digest of a stored auth state is computed only for a NoVNC window, its saves and a restore that needs it, off
@@ -439,10 +440,22 @@ after the last of them. The later three add their own lines.
   or a token refresh record, and an untouched part of the site itself, such as a host-only `sid` cookie, were saved
   into the new login. An IndexedDB record is known by the key its store holds it under, read from a `valueEncoded`
   value too. ADR-022 D10 records it.
-- Every successful Redis write of a stored session removes its memory record, and of a Redis record and a memory
-  record the one saved last wins, a newer memory record being written into Redis first. Before, a login kept in
-  memory during a Redis outage stayed there and could be served or written back into Redis later. ADR-022 D10
-  records it.
+- The memory store holds sessions only while the service has no Redis client. With a Redis client, a Redis failure
+  during a read answers that no session is stored, and a failure during a save, a slide, a removal of IndexedDB or a
+  clear writes nothing anywhere and logs one error line with the site, the profile and the type of the error. So
+  during a Redis outage a solved CAPTCHA or a new NoVNC login is not saved. Before, a failed Redis call moved the
+  session to the memory of one copy, which another copy never saw and which could be served or written back into
+  Redis later, and the error line could show the address of Redis with its password. ADR-022 D10 records it.
+- A NoVNC window save that keeps the login writes no auth entry after the stored login was cleared or expired, or
+  after an earlier save of that window found a newer login, and saves only its WAF clearance. Before, a solved
+  CAPTCHA after a clear wrote the old login the window still held back into the store. ADR-022 D10 records it.
+- A NoVNC window records what its replay gave from one read of its own context before its first navigation, and
+  names each origin in the form the browser writes it. Before, it read the state it sent, so an item imported under
+  `https://App.Example.com:443`, or a record whose key the browser generated, was not known again and was saved into
+  a new login. ADR-022 D10 records it.
+- A NoVNC window whose own restore removes an IndexedDB the browser cannot restore counts the record that removal
+  wrote as the one it replayed. Before, its solved CAPTCHA found the stored login changed and saved only its WAF
+  clearance. ADR-022 D10 records it.
 - The slide of a login's lifetime writes nothing for an auth entry that has expired. Before, it gave an expired
   login a new date and made it valid again. ADR-022 D10 records it.
 - A record of what a NoVNC window replayed no longer shows the origins its replay left out in its text form.

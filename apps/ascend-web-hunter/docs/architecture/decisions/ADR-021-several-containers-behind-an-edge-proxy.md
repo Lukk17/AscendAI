@@ -160,9 +160,10 @@ The six fixes:
   `DOWNLOAD_MAX_CONCURRENT` (owner decision 4 of 2026-11-18).
 - A copy that stops, on a scale-down or a recreate, does not drain. New calls go to the other copies, and calls already
   running on the stopping copy fail (owner decision 2 of 2026-11-18).
-- While Redis is down, each copy falls back to its own memory for the rate limiter, the cookie manager and the tier
-  memory, so the copies stop sharing rate budgets, sessions and NoVNC joins until Redis returns (owner decision 5 of
-  2026-11-18).
+- While Redis is down, each copy falls back to its own memory for the rate limiter and the tier memory, so the copies
+  stop sharing rate budgets and NoVNC joins until Redis returns (owner decision 5 of 2026-11-18). The cookie manager
+  does not: while Redis is down it reads no stored session and saves none, by the nineteenth amendment of
+  [ADR-022](ADR-022-save-indexeddb-login-state.md).
 - Each copy keeps its own download temp folder. No shared volume is added (owner decision 6 of 2026-11-18).
 - Traces of all copies share the service name `ascend-web-hunter`. Prometheus tells copies apart by `instance`.
 - Part B of the e2e spec `20-concurrent-interventions-test.md` proves every shared mechanism with two copies.
