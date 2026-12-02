@@ -7,11 +7,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
 from src.config.config import Settings
+from src.storage.readable_redis_url import readable_query_keys
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PASSWORD = "s3cret"
@@ -46,6 +48,17 @@ _UNUSABLE_QUERY = (
     "redis://redis.internal:6379/0?ssl_cert_reqs=required",
     "rediss://redis.internal:6380/0?ssl_validate_ocsp=false",
     "redis://redis.internal:6379/0?encoder_class=x",
+    "redis://?host=other.example",
+    "redis://redis.internal:6379/0?port=7000",
+    "redis://redis.internal/0?port=7000",
+    "redis://redis.internal:6379?db=3",
+    "redis://redis.internal:6379/0?path=/run/redis.sock",
+    "redis://redis.internal:6379/0?parser_class=x",
+    "redis://redis.internal:6379/0?credential_provider=x",
+    "redis://redis.internal:6379/0?retry=x",
+    "redis://redis.internal:6379/0?redis_connect_func=x",
+    "redis://redis.internal:6379/0?event_dispatcher=x",
+    "rediss://redis.internal:6380/0?ssl_min_version=TLSv1_2",
 )
 _UNUSABLE_QUERY_IDS = (
     "negative-pool-size",
@@ -55,6 +68,17 @@ _UNUSABLE_QUERY_IDS = (
     "tls-key-on-a-plain-url",
     "key-only-the-sync-package-takes",
     "key-only-the-asyncio-package-takes",
+    "host-key-with-no-host-in-the-url",
+    "port-key-beside-the-url-port",
+    "port-key-with-no-port-in-the-url",
+    "db-key",
+    "path-key",
+    "parser-class-needs-a-class",
+    "credential-provider-needs-an-object",
+    "retry-needs-an-object",
+    "connect-callback-needs-a-function",
+    "event-dispatcher-needs-an-object",
+    "minimum-tls-version-needs-a-tls-version",
 )
 _INTERPRETER_VARIABLES = ("PATH", "SYSTEMROOT")
 
@@ -149,7 +173,9 @@ def test_a_redis_url_with_an_at_sign_after_the_network_location_refuses_the_sett
         "redis://redis.internal:6379/0?socket_timeout=5&protocol=3&username=u&password=p",
         "rediss://h:6380/0?ssl_cert_reqs=required",
         "rediss://h:6380/0?ssl_ca_certs=/etc/ssl/ca.pem",
-        "rediss://h:6380/0?ssl_certfile=/etc/ssl/c.pem&ssl_keyfile=/etc/ssl/k.pem&ssl_min_version=TLSv1_2",
+        "rediss://h:6380/0?ssl_certfile=/c.pem&ssl_keyfile=/k.pem",
+        "redis://redis.internal:6379/0?socket_timeout=5",
+        "redis://redis.internal:6379/0?client_name=ascend&encoding=utf-8",
     ],
     ids=[
         "redis",
@@ -161,7 +187,9 @@ def test_a_redis_url_with_an_at_sign_after_the_network_location_refuses_the_sett
         "query-keys-redis-py-reads",
         "rediss-certificate-check",
         "rediss-certificate-authority",
-        "rediss-client-certificate-and-minimum-version",
+        "rediss-client-certificate",
+        "parsed-key",
+        "text-keys-both-connection-classes-take",
     ],
 )
 def test_a_redis_or_rediss_url_is_accepted(redis_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -322,3 +350,84 @@ def test_the_service_refuses_a_query_the_rate_limiter_cannot_use_before_building
     assert "pydantic_core._pydantic_core.ValidationError" in answer.stderr
     assert f"Value error, {_REFUSAL}" in answer.stderr
     assert "must be a positive integer" not in answer.stderr
+
+
+class _TextConnection:
+    def __init__(self, label: str | None = None) -> None:
+        self.label = label
+
+
+class _UnannotatedConnection:
+    def __init__(self, label: str | None = None) -> None:
+        self.label = label
+
+
+class _UnresolvableConnection:
+    def __init__(self, label: str | None = None) -> None:
+        self.label = label
+
+
+class _ObjectConnection:
+    def __init__(self, label: object = None) -> None:
+        self.label = label
+
+
+class _AnyConnection:
+    def __init__(self, label: Any = None) -> None:
+        self.label = label
+
+
+class _FlagConnection:
+    def __init__(self, label: bool = False) -> None:
+        self.label = label
+
+
+class _OtherKeyConnection:
+    def __init__(self, other: str | None = None) -> None:
+        self.other = other
+
+
+del _UnannotatedConnection.__init__.__annotations__["label"]
+_UnresolvableConnection.__init__.__annotations__["label"] = "_NoSuchType"
+
+
+@pytest.mark.parametrize(
+    ("sync_class", "async_class"),
+    [(_TextConnection, _TextConnection), (_UnannotatedConnection, _TextConnection)],
+    ids=["text-in-both", "unannotated-in-one-and-text-in-the-other"],
+)
+def test_a_key_both_connection_classes_take_as_text_is_readable(sync_class: type, async_class: type) -> None:
+    # when
+    keys = readable_query_keys(sync_class, async_class)
+
+    # then
+    assert "label" in keys
+
+
+@pytest.mark.parametrize(
+    ("sync_class", "async_class"),
+    [
+        (_UnresolvableConnection, _TextConnection),
+        (_UnannotatedConnection, _UnannotatedConnection),
+        (_ObjectConnection, _TextConnection),
+        (_AnyConnection, _TextConnection),
+        (_FlagConnection, _FlagConnection),
+        (_OtherKeyConnection, _TextConnection),
+    ],
+    ids=[
+        "unresolvable-annotation",
+        "unannotated-in-both",
+        "object-in-one",
+        "any-in-one",
+        "bool-in-both",
+        "taken-by-one-class-only",
+    ],
+)
+def test_a_key_not_taken_as_text_by_both_connection_classes_is_not_readable(
+    sync_class: type, async_class: type
+) -> None:
+    # when
+    keys = readable_query_keys(sync_class, async_class)
+
+    # then
+    assert "label" not in keys

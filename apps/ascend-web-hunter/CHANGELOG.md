@@ -512,6 +512,13 @@ after the last of them. The later three add their own lines.
   the TLS keys of a `rediss://` URL, such as `?ssl_cert_reqs=required` or `?ssl_ca_certs=/etc/ssl/ca.pem`, keep
   working, while the same keys on a `redis://` URL and a key only one package takes, such as `ssl_validate_ocsp`, stop
   the service when the settings load. ADR-022 D10 records it.
+- A query key of `REDIS_URL` that redis-py does not parse counts as read only when both connection classes of the
+  scheme take a str for it, read from their type annotations, and the query keys `host`, `port`, `path` and `db` stop
+  the service when the settings load. Before, `redis://?host=other.example` and `redis://redis.internal/0?port=7000`
+  reached an address the startup banner did not show, and a key that needs a Python object, such as `parser_class`,
+  `credential_provider` or `retry`, or `ssl_min_version`, which redis-py needs as an `ssl.TLSVersion`, loaded and then
+  failed at the first connection. The text TLS keys of a `rediss://` URL, such as `ssl_cert_reqs`, `ssl_ca_certs`,
+  `ssl_certfile` and `ssl_keyfile`, keep working. The database goes in the URL path. ADR-022 D10 records it.
 
 ## [0.0.15] - <release date>
 

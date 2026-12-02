@@ -618,7 +618,7 @@ A NoVNC save that replaces the login SHALL also keep no cookie, localStorage ite
 
 ### Requirement: A REDIS_URL that is no Redis URL stops the service
 
-The settings SHALL refuse, as they load and before the rate limiter is built, with a fixed message, an empty `REDIS_URL` and one that does not start with `redis://` or `rediss://`, that redis-py cannot read or build a pool from, or that holds an `@` after the host, a `%` in the host outside an IPv6 zone, a port with no host, or a query key redis-py does not read. No log, banner line or error SHALL show its password or user name. The banner SHALL show only its scheme, host and port.
+Before the rate limiter, the settings SHALL refuse with a fixed message an empty `REDIS_URL` and one not starting with `redis://` or `rediss://`, that redis-py cannot read or pool, or with an `@` after the host, a `%` in the host outside an IPv6 zone, a port and no host, a `host`, `port`, `path` or `db` query key, or a key redis-py neither parses nor takes as text in both connection classes. No log, banner or error SHALL show its password or user name, the banner only its scheme, host and port.
 
 #### Scenario: A password with a slash
 
@@ -663,6 +663,16 @@ The settings SHALL refuse, as they load and before the rate limiter is built, wi
 #### Scenario: A query key only one redis-py package takes
 
 - **WHEN** `REDIS_URL` is `rediss://redis.internal:6380/0?ssl_validate_ocsp=false`, which only the sync `SSLConnection` takes
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+
+#### Scenario: A host query key
+
+- **WHEN** `REDIS_URL` is `redis://?host=other.example` or `redis://redis.internal/0?port=7000`, whose address redis-py takes from the query
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+
+#### Scenario: A query key that needs an object
+
+- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?parser_class=x`, `redis://redis.internal:6379/0?retry=x` or `rediss://redis.internal:6380/0?ssl_min_version=TLSv1_2`
 - **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
 
 #### Scenario: A Unix socket address with a password

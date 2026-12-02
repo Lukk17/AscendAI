@@ -3,8 +3,10 @@
 import codecs
 import inspect
 import re
+import types
 from collections.abc import Iterable
-from typing import Final
+from enum import Enum, auto
+from typing import Final, Union, get_args, get_origin, get_type_hints
 from urllib.parse import SplitResult, parse_qsl, unquote, urlsplit
 
 import redis
@@ -19,6 +21,9 @@ UNREADABLE_REDIS_URL_REFUSAL: Final[str] = (
 )
 MISSING_REDIS_URL_REFUSAL: Final[str] = "REDIS_URL is required, ascend-web-hunter needs Redis"
 PARSED_QUERY_KEYS: Final[frozenset[str]] = frozenset(URL_QUERY_ARGUMENT_PARSERS)
+URL_PART_QUERY_KEYS: Final[frozenset[str]] = frozenset({"host", "port", "path", "db"})
+_UNION_ORIGINS: Final = (Union, types.UnionType)
+_UNRESOLVED_HINT_ERRORS: Final = (NameError, TypeError, AttributeError, SyntaxError)
 _NAMED_PARAMETER_KINDS: Final = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
 _USER_INFO_SEPARATOR: Final[str] = "@"
 _PERCENT: Final[str] = "%"
@@ -45,22 +50,73 @@ def require_readable_redis_url(url: str) -> None:
         sync_pool = redis.ConnectionPool.from_url(url)
         async_pool = redis.asyncio.ConnectionPool.from_url(url)
         codecs.lookup(str(options.get("encoding", _DEFAULT_ENCODING)))
-        readable_keys = PARSED_QUERY_KEYS | (
-            _keyword_parameters(sync_pool.connection_class) & _keyword_parameters(async_pool.connection_class)
-        )
+        readable_keys = readable_query_keys(sync_pool.connection_class, async_pool.connection_class)
     except Exception:
         raise ValueError(UNREADABLE_REDIS_URL_REFUSAL) from None
     if not names_the_host_of_its_port or not query_keys <= readable_keys or _hides_a_separator(parts):
         raise ValueError(UNREADABLE_REDIS_URL_REFUSAL)
 
 
-def _keyword_parameters(connection_class: type) -> frozenset[str]:
-    """The keyword arguments *connection_class* takes, following ``**kwargs`` up its bases."""
-    signatures = [inspect.signature(owner).parameters.values() for owner in connection_class.__mro__]
-    passes_keywords_on = [_takes_any_keyword(parameters) for parameters in signatures]
-    reached = signatures[: passes_keywords_on.index(False) + 1]
+def readable_query_keys(sync_class: type, async_class: type) -> frozenset[str]:
+    """The query keys a URL may hold for the two connection classes of its scheme.
 
-    return frozenset(p.name for parameters in reached for p in parameters if p.kind in _NAMED_PARAMETER_KINDS)
+    A key redis-py parses is readable, and so is a key both classes take as a str. A key that names the host,
+    the port, the socket path or the database is never readable.
+    """
+    sync_annotations = _keyword_annotations(sync_class)
+    async_annotations = _keyword_annotations(async_class)
+    shared = sync_annotations.keys() & async_annotations.keys()
+    text_keys = {key for key in shared if _takes_text((sync_annotations[key], async_annotations[key]))}
+
+    return (PARSED_QUERY_KEYS | text_keys) - URL_PART_QUERY_KEYS
+
+
+class _Hint(Enum):
+    ABSENT = auto()
+    UNRESOLVED = auto()
+
+
+def _keyword_annotations(connection_class: type) -> dict[str, object]:
+    """Each keyword argument *connection_class* takes, mapped to its resolved annotation."""
+    annotations: dict[str, object] = {}
+    for owner in _owners_reached(connection_class):
+        hints = _resolved_hints(owner)
+        for parameter in inspect.signature(owner).parameters.values():
+            if parameter.kind in _NAMED_PARAMETER_KINDS:
+                annotations.setdefault(
+                    parameter.name,
+                    _Hint.UNRESOLVED if hints is None else hints.get(parameter.name, _Hint.ABSENT),
+                )
+
+    return annotations
+
+
+def _owners_reached(connection_class: type) -> tuple[type, ...]:
+    owners = connection_class.__mro__
+    passes_keywords_on = [
+        _takes_any_keyword(inspect.signature(owner).parameters.values()) for owner in owners
+    ]
+
+    return owners[: passes_keywords_on.index(False) + 1]
+
+
+def _resolved_hints(owner: type) -> dict[str, object] | None:
+    try:
+        return get_type_hints(inspect.getattr_static(owner, "__init__"))
+    except _UNRESOLVED_HINT_ERRORS:
+        return None
+
+
+def _takes_text(annotations: tuple[object, object]) -> bool:
+    if _Hint.UNRESOLVED in annotations:
+        return False
+    declared = [annotation for annotation in annotations if annotation is not _Hint.ABSENT]
+
+    return bool(declared) and all(_admits_str(annotation) for annotation in declared)
+
+
+def _admits_str(annotation: object) -> bool:
+    return annotation is str or (get_origin(annotation) in _UNION_ORIGINS and str in get_args(annotation))
 
 
 def _takes_any_keyword(parameters: Iterable[inspect.Parameter]) -> bool:

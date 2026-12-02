@@ -87,6 +87,10 @@ accepted when redis-py parses it or when the connection class redis-py uses for 
 argument in both the sync and the asyncio package, read from the installed classes, so the TLS keys of a `rediss://`
 URL such as `ssl_cert_reqs` and `ssl_ca_certs` work again, and the readiness probe and the extraction recipes lose their
 branches for an empty `REDIS_URL`, which the settings refuse.
+Amended a twenty-sixth time on 2026-12-02 after the review of commit `565b9dc`: in D10 a query key redis-py does not
+parse is accepted only when both connection classes of the scheme take a str for it, read from the resolved type
+annotations, so a key that needs a Python object, such as `parser_class`, `retry` or `ssl_min_version`, is refused, and
+the query keys `host`, `port`, `path` and `db`, which would override what the URL itself names, are refused.
 
 ## Context
 
@@ -597,10 +601,25 @@ installed redis package, or when the connection class of the pool redis-py build
 `rediss://` and `Connection` for `redis://`, takes it as a keyword argument in both the sync and the asyncio package.
 The rule reads those keyword arguments with `inspect.signature` along the method resolution order of each class, as
 far as `**kwargs` passes them on, and never from a written list. redis-py hands a key it does not parse to the
-connection class as it is, so the TLS keys of a `rediss://` URL, such as `ssl_cert_reqs`, `ssl_ca_certs`,
-`ssl_certfile`, `ssl_keyfile`, `ssl_check_hostname` and `ssl_min_version`, are accepted, as a managed Redis may need
-them. The same key on a `redis://` URL is refused, because the plain connection classes take no TLS key, and so is a
-key only one package takes, such as `ssl_validate_ocsp` of the sync `SSLConnection`, because the service uses both.
+connection class as it is, as a str. Since the twenty-sixth amendment such a key is accepted only when both
+connection classes take a str for it. The rule resolves the type annotation of the parameter in each class with
+`typing.get_type_hints`, and `str`, or a union that holds `str` such as `Optional[str]` or `Union[str, VerifyMode]`,
+takes a str. A parameter one class leaves unannotated, such as `ssl_cert_reqs` of the sync `SSLConnection`, follows
+the annotation of the other class. A parameter neither class annotates is refused, and so is one whose annotation does
+not resolve. So the TLS keys of a `rediss://` URL that carry a text, `ssl_cert_reqs`, `ssl_ca_certs`, `ssl_ca_path`,
+`ssl_ca_data`, `ssl_certfile`, `ssl_keyfile`, `ssl_password` and `ssl_ciphers`, are accepted, as a managed Redis may
+need them. A key that needs a Python object, such as `parser_class`, `credential_provider`, `redis_connect_func`,
+`retry` or `event_dispatcher`, is refused, because redis-py would build the pools with the text and fail at the first
+connection. So is `ssl_min_version`, typed `Optional[TLSVersion]`: redis-py sets the text as `minimum_version` of the
+TLS context, which raises a `TypeError` at the first TLS connect in both packages. The twenty-fifth amendment had
+accepted all of them. A key redis-py does not parse is refused on a `redis://` URL when the plain connection classes do
+not take it, such as `ssl_cert_reqs`, and so is a key only one package takes, such as `ssl_validate_ocsp` of the sync
+`SSLConnection`, because the service uses both. The parsed keys stay accepted on either scheme, the parsed TLS keys
+`ssl_check_hostname`, `ssl_include_verify_flags` and `ssl_exclude_verify_flags` included. The query keys `host`,
+`port`, `path` and `db` are refused on either scheme. redis-py's `parse_url` reads each of them from the query. `host`
+and `port` take effect when the URL names no host or no port, so `redis://?host=other.example` and
+`redis://redis.internal/0?port=7000` would reach an address the startup banner does not show, `db` wins over the
+database in the path, and `path` is no argument of a connection over TCP. The database belongs in the URL path.
 The twenty-fourth amendment had accepted only the parsed keys, `username` and `password`, which refused the TLS keys.
 Every other key is refused, and the rule builds a sync and an asyncio connection pool from the value without connecting
 and looks up an `encoding` parameter, so `?max_connections=-1`, `?cache=1`, `?encoding=bogus` and `?foo=bar` are
@@ -959,9 +978,11 @@ all seven checks of that time to the library guard, and its tests for status and
   redis-py cannot read or that leaves an `@` after the host, stops it too, so such a password must be percent-encoded.
   The startup banner shows the host and port of Redis, never its password or user name.
 - The service needs Redis. An empty `REDIS_URL` stops it at startup, so no deployment keeps sessions in memory. A
-  `REDIS_URL` with a query key that redis-py neither parses nor hands to the connection class of its scheme in both
-  its sync and its asyncio package stops it too. The TLS keys of a `rediss://` URL, such as `ssl_cert_reqs` or
-  `ssl_ca_certs`, are accepted, and the same keys on a `redis://` URL are refused.
+  `REDIS_URL` with a query key that redis-py does not parse and that the connection classes of its scheme do not both
+  take as a str stops it too, and so does the query key `host`, `port`, `path` or `db`. The TLS keys of a `rediss://`
+  URL that carry a text, such as `ssl_cert_reqs` or `ssl_ca_certs`, are accepted, the same keys on a `redis://` URL are
+  refused, and `ssl_min_version` is refused, because redis-py needs an `ssl.TLSVersion` for it, which a URL cannot
+  carry.
 
 ## Alternatives considered
 
