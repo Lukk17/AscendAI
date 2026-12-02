@@ -335,11 +335,13 @@ async def test_a_redis_clear_error_is_refused_as_an_unavailable_session_store() 
     manager.redis_client = mock_redis
 
     # when
-    with pytest.raises(SessionStoreUnavailableError):
+    with pytest.raises(SessionStoreUnavailableError) as raised:
         await manager.clear_session("https://example.com")
 
     # then
     mock_redis.delete.assert_awaited_once_with("session:example.com:default")
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
 
 
 @pytest.mark.asyncio

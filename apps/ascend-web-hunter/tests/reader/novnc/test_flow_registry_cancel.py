@@ -3,13 +3,15 @@
 import asyncio
 import json
 import time
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
+import redis.asyncio as redis
 
 from src.api.exceptions import NoVNCFlowNotFoundError
 from src.config.config import settings
+from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.novnc.flow_registry import (
     CANCELLED_OUTCOME,
     NoVNCFlow,
@@ -24,7 +26,10 @@ _KEY = flow_key_for(_URL, "default")
 
 
 def _registry(fake: FakeRedis | None = None) -> NoVNCFlowRegistry:
-    return NoVNCFlowRegistry(redis_client=fake)
+    if fake is None:
+        return NoVNCFlowRegistry()
+
+    return NoVNCFlowRegistry(redis_client=cast("redis.Redis", fake))
 
 
 async def _reserve(
@@ -169,15 +174,12 @@ async def test_cancel_of_an_unknown_or_finished_flow_raises_not_found() -> None:
         await registry.cancel("not-a-flow")
 
 
-async def test_cancel_without_redis_raises_not_found_for_a_flow_this_process_does_not_run() -> None:
+async def test_cancel_through_the_shared_redis_raises_not_found_for_a_flow_no_copy_runs() -> None:
     # given
-    registry = _registry(None)
+    registry = _registry()
 
     # when / then
-    with (
-        patch("src.reader.novnc.flow_registry.cookie_manager.redis_client", None),
-        pytest.raises(NoVNCFlowNotFoundError),
-    ):
+    with pytest.raises(NoVNCFlowNotFoundError):
         await registry.cancel("0123456789ab")
 
 
@@ -201,14 +203,13 @@ async def test_cancel_of_another_copys_flow_drops_its_record_and_asks_the_owner_
     assert (result.flow_id, result.outcome) == (remote.flow_id, "cancelled")
 
 
-async def test_cancel_requested_is_false_without_redis_and_on_a_redis_error() -> None:
+async def test_cancel_requested_is_false_without_a_cancel_record_and_on_a_redis_error() -> None:
     # given
     fake = FakeRedis()
     fake.fail_on.add("get")
 
     # when / then
-    with patch("src.reader.novnc.flow_registry.cookie_manager.redis_client", None):
-        assert await _registry(None).cancel_requested("0123456789ab") is False
+    assert await _registry().cancel_requested("0123456789ab") is False
     assert await _registry(fake).cancel_requested("0123456789ab") is False
 
 
@@ -287,8 +288,9 @@ async def test_the_last_result_is_none_once_its_redis_record_is_deleted() -> Non
 
 async def test_the_last_result_is_none_once_its_lifetime_passed_or_its_record_is_unreadable() -> None:
     # given
-    fake = FakeRedis()
-    registry = _registry(None)
+    failing = FakeRedis()
+    failing.fail_on.add("get")
+    registry = _registry(failing)
     stale = WindowResult(
         flow_id="0123456789ab",
         intervention_type="login",
@@ -296,13 +298,13 @@ async def test_the_last_result_is_none_once_its_lifetime_passed_or_its_record_is
         finished_at=time.time() - settings.SESSION_AUTH_TTL_SECONDS - 1,
     )
     registry._local_results[_KEY] = stale
-    await fake.set(f"novnc_window_result:{_KEY}", "{not json")
+    unreadable = FakeRedis()
+    await unreadable.set(f"novnc_window_result:{_KEY}", "{not json")
 
     # when / then
-    with patch("src.reader.novnc.flow_registry.cookie_manager.redis_client", None):
-        assert await registry.last_result(_KEY) is None
+    assert await registry.last_result(_KEY) is None
     assert _KEY not in registry._local_results
-    assert await _registry(fake).last_result(_KEY) is None
+    assert await _registry(unreadable).last_result(_KEY) is None
 
 
 async def test_the_result_record_lives_as_long_as_a_saved_login() -> None:
@@ -320,19 +322,21 @@ async def test_the_result_record_lives_as_long_as_a_saved_login() -> None:
     assert lifetime - 5 < expires_at - time.monotonic() <= lifetime
 
 
-async def test_without_redis_the_last_result_stays_in_the_process() -> None:
+async def test_the_last_result_is_kept_in_the_shared_redis_for_every_registry() -> None:
     # given
-    registry = _registry(None)
+    writer = _registry()
+    reader = _registry()
+    flow = await _reserve(writer)
 
     # when
-    with patch("src.reader.novnc.flow_registry.cookie_manager.redis_client", None):
-        flow = await _reserve(registry)
-        await registry.finish(flow, "browser_closed")
-        result = await registry.last_result(_KEY)
+    await writer.finish(flow, "browser_closed")
+    result = await reader.last_result(_KEY)
 
     # then
     assert result is not None
     assert (result.flow_id, result.outcome) == (flow.flow_id, "browser_closed")
+    assert reader._local_results == {}
+    assert await cookie_manager.redis_client.get(f"novnc_window_result:{_KEY}") is not None
 
 
 async def test_a_result_whose_redis_write_failed_is_served_from_the_process_once_redis_answers() -> None:

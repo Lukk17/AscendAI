@@ -543,6 +543,8 @@ async def test_connection_closed_by_server_reconnects_and_drops_the_cache_once(
     assert cleared == [1]
     assert len(fake.subscribers) == 2
     lost = [record for record in caplog.records if "connection lost" in record.message]
-    assert len(lost) == 1
-    assert lost[0].exc_info is not None
-    assert isinstance(lost[0].exc_info[1], redis.exceptions.ConnectionError)
+    assert [record.getMessage() for record in lost] == [
+        "read_cache_purge: connection lost, retrying: ConnectionError"
+    ]
+    assert lost[0].exc_info is None
+    assert _SERVER_CLOSED_CONNECTION not in caplog.text

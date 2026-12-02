@@ -146,7 +146,7 @@ class _ServiceLifespan:
             try:
                 await self._crawl_redis.aclose()
             except Exception as exc:
-                logger.warning("shutdown: failed to close crawl Redis: %s", exc)
+                logger.warning("shutdown: failed to close crawl Redis: %s", type(exc).__name__)
             finally:
                 self._crawl_redis = None
         if self._purge_subscriber is not None:

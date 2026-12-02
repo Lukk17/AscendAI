@@ -126,8 +126,8 @@ async def run_subscriber(
                     reader.clear_cache_for_domain(domain)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            logger.warning("read_cache_purge: connection lost, retrying", exc_info=True)
+        except Exception as exc:
+            logger.warning("read_cache_purge: connection lost, retrying: %s", type(exc).__name__)
         finally:
             await _unsubscribe(pubsub)
             await _close(pubsub)

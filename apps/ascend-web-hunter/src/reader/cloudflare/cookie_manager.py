@@ -1044,12 +1044,14 @@ class CookieManager:
             browser_family=None,
             window_replay=None,
         )
+        saved = True
         try:
             await self._saved_capture(domain, effective_profile, capture)
         except _RedisFailedError as failure:
             self._report_save_failure(domain, effective_profile, failure)
-
-            raise SessionStoreUnavailableError from None
+            saved = False
+        if not saved:
+            raise SessionStoreUnavailableError
 
     @classmethod
     def _report_save_failure(cls, domain: str, profile: str, failure: _RedisFailedError) -> None:
@@ -1697,14 +1699,15 @@ class CookieManager:
             return False
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
+        existed: bool | None = None
         try:
             existed = bool(await self.redis_client.delete(self._redis_key(domain, effective_profile)))
             REDIS_OPS_TOTAL.labels(op="delete", result="success").inc()
         except Exception as e:
             REDIS_OPS_TOTAL.labels(op="delete", result="error").inc()
             self._log_redis_failure("clear", domain, effective_profile, _RedisFailedError(type(e).__name__))
-
-            raise SessionStoreUnavailableError from None
+        if existed is None:
+            raise SessionStoreUnavailableError
 
         logger.info("[CookieManager] Cleared session for %s (profile=%s)", domain, effective_profile)
 

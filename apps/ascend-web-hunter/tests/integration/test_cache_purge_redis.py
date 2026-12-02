@@ -148,5 +148,7 @@ async def test_killed_subscriber_connection_reconnects_and_drops_the_cache_once(
     # then
     assert cleared == [1]
     lost = [record for record in caplog.records if "connection lost" in record.message]
-    assert len(lost) == 1
-    assert lost[0].exc_info is not None
+    assert [record.getMessage() for record in lost] == [
+        "read_cache_purge: connection lost, retrying: ConnectionError"
+    ]
+    assert lost[0].exc_info is None

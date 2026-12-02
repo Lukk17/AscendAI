@@ -38,7 +38,7 @@ async def test_lifespan_starts_one_task_per_worker_and_stops_them() -> None:
 
 
 @pytest.mark.asyncio
-async def test_lifespan_exit_tolerates_crawl_redis_close_failure() -> None:
+async def test_lifespan_exit_tolerates_crawl_redis_close_failure(caplog: pytest.LogCaptureFixture) -> None:
     # given a crawl client whose close fails
     from typing import Any
     from unittest.mock import AsyncMock
@@ -62,13 +62,16 @@ async def test_lifespan_exit_tolerates_crawl_redis_close_failure() -> None:
     ):
         await lifespan.__aenter__()
         failing: Any = AsyncMock()
-        failing.aclose.side_effect = RuntimeError("close failed")
+        failing.aclose.side_effect = RuntimeError("close failed for redis://:hunter2@redis.internal:6379")
         lifespan._crawl_redis = failing
-        await lifespan.__aexit__(None, None, None)
+        with caplog.at_level("WARNING", logger="src.main"):
+            await lifespan.__aexit__(None, None, None)
 
-    # then the client is dropped anyway
+    # then the client is dropped anyway and the warning names only the failure type
     assert lifespan._crawl_redis is None
     assert lifespan._crawl_tasks == []
+    assert "shutdown: failed to close crawl Redis: RuntimeError" in caplog.messages
+    assert "hunter2" not in caplog.text
 
 
 @pytest.mark.asyncio

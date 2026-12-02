@@ -51,7 +51,11 @@ from src.crawl.result_store import (
 )
 from src.crawl.robots import ROBOTS_SKIP_REASON, RobotsStore, origin_of
 from src.fetch.pinned_fetch import browser_url
-from src.observability.safe_address import address_without_query, exception_text_without_queries
+from src.observability.safe_address import (
+    address_without_query,
+    exception_text_for_log,
+    exception_text_without_queries,
+)
 from src.proxy.proxy_provider import crawl_proxy
 from src.reader.browser_guard import web_hunter_fetch_policy
 from src.reader.cloudflare.cookie_manager import cookie_manager
@@ -175,7 +179,7 @@ class Worker:
         try:
             members = await self._frontier.list_runnable()
         except Exception as exc:
-            logger.warning("crawl: runnable read failed: %s", exc)
+            logger.warning("crawl: runnable read failed: %s", type(exc).__name__)
             return False
         self._drop_caches_of_ended_jobs(members)
         for member in members:
@@ -183,9 +187,7 @@ class Worker:
                 if await self._drain_member(member):
                     return True
             except Exception as exc:
-                logger.warning(
-                    "crawl: sweep of job %s failed: %s", member, exception_text_without_queries(exc)
-                )
+                logger.warning("crawl: sweep of job %s failed: %s", member, exception_text_for_log(exc))
         return False
 
     def _drop_caches_of_ended_jobs(self, members: list[str]) -> None:
@@ -201,7 +203,7 @@ class Worker:
         try:
             record = await self._load_record(tenant_id, job_id)
         except Exception as exc:
-            logger.warning("crawl: job read failed for %s: %s", member, exc)
+            logger.warning("crawl: job read failed for %s: %s", member, type(exc).__name__)
             return False
         if record is None or record.state in TERMINAL_STATES:
             await self._frontier.remove_runnable_member(member)
@@ -253,7 +255,7 @@ class Worker:
                 robots_skip_factor=settings.CRAWL_ROBOTS_SKIP_FACTOR,
             )
         except Exception as exc:
-            logger.warning("crawl: claim failed for %s: %s", member, exc)
+            logger.warning("crawl: claim failed for %s: %s", member, type(exc).__name__)
             return False
         status = answer[0]
         if status == "gone":
@@ -345,7 +347,7 @@ class Worker:
                     logger.warning(
                         "crawl: page processing of %s failed: %s",
                         address_without_query(url),
-                        exception_text_without_queries(exc),
+                        exception_text_for_log(exc),
                     )
                     page = DROPPED_PAGE
         await self._finish(
@@ -451,7 +453,7 @@ class Worker:
                 links_json=json.dumps(kept),
             )
         except Exception as exc:
-            logger.warning("crawl: sitemap seed write failed for %s: %s", job_id, exc)
+            logger.warning("crawl: sitemap seed write failed for %s: %s", job_id, type(exc).__name__)
         return skipped
 
     def _filter_link(self, record: JobRecord, raw: str, depth: int) -> str | None:
@@ -692,7 +694,7 @@ class Worker:
             logger.warning(
                 "crawl: recrawl write failed for %s: %s",
                 address_without_query(url),
-                exception_text_without_queries(exc),
+                exception_text_for_log(exc),
             )
             return None
 
@@ -733,7 +735,7 @@ class Worker:
                 robots_skip_factor=settings.CRAWL_ROBOTS_SKIP_FACTOR,
             )
         except Exception as exc:
-            logger.warning("crawl: finish failed for %s: %s", member, exc)
+            logger.warning("crawl: finish failed for %s: %s", member, type(exc).__name__)
             return
         status = answer[0]
         if status in ("succeeded", "failed"):
@@ -751,7 +753,11 @@ class Worker:
                     tenant_id, written.scope, written.url, written.recrawl_value, written.prior
                 )
         except Exception as exc:
-            logger.warning("crawl: cleanup of cancelled page %s failed: %s", written.page_key, exc)
+            logger.warning(
+                "crawl: cleanup of cancelled page %s failed: %s",
+                written.page_key,
+                exception_text_for_log(exc),
+            )
 
     async def _finalize(self, tenant_id: str, job_id: str, member: str) -> None:
         try:
@@ -763,7 +769,7 @@ class Worker:
                 await self._write_index(tenant_id, job_id)
             await self._frontier.delete_frontier(tenant_id, job_id, record.domains)
         except Exception as exc:
-            logger.warning("crawl: finalize failed for %s: %s", member, exc)
+            logger.warning("crawl: finalize failed for %s: %s", member, exception_text_for_log(exc))
         finally:
             self._drop_job_caches(job_id)
 

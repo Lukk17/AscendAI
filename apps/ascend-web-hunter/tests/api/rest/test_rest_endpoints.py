@@ -2,6 +2,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import redis.asyncio as redis
 from ascend_python_common.uri_guard import UnsafeUriError
 from httpx import AsyncClient
 
@@ -513,7 +514,7 @@ async def test_list_interventions_reports_each_flow_once(
         profile="work",
         intervention_type="login",
     )
-    other_registry = NoVNCFlowRegistry(redis_client=fake)
+    other_registry = NoVNCFlowRegistry(redis_client=cast("redis.Redis", fake))
     await other_registry.reserve(
         key=flow_key_for("https://listed-c.com/1", "default"),
         url="https://listed-c.com/1",

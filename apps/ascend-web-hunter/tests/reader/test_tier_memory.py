@@ -13,6 +13,8 @@ from src.reader.cloudflare.cookie_manager import CookieManager
 
 _URL = "https://example.com/article"
 
+_REDIS_FAILURE_TEXT = "lost the connection to redis://:hunter2@redis.internal:6379"
+
 
 class _FakeRedis:
     """Minimal async Redis double honouring setex TTLs and failing on demand."""
@@ -24,7 +26,7 @@ class _FakeRedis:
 
     async def get(self, key: str) -> str | None:
         if self.fail_get:
-            raise RuntimeError("redis down")
+            raise RuntimeError(_REDIS_FAILURE_TEXT)
 
         entry = self.store.get(key)
         if entry is None:
@@ -40,7 +42,7 @@ class _FakeRedis:
 
     async def set(self, key: str, value: str, ex: int | None = None) -> None:
         if self.fail_set:
-            raise RuntimeError("redis down")
+            raise RuntimeError(_REDIS_FAILURE_TEXT)
 
         self.store[key] = (value, time.monotonic() + (ex or 0))
 
@@ -147,7 +149,9 @@ async def test_redis_error_returns_none_and_logs_warning(
 
     # then
     assert remembered is None
-    assert any("failed to load tier memory" in record.getMessage() for record in caplog.records)
+    assert [record.getMessage() for record in caplog.records] == [
+        "[tier_memory] failed to load tier memory from Redis: RuntimeError"
+    ]
 
 
 @pytest.mark.asyncio
@@ -166,7 +170,9 @@ async def test_record_redis_error_logs_without_raising(
         await tier_memory.record(_URL, "4b-camoufox")
 
     # then
-    assert any("failed to save tier memory" in record.getMessage() for record in caplog.records)
+    assert [record.getMessage() for record in caplog.records] == [
+        "[tier_memory] failed to save tier memory to Redis: RuntimeError"
+    ]
 
 
 @pytest.mark.asyncio

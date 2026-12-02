@@ -41,7 +41,7 @@ async def get(url: str) -> str | None:
         raw = await cookie_manager.redis_client.get(key)
     except Exception as exc:
         REDIS_OPS_TOTAL.labels(op="get", result="error").inc()
-        logger.warning("[tier_memory] failed to load tier memory from Redis: %s", exc)
+        logger.warning("[tier_memory] failed to load tier memory from Redis: %s", type(exc).__name__)
 
         return None
 
@@ -71,4 +71,4 @@ async def record(url: str, tier: str) -> None:
         REDIS_OPS_TOTAL.labels(op="set", result="success").inc()
     except Exception as exc:
         REDIS_OPS_TOTAL.labels(op="set", result="error").inc()
-        logger.warning("[tier_memory] failed to save tier memory to Redis: %s", exc)
+        logger.warning("[tier_memory] failed to save tier memory to Redis: %s", type(exc).__name__)

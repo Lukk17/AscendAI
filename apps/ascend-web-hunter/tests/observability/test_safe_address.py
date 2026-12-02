@@ -2,11 +2,14 @@ import hashlib
 import time
 
 import pytest
+from redis.exceptions import AuthenticationError
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from src.observability.safe_address import (
     MAX_EXCEPTION_TEXT_LENGTH,
     address_digest,
     address_without_query,
+    exception_text_for_log,
     exception_text_without_queries,
 )
 
@@ -153,3 +156,29 @@ def test_an_unparseable_string_still_gives_a_digest(text: str) -> None:
     # then
     assert len(digest) == 12
     assert all(character in "0123456789abcdef" for character in digest)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RedisConnectionError("lost the connection to redis://:hunter2@redis.internal:6379"),
+        AuthenticationError("invalid password hunter2"),
+    ],
+)
+def test_the_log_text_of_a_redis_error_is_its_type_name_only(failure: Exception) -> None:
+    # when
+    text = exception_text_for_log(failure)
+
+    # then
+    assert text == type(failure).__name__
+
+
+def test_the_log_text_of_any_other_error_is_its_text_without_queries() -> None:
+    # given
+    failure = RuntimeError("read of https://example.com/page?token=secret failed")
+
+    # when
+    text = exception_text_for_log(failure)
+
+    # then
+    assert text == "read of https://example.com/page failed"

@@ -470,6 +470,12 @@ after the last of them. The later three add their own lines.
   and the type of the parse failure. Before, the session store fell back to memory and the log line could show the
   address with its password. No Redis client of the service shows the password or the user name of `REDIS_URL` in a
   log line or an error.
+- No log line of a Redis failure in the tier memory, the NoVNC flow registry, the read cache purge, the crawl worker or
+  the shutdown of the crawl Redis client shows the Redis error text, which can name the Redis address. Each names the
+  exception type, and a crawl worker line that also covers the object store, a page read or a robots fetch keeps the
+  text of such a failure without its queries. The read cache purge logs no traceback when its connection is lost. The
+  `storage_unavailable` refusal of a session import or clear carries neither a cause nor a context. ADR-022 D10 records
+  it.
 - A stored session text that is a JSON value other than an object, or nests too deep for the parser, reads as no
   session with one warning that names the type, instead of failing the read.
 - A solved CAPTCHA compares the origins its replay left out in the form the browser writes them, so an origin

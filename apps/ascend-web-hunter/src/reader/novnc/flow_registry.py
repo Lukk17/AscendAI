@@ -43,6 +43,8 @@ from src.reader.novnc.window_layout import WindowRect, rect_for_slot
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    import redis.asyncio as redis
+
 logger = logging.getLogger(__name__)
 
 NOVNC_FLOW_KEY_PREFIX = "novnc_flow:"
@@ -210,13 +212,13 @@ class NoVNCFlow:
 class NoVNCFlowRegistry:
     """Owns this process's window slots and the shared Redis flow records."""
 
-    def __init__(self, redis_client: Any | None = None) -> None:
+    def __init__(self, redis_client: redis.Redis | None = None) -> None:
         self._redis = redis_client
         self._local: dict[str, NoVNCFlow] = {}
         self._local_results: dict[str, WindowResult] = {}
         self._results_missing_from_redis: set[str] = set()
 
-    def _client(self) -> Any | None:
+    def _client(self) -> redis.Redis:
         if self._redis is not None:
             return self._redis
 
@@ -250,26 +252,24 @@ class NoVNCFlowRegistry:
     async def find(self, key: str) -> NoVNCFlow | None:
         """Return the live flow for *key*, from Redis or, when Redis holds
         none, from this process's flows once their address is published."""
-        client = self._client()
-        if client is not None:
+        try:
+            raw = await self._client().get(_redis_key(key))
+        except Exception as exc:
+            logger.warning(
+                "NoVNCFlowRegistry: Redis read failed for key=%s: %s; using process-only flows",
+                key,
+                type(exc).__name__,
+            )
+            raw = None
+        if raw:
             try:
-                raw = await client.get(_redis_key(key))
+                return NoVNCFlow.from_record(json.loads(raw))
             except Exception as exc:
                 logger.warning(
-                    "NoVNCFlowRegistry: Redis read failed for key=%s: %s; using process-only flows",
+                    "NoVNCFlowRegistry: ignoring unreadable record for key=%s: %s",
                     key,
                     exc,
                 )
-                raw = None
-            if raw:
-                try:
-                    return NoVNCFlow.from_record(json.loads(raw))
-                except Exception as exc:
-                    logger.warning(
-                        "NoVNCFlowRegistry: ignoring unreadable record for key=%s: %s",
-                        key,
-                        exc,
-                    )
 
         local = self._local_flow_for(key)
         if local is None:
@@ -377,11 +377,9 @@ class NoVNCFlowRegistry:
                 raise
         record = json.dumps(flow.to_record())
         redis_key = _redis_key(flow.key)
+        client = self._client()
 
         for _ in range(_RESERVE_ATTEMPTS):
-            client = self._client()
-            if client is None:
-                return self._keep(flow)
             try:
                 won = await client.set(redis_key, record, nx=True, px=_remaining_lease_ms(flow))
                 if won:
@@ -394,7 +392,9 @@ class NoVNCFlowRegistry:
                     self._abandon(flow)
 
                     return winner
-                if await client.eval(_TAKEOVER_SCRIPT, 1, redis_key, raw, record, _remaining_lease_ms(flow)):
+                if await client.eval(
+                    _TAKEOVER_SCRIPT, 1, redis_key, raw, record, str(_remaining_lease_ms(flow))
+                ):
                     return self._keep(flow)
             except Exception as exc:
                 logger.warning(
@@ -402,7 +402,7 @@ class NoVNCFlowRegistry:
                     "keeping process-only",
                     flow.flow_id,
                     flow.window.slot,
-                    exc,
+                    type(exc).__name__,
                 )
 
                 return self._keep(flow)
@@ -416,7 +416,7 @@ class NoVNCFlowRegistry:
         return self._keep(flow)
 
     @staticmethod
-    def _readable(raw: str, flow: NoVNCFlow) -> NoVNCFlow | None:
+    def _readable(raw: str | bytes, flow: NoVNCFlow) -> NoVNCFlow | None:
         try:
             return NoVNCFlow.from_record(json.loads(raw))
         except Exception as exc:
@@ -456,17 +456,15 @@ class NoVNCFlowRegistry:
         if flow is None:
             return
         NOVNC_ACTIVE_FLOWS.set(len(self._local))
-        client = self._client()
-        if client is not None:
-            try:
-                await client.eval(_RELEASE_SCRIPT, 1, _redis_key(flow.key), flow.flow_id)
-            except Exception as exc:
-                logger.warning(
-                    "NoVNCFlowRegistry: Redis release failed for flow_id=%s slot=%s: %s",
-                    flow.flow_id,
-                    flow.window.slot,
-                    exc,
-                )
+        try:
+            await self._client().eval(_RELEASE_SCRIPT, 1, _redis_key(flow.key), flow.flow_id)
+        except Exception as exc:
+            logger.warning(
+                "NoVNCFlowRegistry: Redis release failed for flow_id=%s slot=%s: %s",
+                flow.flow_id,
+                flow.window.slot,
+                type(exc).__name__,
+            )
         logger.info(
             "NoVNCFlowRegistry: released flow_id=%s slot=%s key=%s",
             flow.flow_id,
@@ -489,11 +487,8 @@ class NoVNCFlowRegistry:
             finished_at=time.time(),
         )
         self._local_results[flow.key] = result
-        client = self._client()
-        if client is None:
-            return
         try:
-            await client.set(
+            await self._client().set(
                 f"{NOVNC_WINDOW_RESULT_KEY_PREFIX}{flow.key}",
                 json.dumps(result.to_dict()),
                 px=_result_lifetime_seconds() * 1000,
@@ -504,7 +499,7 @@ class NoVNCFlowRegistry:
                 "NoVNCFlowRegistry: Redis write of the window result failed for flow_id=%s: %s; "
                 "keeping it process-only",
                 flow.flow_id,
-                exc,
+                type(exc).__name__,
             )
 
             return
@@ -514,30 +509,28 @@ class NoVNCFlowRegistry:
         """Return how the last window for *key* ended, or None.
 
         Redis is the record whenever it answers, so a deleted key answers None.
-        The process copy is read without Redis, when the Redis read fails, and
-        while it is current for a key whose last Redis write failed.
+        The process copy is read when the Redis read fails, and while it is
+        current for a key whose last Redis write failed.
         """
         if key in self._results_missing_from_redis:
             unwritten = self._current_local_result(key)
             if unwritten is not None:
                 return unwritten
             self._results_missing_from_redis.discard(key)
-        client = self._client()
-        if client is not None:
-            try:
-                raw = await client.get(f"{NOVNC_WINDOW_RESULT_KEY_PREFIX}{key}")
-                if raw is None:
-                    self._local_results.pop(key, None)
+        try:
+            raw = await self._client().get(f"{NOVNC_WINDOW_RESULT_KEY_PREFIX}{key}")
+            if raw is None:
+                self._local_results.pop(key, None)
 
-                    return None
+                return None
 
-                return WindowResult(**json.loads(raw))
-            except Exception as exc:
-                logger.warning(
-                    "NoVNCFlowRegistry: window result for key=%s unreadable: %s; using the process copy",
-                    key,
-                    exc,
-                )
+            return WindowResult(**json.loads(raw))
+        except Exception as exc:
+            logger.warning(
+                "NoVNCFlowRegistry: window result for key=%s unreadable: %s; using the process copy",
+                key,
+                type(exc).__name__,
+            )
 
         return self._current_local_result(key)
 
@@ -588,7 +581,6 @@ class NoVNCFlowRegistry:
 
     async def _cancel_remote(self, flow: NoVNCFlow) -> None:
         client = self._client()
-        assert client is not None
         await client.set(f"{NOVNC_FLOW_CANCEL_KEY_PREFIX}{flow.flow_id}", "1", px=_remaining_record_ms(flow))
         await client.eval(_RELEASE_SCRIPT, 1, _redis_key(flow.key), flow.flow_id)
         await self._record_result(flow, CANCELLED_OUTCOME)
@@ -601,13 +593,12 @@ class NoVNCFlowRegistry:
 
     async def cancel_requested(self, flow_id: str) -> bool:
         """Return whether another container asked to close *flow_id*."""
-        client = self._client()
-        if client is None:
-            return False
         try:
-            return bool(await client.get(f"{NOVNC_FLOW_CANCEL_KEY_PREFIX}{flow_id}"))
+            return bool(await self._client().get(f"{NOVNC_FLOW_CANCEL_KEY_PREFIX}{flow_id}"))
         except Exception as exc:
-            logger.warning("NoVNCFlowRegistry: Redis cancel check failed for flow_id=%s: %s", flow_id, exc)
+            logger.warning(
+                "NoVNCFlowRegistry: Redis cancel check failed for flow_id=%s: %s", flow_id, type(exc).__name__
+            )
 
             return False
 
@@ -615,18 +606,20 @@ class NoVNCFlowRegistry:
         """Return the live flows of every container, ordered by start time."""
         client = self._client()
         flows: list[NoVNCFlow] = []
-        if client is None:
-            return self.local()
         try:
             keys = [key async for key in client.scan_iter(match=f"{NOVNC_FLOW_KEY_PREFIX}*")]
         except Exception as exc:
-            logger.warning("NoVNCFlowRegistry: Redis listing failed: %s; using process-only flows", exc)
+            logger.warning(
+                "NoVNCFlowRegistry: Redis listing failed: %s; using process-only flows", type(exc).__name__
+            )
             return self.local()
         for redis_key in keys:
             try:
                 raw = await client.get(redis_key)
             except Exception as exc:
-                logger.warning("NoVNCFlowRegistry: Redis read failed: %s; using process-only flows", exc)
+                logger.warning(
+                    "NoVNCFlowRegistry: Redis read failed: %s; using process-only flows", type(exc).__name__
+                )
                 return self.local()
             if not raw:
                 continue

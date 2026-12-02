@@ -202,7 +202,7 @@ async def test_novnc_get_html_releases_slot_when_vnc_url_resolution_fails() -> N
     Redis record must be gone before the exception propagates."""
     # given
     strategy = NoVNCStrategy()
-    fake = novnc_flow_registry._redis
+    fake: object = novnc_flow_registry._redis
     assert isinstance(fake, FakeRedis)
 
     # when

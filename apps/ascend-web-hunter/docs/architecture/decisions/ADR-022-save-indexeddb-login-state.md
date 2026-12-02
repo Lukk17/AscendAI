@@ -102,6 +102,11 @@ the installed redis-py, so `encoding`, `encoding_errors`, `protocol` and every o
 the rule encodes the user name, the password, the client name and `ssl_password` as UTF-8 and refuses a URL with no
 host, the rule and `redis_from_url` raise their fixed error with neither a cause nor a context, and the cookie manager
 has no memory store and always builds its Redis client with `redis_from_url`.
+Amended a twenty-ninth time on 2026-12-02 after the follow-ups of commit `4a8db9c`: in D10 the NoVNC flow registry
+always reads the Redis client of the cookie manager and has no branch for a missing client, every log line of a Redis
+failure in the tier memory, the NoVNC flow registry, the read cache purge, the crawl worker and the shutdown of the
+crawl Redis client names the exception type and never its text, and the import and the clear of a session raise
+`SessionStoreUnavailableError` after their `except` block, so it carries neither a cause nor a context.
 
 ## Context
 
@@ -583,10 +588,12 @@ amendment, so the service always has Redis, and the unit tests use fakeredis. Si
 `redis_from_url` note the failure inside the `except` block and raise their fixed error after it, so the error carries
 neither a cause nor a context. `raise ... from None` had hidden the cause but kept the context, and for a value that the
 Unicode normalization check of `urlsplit` refuses, or whose port is out of range or no number, the context text holds the
-whole password. Pydantic keeps the error the validator raised in the `ctx` of `errors()`, so nothing more is reachable
-there. Pydantic keeps the raw value as `input` of `errors()`, and every place the service turns a refusal into text,
-the text of the `ValidationError` under `hide_input_in_errors` and the startup check with `include_input=False`, leaves
-it out. Since the
+whole password. Since the twenty-ninth amendment `import_login` and `clear_session` do the same with
+`SessionStoreUnavailableError`, so a 503 `storage_unavailable` of an import or a clear carries neither the Redis error
+nor the internal error that named its type. Pydantic keeps the error the validator raised in the `ctx` of `errors()`, so
+nothing more is reachable there. Pydantic keeps the raw value as `input` of `errors()`, and every place the service
+turns a refusal into text, the text of the `ValidationError` under `hide_input_in_errors` and the startup check with
+`include_input=False`, leaves it out. Since the
 twenty-first amendment the settings also refuse, when they load and so before `src/api/rest/download_endpoints.py` and
 `src/main.py` hand `REDIS_URL` to the rate limiter, a `REDIS_URL` that is set and that the rule refuses, with one fixed
 message that names no part of the value. Since the twenty-third amendment that message is `REDIS_URL is not a redis://
@@ -683,10 +690,17 @@ readiness probe, is made through the same `redis_from_url` in `src/storage/redis
 makes the read answer that no session is stored, as when Redis holds no key, and a Redis call that fails during a save,
 a write over, a slide, a removal of IndexedDB or a clear writes nothing more and logs one error
 line that names the site, the profile and the exception type only, never the exception text, which can hold the Redis
-address. The eighteenth amendment kept a save in the memory store during a Redis outage and reconciled the two stores by
-`saved_at` on the next read. Such a memory copy could later replace a newer login in Redis, or a newer login could be
-lost, so it is gone. A NoVNC save, a browser tier save and a slide stay best effort. `POST /api/v2/web/session/import`
-calls `import_login`, which raises `SessionStoreUnavailableError` when Redis stored nothing, and a clear raises the
+address. Since the twenty-ninth amendment the log lines of a Redis failure in the tier memory, the NoVNC flow
+registry, the read cache purge, the crawl worker and the shutdown of the crawl Redis client name the exception type too,
+and the read cache purge logs no traceback when its connection is lost. A crawl worker line whose `try` also covers the
+object store, a page read or a robots fetch shows the text of such a failure without its queries through
+`exception_text_for_log` in `src/observability/safe_address.py`, and only the type name of a `RedisError`. The NoVNC
+flow registry reads the Redis client of the cookie manager, which always exists, so it keeps a flow in the process only
+after a Redis call failed, never because no client was built. The eighteenth amendment kept a save in the memory store
+during a Redis outage and reconciled the two stores by `saved_at` on the next read. Such a memory copy could later
+replace a newer login in Redis, or a newer login could be lost, so it is gone. A NoVNC save, a browser tier save and a
+slide stay best effort. `POST /api/v2/web/session/import` calls `import_login`, which raises
+`SessionStoreUnavailableError` when Redis stored nothing, and a clear raises the
 same error when Redis deleted nothing, so both answer 503 `storage_unavailable` on REST, and the MCP tool
 `session_clear` fails with `storage_unavailable: `. Before, both answered success, and a caller believed a login stored
 or an old login gone. The import purges the read cache only after the store took the login. A save of a new login in

@@ -237,6 +237,7 @@ async def test_a_redis_failure_while_clearing_refuses_the_clear_and_logs_one_err
 
     # then
     assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
     assert "hunter2" not in str(raised.value)
     assert direct.get(_REDIS_KEY) == stored
     assert "Cleared session" not in caplog.text
@@ -262,7 +263,7 @@ async def test_a_redis_failure_while_importing_a_login_refuses_the_import_and_wr
 
     # then
     assert raised.value.__cause__ is None
-    assert raised.value.__suppress_context__ is True
+    assert raised.value.__context__ is None
     assert "hunter2" not in str(raised.value)
     assert direct.get(_REDIS_KEY) == stored
     _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)

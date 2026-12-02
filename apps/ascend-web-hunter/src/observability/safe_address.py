@@ -4,6 +4,7 @@ from typing import Final
 from urllib.parse import urlsplit
 
 from ascend_python_common.startup_banner import strip_user_info
+from redis.exceptions import RedisError
 
 UNREADABLE_ADDRESS: Final[str] = "<unreadable address>"
 
@@ -49,3 +50,11 @@ def exception_text_without_queries(exc: BaseException) -> str:
         strip_user_info(_HTTP_ADDRESS.sub(_shown_address, capped))[:MAX_EXCEPTION_TEXT_LENGTH]
         or type(exc).__name__
     )
+
+
+def exception_text_for_log(exc: BaseException) -> str:
+    """The type name of a Redis error, else the text exception_text_without_queries gives."""
+    if isinstance(exc, RedisError):
+        return type(exc).__name__
+
+    return exception_text_without_queries(exc)

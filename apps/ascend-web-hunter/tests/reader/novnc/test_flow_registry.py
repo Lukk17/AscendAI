@@ -4,11 +4,12 @@ import asyncio
 import fnmatch
 import json
 import time
-from collections.abc import AsyncIterator
-from typing import Any
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
+import redis.asyncio as redis
 
 from src.api.exceptions import NoVNCFlowBusyException
 from src.config.config import settings
@@ -102,7 +103,10 @@ class FakeRedis:
 
 
 def _registry(fake: FakeRedis | None = None) -> NoVNCFlowRegistry:
-    return NoVNCFlowRegistry(redis_client=fake)
+    if fake is None:
+        return NoVNCFlowRegistry()
+
+    return NoVNCFlowRegistry(redis_client=cast("redis.Redis", fake))
 
 
 async def _reserve(
@@ -324,26 +328,104 @@ async def test_release_redis_error_frees_slot_with_warning(
     assert [record for record in caplog.records if record.levelname == "WARNING"] != []
 
 
-async def test_process_only_registry_without_redis(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_registry_without_its_own_client_keeps_its_records_in_the_shared_redis() -> None:
     # given
-    monkeypatch.setattr(cookie_manager, "redis_client", None)
     registry = _registry()
     flow = await _reserve(registry, "https://site-a.com/1")
 
     # when
+    stored = await cookie_manager.redis_client.get(f"novnc_flow:{flow.key}")
     found = await registry.find(flow.key)
     listed = await registry.active()
     await registry.release(flow.flow_id)
 
     # then
+    assert stored is not None
+    assert json.loads(stored)["flow_id"] == flow.flow_id
     assert found is not None
     assert found.flow_id == flow.flow_id
     assert found.vnc_url == "http://vnc/vnc.html"
     assert registry.owns(found) is False
     assert [local.flow_id for local in listed] == [flow.flow_id]
     assert registry.local() == []
+    assert await cookie_manager.redis_client.get(f"novnc_flow:{flow.key}") is None
+
+
+async def _find_while_reads_fail(registry: NoVNCFlowRegistry, fake: FakeRedis) -> None:
+    flow = await _reserve(registry, "https://site-a.com/1")
+    fake.fail_on.add("get")
+    await registry.find(flow.key)
+
+
+async def _reserve_while_writes_fail(registry: NoVNCFlowRegistry, fake: FakeRedis) -> None:
+    fake.fail_on.add("set")
+    await _reserve(registry, "https://site-a.com/1")
+
+
+async def _release_while_scripts_fail(registry: NoVNCFlowRegistry, fake: FakeRedis) -> None:
+    flow = await _reserve(registry, "https://site-a.com/1")
+    fake.fail_on.add("eval")
+    await registry.release(flow.flow_id)
+
+
+async def _finish_while_writes_fail(registry: NoVNCFlowRegistry, fake: FakeRedis) -> None:
+    flow = await _reserve(registry, "https://site-a.com/1")
+    fake.fail_on.add("set")
+    await registry.finish(flow, "resolved")
+
+
+async def _last_result_while_reads_fail(registry: NoVNCFlowRegistry, fake: FakeRedis) -> None:
+    fake.fail_on.add("get")
+    await registry.last_result(flow_key_for("https://site-a.com/1", "default"))
+
+
+async def _cancel_check_while_reads_fail(registry: NoVNCFlowRegistry, fake: FakeRedis) -> None:
+    fake.fail_on.add("get")
+    await registry.cancel_requested("0123456789ab")
+
+
+async def _active_while_scans_fail(registry: NoVNCFlowRegistry, fake: FakeRedis) -> None:
+    await _reserve(registry, "https://site-a.com/1")
+    fake.fail_on.add("scan")
+    await registry.active()
+
+
+async def _active_while_reads_fail(registry: NoVNCFlowRegistry, fake: FakeRedis) -> None:
+    await _reserve(registry, "https://site-a.com/1")
+    fake.fail_on.add("get")
+    await registry.active()
+
+
+@pytest.mark.parametrize(
+    "failing_call",
+    [
+        _find_while_reads_fail,
+        _reserve_while_writes_fail,
+        _release_while_scripts_fail,
+        _finish_while_writes_fail,
+        _last_result_while_reads_fail,
+        _cancel_check_while_reads_fail,
+        _active_while_scans_fail,
+        _active_while_reads_fail,
+    ],
+)
+async def test_a_redis_failure_is_logged_with_its_type_name_and_never_its_text(
+    failing_call: Callable[[NoVNCFlowRegistry, FakeRedis], Awaitable[None]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    fake = FakeRedis()
+    registry = _registry(fake)
+
+    # when
+    with caplog.at_level("WARNING", logger="src.reader.novnc.flow_registry"):
+        await failing_call(registry, fake)
+
+    # then
+    warnings = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "RuntimeError" in warnings[0]
+    assert "boom" not in caplog.text
 
 
 async def test_active_and_local_are_ordered_by_start_time(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -592,7 +674,7 @@ async def test_shutdown_cancels_every_flow_inside_cancel_grace(
     # given
     fake = FakeRedis()
     registry = _registry(fake)
-    other = NoVNCFlowRegistry(redis_client=fake)
+    other = NoVNCFlowRegistry(redis_client=cast("redis.Redis", fake))
     other_flow = await _reserve(other, "https://other-site.com/9")
     first = await _reserve(registry, "https://site-a.com/1")
     second = await _reserve(registry, "https://site-b.com/2")

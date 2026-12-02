@@ -367,7 +367,8 @@ How the settings work together:
 
 - **Several copies**: the copy count, the trusted proxy list and the two edge proxy waits are in the tables above.
   Every copy shares its state through Redis, so a Redis outage makes each copy fall back to its own memory for rate
-  limits and tier memory until Redis returns, and no copy reads or saves a stored session in that time. Several
+  limits and keep each NoVNC flow in the copy that opened it until Redis returns, and in that time no copy remembers a
+  tier or reads or saves a stored session. Several
   copies need `NOVNC_PUBLIC_URL` set to the edge proxy,
   `http://127.0.0.1:7021` on the development host, or to the fixed ngrok domain with `https://`. See
   [ADR-021](architecture/decisions/ADR-021-several-containers-behind-an-edge-proxy.md).
