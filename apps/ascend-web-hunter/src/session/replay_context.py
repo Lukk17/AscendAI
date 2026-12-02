@@ -21,10 +21,11 @@ or a localStorage key of login state first, see `replay_origins`. Everything abo
 state. Leaving an origin out changes no stored state. The save of a NoVNC window that does not replace the
 login, such as a solved CAPTCHA, keeps at most SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS of the origins its
 replay left out while the stored login is still the one it replayed and the window still holds each
-own-site login entry of it unchanged. A save of a new login keeps none of them and no cookie of another
-site, localStorage item, IndexedDB database or IndexedDB record the window holds as it was replayed, see
-`WindowReplay`. The digest of a replayed state is computed off the event loop, and only for a state that
-holds IndexedDB or once a restore failed.
+own-site login entry of it unchanged, and keeps a stored login that changed since the window opened. A save
+of a new login keeps none of them, no cookie, localStorage item or IndexedDB record of another site whose
+identity the replay gave, and none of the site itself the replay gave unchanged, see `WindowReplay`. The
+digest of a replayed state is computed off the event loop, and only for a state that holds IndexedDB or once
+a restore failed.
 """
 
 import asyncio

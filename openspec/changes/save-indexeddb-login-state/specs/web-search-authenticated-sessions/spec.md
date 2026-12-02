@@ -408,7 +408,7 @@ Every replay SHALL restore each origin of the session's own site, and of the ori
 
 ### Requirement: A solved CAPTCHA keeps the origins its replay left out
 
-A NoVNC save that does not replace the login SHALL keep the origins of other sites the replay of its window left out and the window lacks, as stored, the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` in stored order. It SHALL keep none when the stored login changed after the window opened, other than by a save of that window, or when the window lacks an own-site login entry of the stored login with its value.
+A NoVNC save that does not replace the login SHALL keep the origins of other sites the replay of its window left out and the window lacks, as stored, the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` in stored order. It SHALL keep none when the window lacks an own-site login entry of the stored login with its value.
 
 #### Scenario: A solved CAPTCHA after a capped replay
 
@@ -423,8 +423,8 @@ A NoVNC save that does not replace the login SHALL keep the origins of other sit
 
 #### Scenario: The stored login changes while the window is open
 
-- **WHEN** a removal of IndexedDB a browser could not restore, or the import of another login, changes the stored login after the window opened, and a human then solves a CAPTCHA there
-- **THEN** the saved session holds the origins of the window and no origin left out
+- **WHEN** a removal of IndexedDB a browser could not restore changes the stored login after the window opened, and a human then solves a CAPTCHA there
+- **THEN** the stored login stays as the removal left it and holds no origin of the window
 
 #### Scenario: A login window that saves twice
 
@@ -441,34 +441,63 @@ A NoVNC save that does not replace the login SHALL keep the origins of other sit
 - **WHEN** the session cookie of the site changes value in the window before the human solves the CAPTCHA
 - **THEN** the saved session holds the origins of the window and no origin the replay left out
 
-### Requirement: A new NoVNC login keeps nothing of the old login
+### Requirement: A window save that keeps the login never writes over a newer login
 
-A NoVNC save that replaces the login SHALL keep no origin the replay of its window left out, and of other sites no cookie, localStorage item, IndexedDB database or IndexedDB record the window holds as the replay gave it, compared item by item, databases, stores and records sorted first. An origin left with nothing SHALL be dropped. An origin without an `indexedDB` key SHALL count as IndexedDB not read, never as changed.
+A NoVNC save that does not replace the login SHALL, when it finds a valid stored login other than the one the replay of its window read, keep that stored login whole and save only its WAF clearance. Every later save of that window that does not replace the login SHALL do the same.
+
+#### Scenario: An import lands while a CAPTCHA window is open
+
+- **WHEN** a window opens on login L1, an import stores login L2 under the same cookie names, and a human then solves a CAPTCHA in the window that still holds the cookies of L1
+- **THEN** the stored login is L2
+- **AND** the WAF clearance of the window is saved
+
+#### Scenario: The window saves again
+
+- **WHEN** that window saves a second time without replacing the login
+- **THEN** the stored login is still L2
+
+### Requirement: A new NoVNC login keeps nothing of the old login on other sites
+
+A NoVNC save that replaces the login SHALL keep no origin the replay of its window left out. Of other sites it SHALL keep no cookie, localStorage item or IndexedDB record whose identity the replay gave, whatever its value now. A part whose identity the replay never gave SHALL be kept. An origin or database this empties SHALL be dropped. An origin without an `indexedDB` key SHALL keep none.
 
 #### Scenario: A new NoVNC login after a capped replay
 
 - **WHEN** a human logs in through the NoVNC window on a replay that left out origins of other sites
 - **THEN** the new saved login replaces the stored one and holds none of the origins left out
 
-#### Scenario: A login provider of the old login the human did not touch
+#### Scenario: Two login providers of the old login
 
 - **WHEN** the replay gave the window the localStorage of two login providers of the old login, and the human logs in to a new account that changes the localStorage of one of them
-- **THEN** the saved login holds the changed provider origin and not the untouched one
+- **THEN** the saved login holds neither provider origin
 
 #### Scenario: The IndexedDB of the window cannot be read
 
 - **WHEN** the replay gave the window a login provider origin with localStorage and IndexedDB, the whole read of the new login falls back to no IndexedDB, and that localStorage is unchanged
 - **THEN** the saved login holds no origin of that provider
 
-#### Scenario: A session cookie of the old login provider
+#### Scenario: The old login provider rotates its state
 
-- **WHEN** the replay gave the window a cookie of a login provider site and the window holds it unchanged when the new login is saved
-- **THEN** the saved login holds no such cookie and keeps every cookie of the site itself
+- **WHEN** the provider of the old login rotates the value of a cookie the replay gave, such as `SIDCC`, and of an IndexedDB record the replay gave under the same key, such as a token refresh record
+- **THEN** the saved login holds neither the cookie nor the record
 
-#### Scenario: Only what the new login changed
+#### Scenario: Only what the replay never gave
 
-- **WHEN** a provider origin the replay restored changes one of its two localStorage items and gains one IndexedDB record in a restored database
-- **THEN** the saved login holds of that origin only the changed item and the new record
+- **WHEN** a provider origin the replay restored gains a localStorage item and an IndexedDB record under a key the replay never gave
+- **THEN** the saved login holds of that origin only the new item and the new record
+
+### Requirement: A new NoVNC login keeps of the site itself only what changed
+
+A NoVNC save that replaces the login SHALL keep no cookie, localStorage item or IndexedDB record of the site itself that the replay of its window gave and that is unchanged by value. One with a new value, and one whose identity the replay never gave, SHALL be kept.
+
+#### Scenario: A host-only cookie of the old login
+
+- **WHEN** the replay gave the window a host-only `sid` cookie on `legacy.example.com` and the new login leaves it unchanged
+- **THEN** the saved login holds no `sid` cookie
+
+#### Scenario: A record of the old account
+
+- **WHEN** the replay gave the window two IndexedDB records of the site, and the new login changes one of them and leaves the other unchanged
+- **THEN** the saved login holds the changed record and not the unchanged one
 
 ### Requirement: Every save of a stored session is a compare and set
 
@@ -483,6 +512,34 @@ Every save of a stored session, the slide of its lifetime included, SHALL write 
 
 - **WHEN** the lifetime of a login is slid while a new login lands
 - **THEN** the stored record holds the new login
+
+### Requirement: A session kept in memory never outlives a Redis write
+
+Every successful write of a stored session to Redis SHALL remove the record of the memory store. A read that finds a record in Redis and one in memory SHALL serve the one whose auth entry was saved last. A newer memory record SHALL be written into Redis through the compare and set and then removed from memory, and an older one SHALL be removed at once.
+
+#### Scenario: A save after a Redis outage
+
+- **WHEN** a save went to the memory store during a Redis outage, and a later save reaches Redis
+- **THEN** the memory store holds no record of that session
+
+#### Scenario: An older memory login and a slide
+
+- **WHEN** the memory store holds login L1 from an outage, Redis holds login L2 saved later, and the lifetime of the login is slid
+- **THEN** Redis holds L2 and the memory store holds no record of that session
+
+#### Scenario: A newer memory login
+
+- **WHEN** the memory store holds login L2 from an outage and Redis holds login L1 saved earlier, and the session is read
+- **THEN** the read serves L2, Redis holds L2 and the memory store holds no record of that session
+
+### Requirement: A slide never makes an expired login valid again
+
+The slide of the auth TTL SHALL write nothing when the stored auth entry no longer authenticates.
+
+#### Scenario: A login that expired before its slide
+
+- **WHEN** the lifetime of a login is slid after its auth entry expired
+- **THEN** the stored record is unchanged and the login stays expired
 
 ### Requirement: An IndexedDB record nests at most 200 levels
 

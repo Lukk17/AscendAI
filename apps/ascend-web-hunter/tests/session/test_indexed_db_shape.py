@@ -11,6 +11,7 @@ from src.session.indexed_db_shape import (
     encoded_key_identity,
     is_web_origin,
     iso_date_milliseconds,
+    record_key_identity,
     restorable_storage_state,
     unrestorable_records,
 )
@@ -925,3 +926,45 @@ def test_a_long_key_path_array_over_many_small_records_is_read_within_ten_second
     # then
     assert time.perf_counter() - started < 10.0
     assert {item.reason for item in refused} == {_WALK_TOO_LONG}
+
+
+@pytest.mark.parametrize(
+    ("record", "store"),
+    [
+        pytest.param({"key": "token", "value": {"a": 1}}, _store([]), id="key"),
+        pytest.param({"keyEncoded": {"v": "-0"}, "value": 1}, _store([]), id="key-encoded"),
+        pytest.param({"value": {"id": "token"}}, _store([], key_path="id"), id="value"),
+        pytest.param(
+            {"valueEncoded": {"o": [{"k": "id", "v": "token"}, {"k": "at", "v": {"d": _DATE}}], "id": 1}},
+            _store([], key_path="id"),
+            id="value-encoded",
+        ),
+    ],
+)
+def test_the_key_of_a_record_is_read_from_its_key_or_its_value_alike(
+    record: dict[str, Any], store: dict[str, Any]
+) -> None:
+    # when
+    key = record_key_identity(record, store)
+
+    # then
+    assert key == (("number", 0.0) if "keyEncoded" in record else ("string", "token"))
+
+
+def test_a_record_whose_key_takes_too_many_steps_to_read_has_no_key() -> None:
+    # given
+    store = _store_whose_parts_each_reach_one_large_array()
+
+    # when
+    key = record_key_identity(store["records"][0], store)
+
+    # then
+    assert key is None
+
+
+def test_a_refused_record_has_no_key() -> None:
+    # when
+    key = record_key_identity({"key": True, "value": 1}, _store([]))
+
+    # then
+    assert key is None

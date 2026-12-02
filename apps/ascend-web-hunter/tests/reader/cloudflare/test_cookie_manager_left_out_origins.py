@@ -77,6 +77,13 @@ def _window_state(*origins: dict[str, Any]) -> dict[str, Any]:
     return {"cookies": [_COOKIE], "origins": [_origin(_SITE_ORIGIN), *origins]}
 
 
+def _new_account_state() -> dict[str, Any]:
+    return {
+        "cookies": [{**_COOKIE, "value": "new-account"}],
+        "origins": [_origin(_SITE_ORIGIN, "new-account"), _other_site(9, "new-account", "new-provider")],
+    }
+
+
 async def _open_window(manager: CookieManager) -> WindowReplay:
     with patch(_OTHER_SITE_CAP, _CAP):
         replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM, with_auth_digest=True)
@@ -202,7 +209,7 @@ async def test_a_captcha_save_without_a_window_replay_carries_nothing() -> None:
     assert _stored_origins(manager._memory_store[_MEMORY_KEY]) == window["origins"]
 
 
-async def test_a_captcha_save_after_a_forget_of_the_replayed_indexed_db_carries_nothing() -> None:
+async def test_a_captcha_save_after_a_forget_of_the_replayed_indexed_db_keeps_the_stored_login() -> None:
     # given
     manager = _fresh()
     login = _stored_login()
@@ -210,35 +217,37 @@ async def test_a_captcha_save_after_a_forget_of_the_replayed_indexed_db_carries_
     await _save(manager, login, replaces_login=True)
     window = await _open_window(manager)
     await manager.forget_unrestorable_indexed_db(_URL, None, login)
-    state = _window_state(_other_site(0, "window"))
+    forgotten = manager._memory_store[_MEMORY_KEY]["auth"]
 
     # when
-    await _save(manager, state, replaces_login=False, window=window)
+    await _save(manager, _window_state(_other_site(0, "window")), replaces_login=False, window=window)
 
     # then
-    assert _stored_origins(manager._memory_store[_MEMORY_KEY]) == state["origins"]
+    assert manager._memory_store[_MEMORY_KEY]["auth"] == forgotten
 
 
-async def test_a_captcha_save_after_another_login_landed_carries_none_of_its_origins() -> None:
+async def test_a_captcha_save_after_another_login_landed_keeps_that_login_whole() -> None:
     # given
     manager = _fresh()
     await _save(manager, _stored_login(), replaces_login=True)
     window = await _open_window(manager)
     await _save(manager, _stored_login(value="another-account"), replaces_login=True)
-    state = _window_state(_other_site(0, "window"))
 
     # when
-    await _save(manager, state, replaces_login=False, window=window)
+    await _save(manager, _window_state(_other_site(0, "window")), replaces_login=False, window=window)
 
     # then
-    assert _stored_origins(manager._memory_store[_MEMORY_KEY]) == state["origins"]
+    assert (
+        _stored_origins(manager._memory_store[_MEMORY_KEY])
+        == _stored_login(value="another-account")["origins"]
+    )
 
 
 async def test_a_save_of_a_new_login_keeps_no_origin_the_replay_left_out() -> None:
     # given
     manager = _fresh()
     await _save(manager, _stored_login(), replaces_login=True)
-    window = _window_state(_other_site(0, "window"))
+    window = _new_account_state()
 
     # when
     await _save(manager, window, replaces_login=True, window=await _open_window(manager))
@@ -247,21 +256,21 @@ async def test_a_save_of_a_new_login_keeps_no_origin_the_replay_left_out() -> No
     assert _stored_origins(manager._memory_store[_MEMORY_KEY]) == window["origins"]
 
 
-async def test_a_save_of_a_new_login_leaves_out_an_other_site_origin_the_window_kept_as_replayed() -> None:
+async def test_a_new_login_leaves_out_every_other_site_origin_the_replay_gave_whatever_its_value() -> None:
     # given
     manager = _fresh()
     await _save(manager, _stored_login(other_sites=2), replaces_login=True)
     window = await _open_window(manager)
-    new_login = _window_state(_other_site(0), _other_site(1, "new-account"))
+    new_login = {
+        "cookies": [_COOKIE],
+        "origins": [_origin(_SITE_ORIGIN, "new-account"), _other_site(0), _other_site(1, "new-account")],
+    }
 
     # when
     await _save(manager, new_login, replaces_login=True, window=window)
 
     # then
-    assert _stored_origins(manager._memory_store[_MEMORY_KEY]) == [
-        _origin(_SITE_ORIGIN),
-        _other_site(1, "new-account"),
-    ]
+    assert _stored_origins(manager._memory_store[_MEMORY_KEY]) == [_origin(_SITE_ORIGIN, "new-account")]
 
 
 async def test_a_save_of_a_new_login_leaves_out_a_replayed_origin_whose_keys_only_changed_order() -> None:
@@ -293,7 +302,7 @@ async def test_a_save_of_a_new_login_keeps_only_the_indexed_db_a_replayed_origin
     await _save(manager, _window_state(grown), replaces_login=True, window=window)
 
     # then
-    assert _stored_origins(manager._memory_store[_MEMORY_KEY])[1:] == [
+    assert _stored_origins(manager._memory_store[_MEMORY_KEY]) == [
         {"origin": _other_site(0)["origin"], "localStorage": [], "indexedDB": [_DATABASE]}
     ]
 
@@ -514,7 +523,7 @@ async def test_a_new_login_save_over_a_session_that_changes_on_every_attempt_wri
     # given
     manager, direct = _with_redis()
     window, landings = await _login_a_then_b_on_every_merge(manager, direct)
-    new_login = _window_state(_other_site(0, "new-account"))
+    new_login = _new_account_state()
 
     # when
     with _landing_on_every_merge(manager, direct, landings):
@@ -619,19 +628,26 @@ async def test_a_second_captcha_save_of_one_window_keeps_the_left_out_origins_it
     assert _stored_origins(manager._memory_store[_MEMORY_KEY])[3:] == [_other_site(2), _other_site(3)]
 
 
-async def test_a_second_captcha_save_with_the_record_of_the_opened_window_carries_nothing() -> None:
+async def test_a_second_captcha_save_with_the_record_of_the_opened_window_keeps_what_the_first_stored() -> (
+    None
+):
     # given
     manager = _fresh()
     await _save(manager, _stored_login(), replaces_login=True)
     opened = await _open_window(manager)
-    state = _window_state(_other_site(0, "window"), _other_site(1, "window"))
-    await _save(manager, state, replaces_login=False, window=opened)
+    await _save(
+        manager,
+        _window_state(_other_site(0, "window"), _other_site(1, "window")),
+        replaces_login=False,
+        window=opened,
+    )
+    first = manager._memory_store[_MEMORY_KEY]["auth"]
 
     # when
-    await _save(manager, state, replaces_login=False, window=opened)
+    await _save(manager, _window_state(_other_site(0, "second")), replaces_login=False, window=opened)
 
     # then
-    assert _stored_origins(manager._memory_store[_MEMORY_KEY]) == state["origins"]
+    assert manager._memory_store[_MEMORY_KEY]["auth"] == first
 
 
 _PROVIDER = "https://accounts.provider.net"
@@ -698,20 +714,18 @@ async def test_a_new_login_whose_indexed_db_was_not_read_keeps_no_unchanged_item
     assert [origin["origin"] for origin in saved["origins"]] == [_SITE_ORIGIN]
 
 
-async def test_a_new_login_whose_indexed_db_was_not_read_keeps_a_changed_item_and_no_indexed_db_key() -> None:
+async def test_a_new_login_whose_indexed_db_was_not_read_keeps_a_new_item_and_no_indexed_db_key() -> None:
     # given
     stored = _provider_origin([("token", "old-account"), ("user", "old-account")], [_OLD_DATABASE])
 
     # when
-    saved = await _new_login_over(
-        stored, _provider_origin([("token", "new-account"), ("user", "old-account")])
-    )
+    saved = await _new_login_over(stored, _provider_origin([("token", "new-account"), ("added", "new")]))
 
     # then
-    assert saved["origins"][1:] == [_provider_origin([("token", "new-account")])]
+    assert saved["origins"][1:] == [_provider_origin([("added", "new")])]
 
 
-async def test_a_new_login_keeps_only_the_local_storage_items_of_a_replayed_origin_that_changed() -> None:
+async def test_a_new_login_keeps_only_the_local_storage_items_the_replay_never_gave() -> None:
     # given
     stored = _provider_origin([("token", "old-account"), ("user", "old-account")])
 
@@ -721,7 +735,7 @@ async def test_a_new_login_keeps_only_the_local_storage_items_of_a_replayed_orig
     )
 
     # then
-    assert saved["origins"][1:] == [_provider_origin([("token", "new-account"), ("added", "new")])]
+    assert saved["origins"][1:] == [_provider_origin([("added", "new")])]
 
 
 async def test_a_new_login_keeps_only_the_indexed_db_records_of_a_replayed_database_that_changed() -> None:
@@ -765,10 +779,10 @@ async def test_a_new_login_drops_a_replayed_database_whose_stores_and_records_on
     saved = await _new_login_over(stored, captured)
 
     # then
-    assert saved["origins"][1:] == [_provider_origin([("token", "new-account")])]
+    assert saved["origins"][1:] == []
 
 
-async def test_a_new_login_keeps_a_database_the_replay_did_not_restore_and_writes_databases_by_name() -> None:
+async def test_a_new_login_keeps_the_databases_the_replay_did_not_restore_in_the_order_captured() -> None:
     # given
     stored = _provider_origin([], [_OLD_DATABASE])
     zulu = _provider_database("zulu", ("items", [_provider_record("z", "new-account")]))
@@ -778,7 +792,7 @@ async def test_a_new_login_keeps_a_database_the_replay_did_not_restore_and_write
     saved = await _new_login_over(stored, _provider_origin([], [zulu, _OLD_DATABASE, alpha]))
 
     # then
-    assert saved["origins"][1:] == [_provider_origin([], [alpha, zulu])]
+    assert saved["origins"][1:] == [_provider_origin([], [zulu, alpha])]
 
 
 async def test_a_new_login_drops_every_other_site_cookie_the_window_holds_as_the_replay_restored_it() -> None:
@@ -797,18 +811,21 @@ async def test_a_new_login_drops_every_other_site_cookie_the_window_holds_as_the
     assert manager._memory_store[_MEMORY_KEY]["auth"]["storage_state"]["cookies"] == [renewed]
 
 
-async def test_a_new_login_keeps_an_other_site_cookie_whose_value_changed_and_every_own_site_cookie() -> None:
+async def test_a_new_login_keeps_an_other_site_cookie_the_replay_never_gave_and_a_renewed_own_site_one() -> (
+    None
+):
     # given
     manager = _fresh()
     await _save(manager, {"cookies": [_COOKIE, _PROVIDER_COOKIE], "origins": []}, replaces_login=True)
     window = await _open_window(manager)
-    provider = {**_PROVIDER_COOKIE, "value": "new-account"}
+    renewed = {**_COOKIE, "value": "new-account"}
+    provider = {**_PROVIDER_COOKIE, "name": "NID", "value": "new-account"}
 
     # when
-    await _save(manager, {"cookies": [_COOKIE, provider], "origins": []}, replaces_login=True, window=window)
+    await _save(manager, {"cookies": [renewed, provider], "origins": []}, replaces_login=True, window=window)
 
     # then
-    assert manager._memory_store[_MEMORY_KEY]["auth"]["storage_state"]["cookies"] == [_COOKIE, provider]
+    assert manager._memory_store[_MEMORY_KEY]["auth"]["storage_state"]["cookies"] == [renewed, provider]
 
 
 def test_a_window_replay_shows_no_restored_cookie_or_storage_value_in_its_repr() -> None:
@@ -1000,7 +1017,7 @@ async def test_a_new_login_save_whose_last_write_to_redis_fails_is_kept_in_memor
     window, landings = await _login_a_then_b_on_every_merge(manager, direct)
     client = manager.redis_client
     assert client is not None
-    new_login = _window_state(_other_site(0, "new-account"))
+    new_login = _new_account_state()
 
     # when
     with (

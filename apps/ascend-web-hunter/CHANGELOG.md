@@ -429,6 +429,23 @@ after the last of them. The later three add their own lines.
   records it.
 - A record of what a NoVNC window replayed shows no cookie or storage value in its text form, and an IndexedDB
   database with an empty name no longer counts as login storage. ADR-022 D10 records it.
+- A NoVNC window save that keeps the login, such as a solved CAPTCHA, keeps a stored login that changed since the
+  window opened and saves only its WAF clearance. Before, it compared only cookie and storage names, so a window
+  opened on one login could write its capture over another login imported meanwhile under the same names. ADR-022
+  D10 records it.
+- A new login in a NoVNC window drops each cookie, localStorage item and IndexedDB record of another site the replay
+  of the old login gave, by identity, whatever its value now, and each one of the site itself the replay gave that is
+  unchanged by value. Before, a part of another site the old login provider rotated in the window, such as `SIDCC`
+  or a token refresh record, and an untouched part of the site itself, such as a host-only `sid` cookie, were saved
+  into the new login. An IndexedDB record is known by the key its store holds it under, read from a `valueEncoded`
+  value too. ADR-022 D10 records it.
+- Every successful Redis write of a stored session removes its memory record, and of a Redis record and a memory
+  record the one saved last wins, a newer memory record being written into Redis first. Before, a login kept in
+  memory during a Redis outage stayed there and could be served or written back into Redis later. ADR-022 D10
+  records it.
+- The slide of a login's lifetime writes nothing for an auth entry that has expired. Before, it gave an expired
+  login a new date and made it valid again. ADR-022 D10 records it.
+- A record of what a NoVNC window replayed no longer shows the origins its replay left out in its text form.
 
 ## [0.0.15] - <release date>
 

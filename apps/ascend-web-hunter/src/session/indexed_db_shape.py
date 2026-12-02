@@ -799,6 +799,25 @@ def _read_record(
     return key, [reader.index_keys(index.key_path, index.multi_entry) for index in store.unique_indexes], None
 
 
+def record_key_identity(record: Mapping[str, Any], store: Mapping[str, Any]) -> KeyIdentity | None:
+    """The key *store* holds *record* under, read from its key, its keyEncoded, or its value or parsed
+    valueEncoded at the key path of *store*, None when no key can be read from it.
+
+    Reading it may take as many steps as `unrestorable_records` gives the record.
+    """
+    walk = _KeyWalk(
+        INDEXED_DB_KEY_STEPS_PER_NODE * (_key_path_steps(_read_key_paths(store)) + _record_values(record))
+    )
+    node = _value_node(record) if _record_refusal(record) is None else None
+    reader = None if node is None else _RecordReader(node, walk)
+    try:
+        key, _ = _record_key(record, reader, _key_path_of(store), store.get("autoIncrement") is True)
+    except _WalkTooLongError:
+        return None
+
+    return key
+
+
 def unrestorable_records(store: Mapping[str, Any]) -> list[UnrestorableRecord]:
     """Each record of *store* Playwright 1.60 cannot add, in the order its restore adds them.
 

@@ -1,0 +1,142 @@
+"""Chromium hands back each cookie, localStorage item and IndexedDB record of a restored storage state under
+the identity and with the value `WindowReplay` read when it was restored.
+
+A save of a new login drops what the replay gave its window by those identities, and on the site itself by
+their values too, so a round trip that changed either would keep data of the old login.
+
+Not part of the unit gate: excluded through `--ignore=tests/integration` in
+`pyproject.toml`, run alone as `python -m pytest tests/integration -q --no-cov`.
+"""
+
+from typing import Any
+
+from patchright.async_api import Route, async_playwright
+
+from src.reader.cloudflare.cookie_manager import StoredReplay, WindowReplay, window_replay_of
+
+_SITE = "shop-site.example"
+_OWN_ORIGIN = "https://www.shop-site.example"
+_PROVIDER = "https://login.provider-site.example"
+_ISSUED = "2026-01-01T00:00:00.000Z"
+
+
+def _cookie(name: str, value: str, domain: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "value": value,
+        "domain": domain,
+        "path": "/",
+        "expires": -1,
+        "httpOnly": True,
+        "secure": True,
+        "sameSite": "Lax",
+    }
+
+
+def _databases() -> list[dict[str, Any]]:
+    in_line = [
+        {"value": {"id": "user", "account": "old-account"}},
+        {"valueEncoded": {"o": [{"k": "id", "v": "refresh"}, {"k": "issued", "v": {"d": _ISSUED}}], "id": 1}},
+    ]
+    out_of_line = [
+        {"key": "plain", "value": {"account": "old-account"}},
+        {"key": "dated-value", "valueEncoded": {"d": _ISSUED}},
+        {"keyEncoded": {"d": _ISSUED}, "value": "dated-key"},
+    ]
+
+    return [
+        {
+            "name": "auth",
+            "version": 1,
+            "stores": [
+                {
+                    "name": "in-line",
+                    "keyPath": "id",
+                    "autoIncrement": False,
+                    "records": in_line,
+                    "indexes": [],
+                },
+                {"name": "out-of-line", "autoIncrement": False, "records": out_of_line, "indexes": []},
+            ],
+        }
+    ]
+
+
+def _restored_state() -> dict[str, Any]:
+    return {
+        "cookies": [
+            _cookie("SID", "old-account", ".provider-site.example"),
+            _cookie("sid", "old-account", "legacy.shop-site.example"),
+            _cookie("session", "old-account", ".shop-site.example"),
+        ],
+        "origins": [
+            {
+                "origin": _OWN_ORIGIN,
+                "localStorage": [{"name": "account", "value": "old-account"}],
+                "indexedDB": _databases(),
+            },
+            {
+                "origin": _PROVIDER,
+                "localStorage": [{"name": "token", "value": "old-account"}],
+                "indexedDB": _databases(),
+            },
+        ],
+    }
+
+
+async def _blank_page(route: Route) -> None:
+    await route.fulfill(status=200, content_type="text/html", body="<html><body></body></html>")
+
+
+async def _round_trip(state: dict[str, Any]) -> dict[str, Any]:
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        try:
+            context = await browser.new_context(storage_state=state)  # type: ignore[arg-type]
+            await context.route("**/*", _blank_page)
+            page = await context.new_page()
+            for address in (_OWN_ORIGIN, _PROVIDER):
+                await page.goto(f"{address}/")
+            read = await context.storage_state(indexed_db=True)
+            await context.close()
+        finally:
+            await browser.close()
+
+    return dict(read)
+
+
+def _given(state: dict[str, Any]) -> WindowReplay:
+    return window_replay_of(StoredReplay(), _SITE, state)
+
+
+async def test_a_restored_cookie_comes_back_under_the_same_identity_and_value() -> None:
+    # given
+    restored = _restored_state()
+
+    # when
+    read = await _round_trip(restored)
+
+    # then
+    assert _given(read).restored_cookies == _given(restored).restored_cookies
+
+
+async def test_a_restored_local_storage_item_comes_back_under_the_same_identity_and_value() -> None:
+    # given
+    restored = _restored_state()
+
+    # when
+    read = await _round_trip(restored)
+
+    # then
+    assert _given(read).restored_local_storage == _given(restored).restored_local_storage
+
+
+async def test_a_restored_indexed_db_record_comes_back_under_the_same_identity_and_value() -> None:
+    # given
+    restored = _restored_state()
+
+    # when
+    read = await _round_trip(restored)
+
+    # then
+    assert _given(read).restored_records == _given(restored).restored_records

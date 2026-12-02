@@ -50,7 +50,12 @@ save of a new login compares each cookie of another site, localStorage item, Ind
 its own and treats an origin without an `indexedDB` key as one whose IndexedDB was not read, every save is a compare
 and set that never writes an old auth entry when it gives up, a solved CAPTCHA carries over only while the window still
 holds each own-site login entry of the stored login unchanged, the digest is computed only for a NoVNC window, its saves
-and a restore that needs it, off the event loop, and a database with an empty name is no login storage.
+and a restore that needs it, off the event loop, and a database with an empty name is no login storage. Amended an
+eighteenth time the same day after the security review of commit `ecf27e3` (owner decisions 163 and 165): in D10 a
+window save that keeps the login keeps a stored login that changed since the window opened and merges only its WAF
+entry, a save of a new login drops what the replay gave on other sites by identity and on the site itself by value, a
+successful Redis write removes the memory record, of a Redis record and a memory record the one saved last wins, and a
+slide never re-dates an expired auth entry.
 
 ## Context
 
@@ -411,10 +416,13 @@ within one site. The import still refuses no state for its size, as the accepted
 A NoVNC window replays the capped state too, and the state of the window holds no origin the replay left out. When the
 window opens, `window_replay_of` records what the replay gave it as a `WindowReplay`: the `storage_state_digest` of the
 stored auth state the replay read, the same digest `FailedRestores` takes, the origins of other sites `replay_origins`
-left out, and what the window was made with on other sites. That last part is each cookie by name, domain, path and
-value, each localStorage item by origin, name and value, each IndexedDB database by origin and name, and each IndexedDB
-record by origin, database, store and the JSON of the record. It comes from the state of the last context the window
-made, so a replay that fell back to no IndexedDB is recorded as it ran. The fields that hold content are left out of
+left out, and what the window was made with on every origin, each part by its identity and its value. A cookie is
+known by `_cookie_identity`: its name, its host in the form the browsers store it, whether it is a domain cookie, and
+its path. A localStorage item is known by origin and name. An IndexedDB record is known by origin, database, store and
+the key the store holds it under, read by `record_key_identity` from its `key`, its `keyEncoded`, or its value or
+parsed `valueEncoded` at the key path of the store, and by the JSON of the record when no key can be read from it. The
+value of each part is the cookie value, the item value or the JSON of the record. It comes from the state of the last
+context the window made, so a replay that fell back to no IndexedDB is recorded as it ran. The fields that hold content are left out of
 the text form of the record, so no log or error shows a value. Both saves of the window hand the record to
 `save_storage_state`, which returns it with the digest of the auth state it stored. A login poll that saves without
 replacing the login and polls on hands that record to its next save, so the window's own save does not count as a
@@ -426,19 +434,28 @@ the only two places it reads it.
 
 A login in that window replaces the stored login through `replaces_login`, so the new login does not carry the origins
 left out over (owner decision 163), because carrying the old data over could mix a login provider token of an old
-account into the new login. For the same reason the save compares what the window holds on other sites with what the
-replay gave it, item by item. It leaves out each cookie of another site with the same name, domain, path and value,
-such as the session cookie of the login provider of the old account. Of each origin of another site it keeps only the
-localStorage items whose name or value changed, and of its IndexedDB only the databases the replay did not restore and,
-of the others, only the records that changed. It sorts the databases by name, their stores by name and their records by
-the JSON of their key before it compares them, so a database whose stores or records only changed order is left out.
-An origin left with nothing is dropped. An origin without an `indexedDB` key had its IndexedDB not read, because the
-whole read of the window fell back to cookies and localStorage, so none of its IndexedDB counts as changed and its
-unchanged localStorage is still left out. Playwright's `storage_state()` without `indexed_db=True` was measured on
-2026-12-02 with Patchright's Chromium on the host in `tests/integration/test_storage_state_without_indexed_db.py` to
-give such an origin no `indexedDB` key, while the same read with `indexed_db=True` gives it its database. The cookies,
-localStorage and IndexedDB of the session's own site are kept as the window holds them. An import has no window and
-keeps everything it is given.
+account into the new login. For the same reason the save drops what the replay gave the window. On another site it
+drops each cookie, localStorage item and IndexedDB record whose identity the replay gave, whatever its value now,
+because the login provider of the old account rotates its own state while the window is open, such as the Google
+cookies `__Secure-1PSIDTS` and `SIDCC` or a Firebase token refresh record. On the session's own site it drops each one
+the replay gave that is unchanged by value, such as a host-only `sid` cookie on `legacy.example.com` or a record of the
+old account the new login did not touch, and keeps each one with a new value. Of both, a part whose identity the replay
+never gave is kept. A database the drop empties of records, and an origin it empties of items and databases, is
+dropped. A database or origin that held nothing before the drop is kept as the window holds it, and the databases keep
+the order the window read them in. An origin without an `indexedDB` key had its IndexedDB not read, because the whole
+read of the window fell back to cookies and localStorage, and keeps having no `indexedDB` key. Playwright's
+`storage_state()` without `indexed_db=True` was measured on 2026-12-02 with Patchright's Chromium on the host in
+`tests/integration/test_storage_state_without_indexed_db.py` to give such an origin no `indexedDB` key, while the same
+read with `indexed_db=True` gives it its database. An import has no window and keeps everything it is given.
+
+The drop relies on Chromium handing back each part under the identity and with the value it was restored with. That
+was measured on 2026-12-02 with Patchright 1.60.0 and Chromium 148.0.7778.96 on the host in
+`tests/integration/test_window_replay_round_trip.py`: a state with a domain cookie of another site, a host-only cookie
+and a domain cookie of the site itself, a localStorage item on each origin, and on each origin a store with in-line keys
+holding a plain record and a record whose `valueEncoded` holds a date, and a store with out-of-line keys holding a plain
+key, a `valueEncoded` date value and a `keyEncoded` date key, came back from `storage_state(indexed_db=True)` with every
+identity and every value equal. Only the order of the origins and of the records within a store changed, and neither is
+part of an identity, so no normalising was needed.
 
 A save that does not replace the login, such as a solved CAPTCHA while the site's own login is still there, keeps the
 origins left out (owner decision 165). When such a save replaces a valid stored auth entry whose state still has the
@@ -454,6 +471,12 @@ another login, the save carries nothing over, because it cannot tell which origi
 replayed. A save without a recorded window, such as the WAF clearance a browser tier stores, carries nothing over. An
 origin the window holds comes from the window, and the origins of the session's own site come from the window only.
 
+A save of a window that does not replace the login and finds a valid stored login whose digest differs from the digest
+the window recorded keeps that stored login and merges only its WAF entry. Comparing cookie and storage names alone
+let such a save write the capture of the window over a login that landed while the window was open, for example an
+import of another account under the same cookie names. The window then gets no digest back, so its next save keeps the
+stored login again. A save without a window still judges the stored login by names alone, as before.
+
 Every save is a compare and set like the removal above, in Redis and in the memory store alike. In Redis a Lua script
 writes the record only while the key still holds the text it was built from, with `SET ... EX` and a new lifetime,
 because a save starts a new lifetime as every save does. In the memory store the record is written only while the store
@@ -464,8 +487,14 @@ reads a save of a new login writes the record built from its last read over the 
 new login must not be lost. Any other save then merges only its WAF entry, again as a compare and set, and never writes
 the auth entry, with one warning. A save with no WAF cookie, or whose WAF merge also finds the record changed 3 times,
 writes nothing. When a Redis call fails, the save goes on in the memory store, the store `_load_record` reads when Redis
-fails. Sliding the lifetime of a login after a read is the same compare and set, so it never writes an old login back
-either, and a record that changes 3 times keeps its lifetime. Like every other read and write of a stored session, a
+fails. Every successful Redis write, a save, a write over, a slide and a removal of IndexedDB alike, removes the record
+of the memory store, so an old login kept there during a Redis outage is never served again once Redis takes a write.
+A read that finds a record in Redis and one in the memory store serves the one whose auth entry was saved or slid last.
+When that is the memory record, it is written into Redis through the same compare and set and then leaves the memory
+store, and when Redis changed meanwhile the new Redis record is served. When the Redis record wins, the memory record
+leaves the memory store at once. Sliding the lifetime of a login after a read is the same compare and set, so it never
+writes an old login back either, and a record that changes 3 times keeps its lifetime. A slide of an auth entry that no
+longer authenticates writes nothing, so an expired login is never made valid again by a new date. Like every other read and write of a stored session, a
 save writes nothing while `stored_sessions_allowed` refuses. One log line names the number of origins kept, never a key
 or a value. `SESSION_AUTH_TTL_SECONDS` is at least 1 and refused at startup below it, because every save in Redis sets
 it as the lifetime of the key and Redis refuses a lifetime of 0.
@@ -761,7 +790,16 @@ all seven checks of that time to the library guard, and its tests for status and
 - A save of a new login that finds the stored session changed on each of its 3 reads saves the record built from its
   last read over the stored one, so the save of another copy in that moment is lost. Any other save that gives up
   keeps only its WAF clearance, or nothing, so a solved CAPTCHA can be lost under heavy contention.
-- A save whose Redis call fails is kept in the memory of that copy only, so another copy does not see it.
+- A save whose Redis call fails is kept in the memory of that copy only, so another copy does not see it. Once that
+  copy reads the session again with Redis back, the record saved last wins, so a save written to memory during the
+  outage can replace a login another copy wrote to Redis earlier.
+- A save of a new login drops a part of another site the replay gave even when the new account set it to a new value
+  under the same identity, so a login provider shared by both accounts is logged in again on the next window.
+- A save of a new login drops a part of the site itself the old login left unchanged, so a site that keeps one session
+  cookie across a login, without a new value, loses it, and a long-lived device cookie the login did not change is
+  dropped too.
+- A window whose stored login changed while it was open, also through a removal of IndexedDB a browser could not
+  restore, saves only its WAF clearance.
 - With more origins of other sites than `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, an origin that holds only analytics or
   consent keys, or only the databases the Firebase SDK keeps without a login, is left out before one that holds login
   state.

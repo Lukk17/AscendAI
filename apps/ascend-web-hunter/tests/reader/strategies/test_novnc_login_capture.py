@@ -812,7 +812,10 @@ async def test_a_login_wall_seen_only_on_another_site_saves_nothing() -> None:
 
 
 async def test_a_real_login_saves_its_new_session_cookie_and_replaces_the_stored_login() -> None:
-    """The login form, then the inventory page, then a new session cookie of the site."""
+    """The login form, then the inventory page, then a new session cookie of the site.
+
+    The old session cookie the window was given and still holds unchanged is not saved into the new login.
+    """
     # given
     url = "https://www.shop-site.com/"
     await _store_login(url, "work", value="OLD")
@@ -841,11 +844,7 @@ async def test_a_real_login_saves_its_new_session_cookie_and_replaces_the_stored
     assert save.await_count == 1
     assert save.await_args is not None
     assert save.await_args.kwargs["replaces_login"] is True
-    assert await _stored_cookies(url, "work") == {
-        "_ga": "GA2",
-        "session": "OLD",
-        "session-username": "standard_user",
-    }
+    assert await _stored_cookies(url, "work") == {"_ga": "GA2", "session-username": "standard_user"}
     assert _monitor_outcomes("resolved") == resolved_before + 1.0
 
 
@@ -1452,7 +1451,7 @@ async def test_a_solved_captcha_window_keeps_the_origins_of_other_sites_its_repl
     assert await _stored_origins(url, "work") == [_provider(0, "a"), _provider(1, "a")]
 
 
-async def test_a_new_login_window_saves_no_origin_of_another_site_it_kept_as_the_old_login_replayed_it() -> (
+async def test_a_new_login_window_saves_no_other_site_origin_the_old_login_replayed_whatever_its_value() -> (
     None
 ):
     # given
@@ -1472,7 +1471,7 @@ async def test_a_new_login_window_saves_no_origin_of_another_site_it_kept_as_the
                 "https://www.shop-site.com/inventory.html",
                 _ARTICLE,
                 [_cookie("session", "NEW"), _cookie("session-username", "second_user")],
-                [_provider(0, "a"), _provider(1, "b")],
+                [_provider(0, "a"), _provider(1, "b"), _provider(2, "c")],
             ),
         ]
     )
@@ -1481,7 +1480,7 @@ async def test_a_new_login_window_saves_no_origin_of_another_site_it_kept_as_the
     await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=2.0)
 
     # then
-    assert await _stored_origins(url, "work") == [_provider(1, "b")]
+    assert await _stored_origins(url, "work") == [_provider(2, "c")]
     assert await _stored_cookies(url, "work") == {"session": "NEW", "session-username": "second_user"}
 
 
