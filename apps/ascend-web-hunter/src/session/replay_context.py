@@ -16,8 +16,10 @@ its own memory, so a stored state costs each copy at most one round of restores 
 restored alone carries only its own state beside the cookies. A context a cancelled read leaves behind is
 closed in the background, and each wait there ends after BACKGROUND_CLOSE_SECONDS. Every replay restores
 each origin of the session's own site, and of the origins of other sites that hold localStorage or
-IndexedDB only the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS in stored order, whole, and keeps the
-stored state whole. Everything above works on that replayed state.
+IndexedDB only the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS, whole, those holding IndexedDB or a
+localStorage key of login state first, see `replay_origins`. Everything above works on that replayed
+state. Leaving an origin out changes no stored state. A later save that does not replace the login, such
+as a solved CAPTCHA, keeps the origins the replay left out, and a save of a new login drops them.
 """
 
 import asyncio
@@ -36,7 +38,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
-from src.reader.cloudflare.cookie_manager import CookieManager, belongs_to_site, cookie_manager
+from src.reader.cloudflare.cookie_manager import CookieManager, cookie_manager, replay_origins
 from src.session.indexed_db_shape import holds_an_uncreatable_layout
 
 logger = logging.getLogger(__name__)
@@ -130,35 +132,17 @@ def _alone(storage_state: Mapping[str, Any], origin: object) -> dict[str, Any]:
     }
 
 
-def _holds_storage(origin: Mapping[str, Any]) -> bool:
-    return bool(origin.get("localStorage") or origin.get("indexedDB"))
-
-
 def _with_other_sites_capped(storage_state: dict[str, Any], site: str) -> tuple[dict[str, Any], int]:
-    """*storage_state* with the origins of other sites than *site* that hold localStorage or IndexedDB past
-    the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS left out whole, and how many were left out.
+    """*storage_state* with only the origins `replay_origins` replays for *site*, and how many origins
+    holding localStorage or IndexedDB it left out.
 
-    An origin of another site that holds neither is left out too and not counted. *storage_state* is
-    unchanged, and returned as it is when no origin is left out.
+    *storage_state* is unchanged, and returned as it is when no origin is left out.
     """
-    stored_origins = storage_state.get("origins", [])
-    origins: list[dict[str, Any]] = []
-    replayed_other_sites = 0
-    skipped = 0
-    for origin in stored_origins:
-        if belongs_to_site(str(origin.get("origin", "")), site):
-            origins.append(origin)
-        elif not _holds_storage(origin):
-            continue
-        elif replayed_other_sites < settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS:
-            replayed_other_sites += 1
-            origins.append(origin)
-        else:
-            skipped += 1
-    if len(origins) == len(stored_origins):
+    origins = replay_origins(storage_state, site)
+    if len(origins.replayed) == len(storage_state.get("origins", [])):
         return storage_state, 0
 
-    return {**storage_state, "origins": origins}, skipped
+    return {**storage_state, "origins": origins.replayed}, len(origins.left_out)
 
 
 def replayed_storage_state(storage_state: dict[str, Any], url: str, profile: str | None) -> dict[str, Any]:

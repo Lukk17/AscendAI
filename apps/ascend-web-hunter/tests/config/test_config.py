@@ -1558,3 +1558,13 @@ def test_the_other_site_origin_cap_description_names_local_storage_and_indexed_d
 
     # then
     assert "localStorage and IndexedDB" in description
+
+
+def test_the_other_site_origin_cap_description_names_the_login_state_ranking_and_the_save() -> None:
+    # when
+    description = Settings.model_fields["SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS"].description or ""
+
+    # then
+    assert "login state first" in description
+    assert "does not replace the login keeps" in description
+    assert "the order the stored session lists them" not in description

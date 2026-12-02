@@ -429,3 +429,52 @@ async def test_a_window_on_a_stored_clearance_stays_open_while_the_page_is_a_wal
     # then
     assert page.content.await_count >= 2
     mock_save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_solved_captcha_keeps_the_origins_of_other_sites_the_replay_left_out() -> None:
+    # given
+    from src.reader.cloudflare.cookie_manager import cookie_manager
+    from src.reader.strategies import novnc_strategy as ns
+
+    url = "https://example.com/"
+    cookie = {"name": "session", "value": "s", "domain": "example.com", "path": "/"}
+    replayed = {
+        "origin": "https://login.first-provider.net",
+        "localStorage": [{"name": "token", "value": "a"}],
+    }
+    left_out = {
+        "origin": "https://login.second-provider.net",
+        "localStorage": [{"name": "token", "value": "b"}],
+    }
+    await cookie_manager.save_storage_state(
+        url,
+        {"cookies": [cookie], "origins": [replayed, left_out]},
+        "ua",
+        None,
+        PRODUCED_BY_NOVNC,
+        replaces_login=True,
+    )
+    page = MagicMock()
+    page.evaluate = AsyncMock(return_value="Mozilla/5.0")
+    page.url = url
+    page.content = AsyncMock(return_value=_READABLE_PAGE)
+    context = MagicMock()
+    context.storage_state = AsyncMock(return_value={"cookies": [cookie], "origins": [replayed]})
+
+    # when
+    with patch("src.reader.cloudflare.cookie_manager.settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS", 1):
+        resolved, _ = await ns._poll_captcha(
+            page,
+            MainFrameResponses(page),
+            context,
+            {"cookies": [cookie], "origins": []},
+            _make_flow(url, "captcha"),
+            ns._FlowProgress(site="example.com"),
+        )
+
+    # then
+    stored = await cookie_manager.get_storage_state(url)
+    assert resolved is True
+    assert stored is not None
+    assert stored["origins"] == [replayed, left_out]

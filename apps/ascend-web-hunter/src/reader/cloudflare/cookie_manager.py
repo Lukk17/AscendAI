@@ -30,10 +30,16 @@ PRODUCED_BY_IMPORT = "import"
 _LOGIN_PRODUCERS = frozenset({PRODUCED_BY_IMPORT, PRODUCED_BY_LOGIN_SEED})
 
 FORGET_INDEXED_DB_ATTEMPTS = 3
+SAVE_UNCHANGED_ATTEMPTS = 3
 
 _REPLACE_UNCHANGED_SCRIPT = (
     "if redis.call('GET', KEYS[1]) == ARGV[1] "
     "then redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL') return 1 "
+    "else return 0 end"
+)
+_SAVE_UNCHANGED_SCRIPT = (
+    "if (redis.call('GET', KEYS[1]) or '') == ARGV[1] "
+    "then redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]) return 1 "
     "else return 0 end"
 )
 
@@ -129,6 +135,48 @@ def belongs_to_site(address: str, site: str) -> bool:
 
 def is_login_state_name(name: str) -> bool:
     return bool(name) and not is_waf_cookie(name) and not is_tracking_entry(name)
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayOrigins:
+    """The origins a replay restores and the origins of other sites it leaves out, both in stored order."""
+
+    replayed: list[dict[str, Any]]
+    left_out: list[dict[str, Any]]
+
+
+def _holds_storage(origin: dict[str, Any]) -> bool:
+    return bool(origin.get("localStorage") or origin.get("indexedDB"))
+
+
+def _holds_login_like_storage(origin: dict[str, Any]) -> bool:
+    return bool(origin.get("indexedDB")) or any(
+        is_login_state_name(str(item.get("name", ""))) for item in origin.get("localStorage") or []
+    )
+
+
+def replay_origins(storage_state: dict[str, Any], site: str) -> ReplayOrigins:
+    """The origins of *storage_state* a replay of *site* restores and those of other sites it leaves out.
+
+    Every origin of *site* is replayed. Of the origins of other sites that hold localStorage or IndexedDB the
+    first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS are replayed, those holding IndexedDB or a localStorage key
+    `is_login_state_name` accepts before the rest, stored order kept within each group. An origin of another
+    site that holds neither is in neither list.
+    """
+    stored = storage_state.get("origins", [])
+    own_site = [belongs_to_site(str(origin.get("origin", "")), site) for origin in stored]
+    other_sites = [
+        index for index, origin in enumerate(stored) if not own_site[index] and _holds_storage(origin)
+    ]
+    ranked = sorted(other_sites, key=lambda index: not _holds_login_like_storage(stored[index]))
+    replayed_other_sites = set(ranked[: settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS])
+
+    return ReplayOrigins(
+        replayed=[
+            origin for index, origin in enumerate(stored) if own_site[index] or index in replayed_other_sites
+        ],
+        left_out=[stored[index] for index in other_sites if index not in replayed_other_sites],
+    )
 
 
 NON_LOGIN_INDEXED_DB_NAMES = frozenset(
@@ -330,6 +378,17 @@ def _hard_cookie_expiries(cookies: list[dict[str, Any]]) -> list[float]:
     return [
         float(c["expires"]) for c in cookies if isinstance(c.get("expires"), int | float) and c["expires"] > 0
     ]
+
+
+@dataclass(frozen=True, slots=True)
+class _Capture:
+    auth_state: dict[str, Any]
+    waf_state: dict[str, Any]
+    user_agent: str | None
+    family: BrowserFamily
+    produced_by: str | None
+    replaces_login: bool
+    saved_at: float
 
 
 class CookieManager:
@@ -553,6 +612,9 @@ class CookieManager:
         drops an auth cookie of a valid stored login keeps that login, unless
         `replaces_login` says a new login was completed. The saved auth entry is
         a login when `replaces_login` is set or it carries a valid stored login forward.
+        Without `replaces_login` the new auth entry also keeps each origin of another
+        site that a replay of the valid stored one leaves out and *storage_state* lacks,
+        merged in Redis as a compare and set, see `_saved_unless_changed`.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
@@ -586,41 +648,123 @@ class CookieManager:
                 domain,
                 effective_profile,
             )
-        family = browser_family or browser_family_of(stored_agent or "")
-        now = time.time()
-
-        record: dict[str, Any] = {}
+        capture = _Capture(
+            auth_state=auth_state,
+            waf_state=waf_state,
+            user_agent=stored_agent,
+            family=browser_family or browser_family_of(stored_agent or ""),
+            produced_by=produced_by,
+            replaces_login=replaces_login,
+            saved_at=time.time(),
+        )
         existing = await self._load_record(domain, effective_profile)
-        if existing:
-            record = dict(existing)
+        record, carried = self._record_with_capture(existing, capture, domain, effective_profile)
+        merged = await self._saved_unless_changed(domain, effective_profile, capture) if carried else None
+        if merged is None:
+            await self._save_record(domain, effective_profile, record)
+        else:
+            carried = merged
+        if carried:
+            logger.info(
+                "[CookieManager] Kept %d origins of other sites the replay of %s (profile=%s) left out",
+                carried,
+                domain,
+                effective_profile,
+            )
 
+    @classmethod
+    def _record_with_capture(
+        cls, existing: dict[str, Any] | None, capture: _Capture, domain: str, profile: str
+    ) -> tuple[dict[str, Any], int]:
+        """*existing* with *capture* saved in it, and how many origins of other sites it carried over."""
+        record: dict[str, Any] = dict(existing) if existing else {}
         stored_auth = record.get("auth")
-        if replaces_login or not self._drops_valid_login(stored_auth, auth_state, domain):
+        carried: list[dict[str, Any]] = []
+        if capture.replaces_login or not cls._drops_valid_login(stored_auth, capture.auth_state, domain):
+            if not capture.replaces_login:
+                carried = cls._left_out_origins(stored_auth, capture.auth_state, domain)
             record["auth"] = {
-                "storage_state": auth_state,
-                "user_agent": stored_agent,
-                "browser_family": family,
-                "saved_at": now,
-                "produced_by": produced_by,
-                "is_login": replaces_login or self._is_valid_login_entry(stored_auth, domain),
+                "storage_state": {
+                    **capture.auth_state,
+                    "origins": [*capture.auth_state["origins"], *carried],
+                },
+                "user_agent": capture.user_agent,
+                "browser_family": capture.family,
+                "saved_at": capture.saved_at,
+                "produced_by": capture.produced_by,
+                "is_login": capture.replaces_login or cls._is_valid_login_entry(stored_auth, domain),
             }
         else:
             logger.info(
                 "[CookieManager] Kept the stored login for %s (profile=%s): "
                 "the capture lacks its auth cookies or its browser storage login",
                 domain,
-                effective_profile,
+                profile,
             )
-        if waf_state["cookies"]:
+        if capture.waf_state["cookies"]:
             record["waf"] = {
-                "storage_state": waf_state,
-                "user_agent": stored_agent,
-                "browser_family": family,
-                "saved_at": now,
-                "produced_by": produced_by,
+                "storage_state": capture.waf_state,
+                "user_agent": capture.user_agent,
+                "browser_family": capture.family,
+                "saved_at": capture.saved_at,
+                "produced_by": capture.produced_by,
             }
 
-        await self._save_record(domain, effective_profile, record)
+        return record, len(carried)
+
+    @classmethod
+    def _left_out_origins(
+        cls, stored_auth: dict[str, Any] | None, auth_state: dict[str, Any], site: str
+    ) -> list[dict[str, Any]]:
+        """The origins of other sites a replay of a valid *stored_auth* leaves out and *auth_state* lacks."""
+        if not stored_auth or cls._auth_ttl_remaining_from_entry(stored_auth, site) <= 0:
+            return []
+        captured = {origin.get("origin") for origin in auth_state["origins"]}
+        left_out = replay_origins(stored_auth.get("storage_state") or {}, site).left_out
+
+        return [origin for origin in left_out if origin.get("origin") not in captured]
+
+    async def _saved_unless_changed(self, domain: str, profile: str, capture: _Capture) -> int | None:
+        """How many origins the record of *capture* carried over once written in Redis, None when not written.
+
+        Each attempt builds the record from the one Redis holds and writes it with a new lifetime only while
+        Redis still holds that one, up to SAVE_UNCHANGED_ATTEMPTS times. With no Redis or a failed Redis call
+        nothing is written.
+        """
+        if not self.redis_client:
+            return None
+        key = self._redis_key(domain, profile)
+        try:
+            for _ in range(SAVE_UNCHANGED_ATTEMPTS):
+                raw = await self.redis_client.get(key)
+                existing = (
+                    json.loads(raw, parse_constant=_refuse_non_finite_number)
+                    if raw
+                    else self._memory_store.get(self._memory_key(domain, profile))
+                )
+                record, carried = self._record_with_capture(existing, capture, domain, profile)
+                serialized = json.dumps(record, allow_nan=False)
+                if await self.redis_client.eval(
+                    _SAVE_UNCHANGED_SCRIPT, 1, key, raw or "", serialized, settings.SESSION_AUTH_TTL_SECONDS
+                ):
+                    REDIS_OPS_TOTAL.labels(op="set", result="success").inc()
+                    logger.info("[CookieManager] Saved session to Redis for %s", domain)
+
+                    return carried
+        except Exception as e:
+            REDIS_OPS_TOTAL.labels(op="set", result="error").inc()
+            self._handle_error("Failed to merge the session in Redis, saving it over the stored one", e)
+
+            return None
+        logger.warning(
+            "[CookieManager] Saved the session of %s (profile=%s) over the stored one: it changed during "
+            "each of %d attempts to merge it",
+            domain,
+            profile,
+            SAVE_UNCHANGED_ATTEMPTS,
+        )
+
+        return None
 
     @classmethod
     def _is_valid_login_entry(cls, auth_entry: dict[str, Any] | None, site: str) -> bool:

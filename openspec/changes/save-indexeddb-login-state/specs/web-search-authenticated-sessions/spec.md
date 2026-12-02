@@ -371,7 +371,7 @@ After a Chromium restore fails on the stored data, the helper SHALL restore each
 
 ### Requirement: A replay restores few origins of other sites
 
-Every replay SHALL restore each origin of the session's own site, and of the origins of other sites that hold localStorage or IndexedDB only the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, whole, in stored order, leaving the rest out whole. The stored session SHALL keep every origin. One warning per read SHALL name the site, the profile and the number left out, and no key or value. Cookies SHALL be replayed as before.
+Every replay SHALL restore each origin of the session's own site, and of the origins of other sites that hold localStorage or IndexedDB only the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, whole, those with IndexedDB or a login state localStorage key first, leaving the rest out whole. One warning per read SHALL name the site, the profile and the number left out, and no key or value. A save that does not replace the login SHALL keep the origins left out.
 
 #### Scenario: A login with 500 frame origins of other sites
 
@@ -396,10 +396,21 @@ Every replay SHALL restore each origin of the session's own site, and of the ori
 - **WHEN** `5-crawlee_adaptive` replays a stored session with more origins of other sites than the cap and opens three pages in one read
 - **THEN** one warning names the origins left out
 
+#### Scenario: Origins of other sites with login state come first
+
+- **WHEN** a stored login for `example.com` holds 20 origins of other sites with only analytics keys, followed by 16 with a login state key
+- **THEN** a replay restores the 16 with a login state key and none of the 20
+
 #### Scenario: A new NoVNC login after a capped replay
 
 - **WHEN** a human logs in through the NoVNC window on a replay that left out origins of other sites
 - **THEN** the new saved login replaces the stored one and holds none of the origins left out
+
+#### Scenario: A solved CAPTCHA after a capped replay
+
+- **WHEN** a human solves a CAPTCHA in the NoVNC window on a replay that left out origins of other sites, and the site's own login is still stored
+- **THEN** the saved session holds the origins of the window and every origin left out that the window does not hold
+- **AND** a save of another copy that lands at the same moment is merged, not lost
 
 ### Requirement: An IndexedDB record nests at most 200 levels
 

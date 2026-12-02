@@ -1621,3 +1621,89 @@ async def test_a_new_replay_context_restores_other_site_local_storage_only_up_to
 
     # then
     new_context.assert_awaited_once_with(locale="en-US", storage_state=_with_other_sites(1))
+
+
+def _tracking_only_origin(number: int) -> dict[str, Any]:
+    return {
+        "origin": f"https://ads{number}.example-tracker{number}.com",
+        "localStorage": [{"name": "_ga", "value": f"tracking-{number}"}],
+    }
+
+
+async def test_a_replay_restores_first_the_other_sites_holding_login_state_in_the_stored_order(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    first_tracking, second_tracking = _tracking_only_origin(0), _tracking_only_origin(1)
+    local_storage_login, indexed_db_login = _other_site_origin(0), _indexed_db_only_origin(0)
+    state = _with_other_sites(0, first_tracking, local_storage_login, second_tracking, indexed_db_login)
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger="src.session.replay_context"),
+        patch(_OTHER_SITE_CAP, 3),
+    ):
+        await restore_replay(restore, state, _URL, _PROFILE, family=BrowserFamily.CHROMIUM)
+
+    # then
+    restore.assert_awaited_once_with(
+        _with_other_sites(0, first_tracking, local_storage_login, indexed_db_login)
+    )
+    assert [record.getMessage() for record in caplog.records] == [_skipped_message(1, 3)]
+
+
+async def test_a_replay_leaves_out_an_other_site_without_login_state_before_one_with_it() -> None:
+    # given
+    tracking = _tracking_only_origin(0)
+    login = _other_site_origin(0)
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with patch(_OTHER_SITE_CAP, 1):
+        await restore_replay(
+            restore, _with_other_sites(0, tracking, login), _URL, _PROFILE, family=BrowserFamily.CHROMIUM
+        )
+
+    # then
+    restore.assert_awaited_once_with(_with_other_sites(0, login))
+
+
+def test_a_replay_keeps_every_own_site_origin_above_the_cap_mixed_in_order_with_other_sites() -> None:
+    # given
+    own_sites = [
+        {"origin": f"https://s{number}.example.com", "localStorage": _local_storage()} for number in range(3)
+    ]
+    other_sites = [_other_site_origin(number) for number in range(3)]
+    state = {
+        "cookies": [],
+        "origins": [origin for pair in zip(own_sites, other_sites, strict=True) for origin in pair],
+    }
+
+    # when
+    with patch(_OTHER_SITE_CAP, 1):
+        replayed = replayed_storage_state(state, _URL, _PROFILE)
+
+    # then
+    assert replayed["origins"] == [own_sites[0], other_sites[0], own_sites[1], own_sites[2]]
+
+
+def test_a_state_already_capped_comes_back_as_the_same_object_and_logs_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    state = _with_other_sites(3, _tracking_only_origin(0), _indexed_db_only_origin(0))
+    with patch(_OTHER_SITE_CAP, 2):
+        capped = replayed_storage_state(state, _URL, _PROFILE)
+    caplog.clear()
+
+    # when
+    with (
+        caplog.at_level(logging.DEBUG, logger="src.session.replay_context"),
+        patch(_OTHER_SITE_CAP, 2),
+    ):
+        replayed = replayed_storage_state(capped, _URL, _PROFILE)
+
+    # then
+    assert replayed is capped
+    assert caplog.records == []
