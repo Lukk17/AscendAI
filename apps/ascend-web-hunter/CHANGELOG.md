@@ -396,6 +396,23 @@ after the last of them. The later three add their own lines.
 - Under `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` a replay takes first the origins of other sites that hold IndexedDB or
   a localStorage key of login state. Before, an origin with only analytics or consent keys could take the place of a
   login provider. ADR-022 D10 records it.
+- A solved CAPTCHA in a NoVNC window keeps only the origins of other sites the replay of that window left out, at most
+  `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` of them, and none when the stored login changed while the window was open.
+  Before, it took them from the stored session at the save, so a removal of IndexedDB or another login that landed in
+  between could drop an origin or carry one of another login, and the origins kept grew with every save. ADR-022 D10
+  records it.
+- A save that merges in Redis and finds the record changed on every attempt, or meets a Redis failure, saves the
+  record built from its last read. Before, it saved the record built from its first read, which could write an old
+  login over a newer one. ADR-022 D10 records it.
+- A new login in a NoVNC window no longer saves an origin of another site it holds exactly as the replay of the old
+  login gave it, such as the localStorage of the old account's login provider. An origin the new login created or
+  changed is still saved. ADR-022 D10 records it.
+- An origin of another site that holds only the IndexedDB databases the Firebase SDK keeps without a login no longer
+  ranks first under `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`. ADR-022 D10 records it.
+- The merge of a save in Redis writes nothing for a tenant other than `default`, as every other read and write of a
+  stored session. ADR-022 D10 records it.
+- `SESSION_AUTH_TTL_SECONDS` below 1 is refused at startup. Before, 0 was accepted and every save to Redis then
+  failed. ADR-022 D10 records it.
 
 ## [0.0.15] - <release date>
 

@@ -16,15 +16,15 @@ its own memory, so a stored state costs each copy at most one round of restores 
 restored alone carries only its own state beside the cookies. A context a cancelled read leaves behind is
 closed in the background, and each wait there ends after BACKGROUND_CLOSE_SECONDS. Every replay restores
 each origin of the session's own site, and of the origins of other sites that hold localStorage or
-IndexedDB only the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS, whole, those holding IndexedDB or a
-localStorage key of login state first, see `replay_origins`. Everything above works on that replayed
-state. Leaving an origin out changes no stored state. A later save that does not replace the login, such
-as a solved CAPTCHA, keeps the origins the replay left out, and a save of a new login drops them.
+IndexedDB only the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS, whole, those holding an IndexedDB database
+or a localStorage key of login state first, see `replay_origins`. Everything above works on that replayed
+state. Leaving an origin out changes no stored state. The save of a NoVNC window that does not replace the
+login, such as a solved CAPTCHA, keeps at most SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS of the origins its
+replay left out while the stored login is still the one it replayed, and a save of a new login keeps none
+of them and no origin of another site the window holds as it was replayed, see `WindowReplay`.
 """
 
 import asyncio
-import hashlib
-import json
 import logging
 import re
 import time
@@ -38,7 +38,12 @@ from playwright.async_api import Error as PlaywrightError
 
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
-from src.reader.cloudflare.cookie_manager import CookieManager, cookie_manager, replay_origins
+from src.reader.cloudflare.cookie_manager import (
+    CookieManager,
+    cookie_manager,
+    replay_origins,
+    storage_state_digest,
+)
 from src.session.indexed_db_shape import holds_an_uncreatable_layout
 
 logger = logging.getLogger(__name__)
@@ -167,12 +172,6 @@ def replayed_storage_state(storage_state: dict[str, Any], url: str, profile: str
 
 def _record_of(url: str, profile: str | None, family: BrowserFamily) -> tuple[str, str, BrowserFamily]:
     return CookieManager.registrable_domain(url), profile or settings.SESSION_DEFAULT_PROFILE, family
-
-
-def _digest(storage_state: Mapping[str, Any]) -> str:
-    serialized = json.dumps(storage_state, sort_keys=True, separators=(",", ":"))
-
-    return hashlib.sha256(serialized.encode()).hexdigest()
 
 
 @dataclass(slots=True)
@@ -332,7 +331,7 @@ async def restore_replay[ResultT](
     """
     record = _record_of(url, profile, family)
     storage_state = replayed_storage_state(storage_state, url, profile)
-    digest = _digest(storage_state)
+    digest = storage_state_digest(storage_state)
     remembered = failed_restores.holds(record, digest) if _origins_with_indexed_db(storage_state) else None
     if remembered is not None:
         return await _restored_as_remembered(restore, storage_state, record, digest, remembered, discard)

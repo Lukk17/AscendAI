@@ -371,7 +371,7 @@ After a Chromium restore fails on the stored data, the helper SHALL restore each
 
 ### Requirement: A replay restores few origins of other sites
 
-Every replay SHALL restore each origin of the session's own site, and of the origins of other sites that hold localStorage or IndexedDB only the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, whole, those with IndexedDB or a login state localStorage key first, leaving the rest out whole. One warning per read SHALL name the site, the profile and the number left out, and no key or value. A save that does not replace the login SHALL keep the origins left out.
+Every replay SHALL restore each origin of the session's own site, and of the origins of other sites that hold localStorage or IndexedDB only the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, whole, those with an IndexedDB database of login state or a login state localStorage key first, leaving the rest out whole. One warning per read SHALL name the site, the profile and the number left out, and no key or value.
 
 #### Scenario: A login with 500 frame origins of other sites
 
@@ -401,16 +401,54 @@ Every replay SHALL restore each origin of the session's own site, and of the ori
 - **WHEN** a stored login for `example.com` holds 20 origins of other sites with only analytics keys, followed by 16 with a login state key
 - **THEN** a replay restores the 16 with a login state key and none of the 20
 
+#### Scenario: Firebase databases do not rank an origin first
+
+- **WHEN** a stored login for `example.com` holds an origin of another site with only Firebase databases that hold no login, followed by one with a login state key, and the cap is 1
+- **THEN** a replay restores the origin with the login state key
+
+### Requirement: A solved CAPTCHA keeps the origins its replay left out
+
+A NoVNC save that does not replace the login SHALL keep the origins of other sites the replay of its window left out and the window lacks, as stored, the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` in stored order. It SHALL keep none when the stored login changed after the window opened, other than by a save of that window. A merge in Redis that finds the record changed on every attempt or fails SHALL save the record built from its last read.
+
+#### Scenario: A solved CAPTCHA after a capped replay
+
+- **WHEN** a human solves a CAPTCHA in the NoVNC window on a replay that left out origins of other sites, and the site's own login is still stored
+- **THEN** the saved session holds the origins of the window and each origin left out that the window does not hold, up to the cap
+- **AND** a save of another copy that lands at the same moment is merged, not lost
+
+#### Scenario: The origins a save keeps are capped
+
+- **WHEN** a window replays a stored login whose replay left out 4 origins of other sites under a cap of 2, and a human solves a CAPTCHA there
+- **THEN** the saved session holds the first 2 of the 4 in stored order and not the other 2
+
+#### Scenario: The stored login changes while the window is open
+
+- **WHEN** a removal of IndexedDB a browser could not restore, or the import of another login, changes the stored login after the window opened, and a human then solves a CAPTCHA there
+- **THEN** the saved session holds the origins of the window and no origin left out
+
+#### Scenario: A login window that saves twice
+
+- **WHEN** a login window saves without replacing the login, polls on and saves again without replacing it
+- **THEN** the second save keeps the origins left out as the first did
+
+#### Scenario: A merge that never finds the record unchanged
+
+- **WHEN** the stored record changes during each of the 3 attempts to merge a solved CAPTCHA, and the second change is the import of another login
+- **THEN** the saved session holds that other login and no origin the replay of the window left out
+
+### Requirement: A new NoVNC login keeps nothing of the old login
+
+A NoVNC save that replaces the login SHALL keep no origin the replay of its window left out, and no origin of another site the window holds with the localStorage, compared in key order, and the IndexedDB the replay gave it. It SHALL keep each origin of another site the new login created or changed.
+
 #### Scenario: A new NoVNC login after a capped replay
 
 - **WHEN** a human logs in through the NoVNC window on a replay that left out origins of other sites
 - **THEN** the new saved login replaces the stored one and holds none of the origins left out
 
-#### Scenario: A solved CAPTCHA after a capped replay
+#### Scenario: A login provider of the old login the human did not touch
 
-- **WHEN** a human solves a CAPTCHA in the NoVNC window on a replay that left out origins of other sites, and the site's own login is still stored
-- **THEN** the saved session holds the origins of the window and every origin left out that the window does not hold
-- **AND** a save of another copy that lands at the same moment is merged, not lost
+- **WHEN** the replay gave the window the localStorage of two login providers of the old login, and the human logs in to a new account that changes the localStorage of one of them
+- **THEN** the saved login holds the changed provider origin and not the untouched one
 
 ### Requirement: An IndexedDB record nests at most 200 levels
 

@@ -3,7 +3,7 @@ import logging
 import os
 import socket
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from importlib.metadata import version as package_version
@@ -41,10 +41,12 @@ from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_NOVNC,
     CookieManager,
     SiteEntry,
+    WindowReplay,
     belongs_to_site,
     cookie_manager,
     is_login_state_name,
     site_storage_entries,
+    window_replay_of,
 )
 from src.reader.fingerprint import get_default_fingerprint
 from src.reader.novnc.flow_registry import (
@@ -331,6 +333,7 @@ class _FlowProgress:
     read them whole.
     `refused_navigations` holds the refused navigations of the window's main frame.
     `pending_reads` holds, by origin, a frame read that outlasted its poll and still runs in the page.
+    `window_replay` holds what the replay of the stored session gave the window, for every save.
     """
 
     site: str
@@ -344,6 +347,7 @@ class _FlowProgress:
     last_poll_address: str | None = None
     refused_navigations: list[str] = field(default_factory=list)
     pending_reads: dict[str, asyncio.Future[Any]] = field(default_factory=dict)
+    window_replay: WindowReplay = field(default_factory=WindowReplay)
 
 
 def _site_cookie_entries(storage_state: dict[str, Any], site: str) -> set[SiteEntry]:
@@ -637,6 +641,7 @@ async def _poll_captcha(
         flow.profile,
         PRODUCED_BY_NOVNC,
         browser_family=BrowserFamily.CHROMIUM,
+        window_replay=progress.window_replay,
     )
     logger.info(
         "NoVNC Strategy: captcha solved for %s flow_id=%s slot=%s, captured session and stopping",
@@ -743,7 +748,7 @@ async def _poll_login(
     captures_login = whole.indexed_db_read or await _gains_login_entry(
         whole.state, progress.site, progress.login_wall_entries
     )
-    await cookie_manager.save_storage_state(
+    progress.window_replay = await cookie_manager.save_storage_state(
         flow.url,
         whole.state,
         user_agent,
@@ -751,6 +756,7 @@ async def _poll_login(
         PRODUCED_BY_NOVNC,
         replaces_login=captures_login,
         browser_family=BrowserFamily.CHROMIUM,
+        window_replay=progress.window_replay,
     )
     if not captures_login:
         logger.warning(
@@ -939,6 +945,20 @@ def _launch_env(novnc_display: str, environment: Mapping[str, str]) -> dict[str,
     return {**environment, "DISPLAY": novnc_display}
 
 
+def _recording_restores(
+    new_context: Callable[..., Awaitable[Any]], restored: list[dict[str, Any] | None]
+) -> Callable[..., Awaitable[Any]]:
+    """*new_context* that appends to *restored* the storage state of each context it made, None for none."""
+
+    async def recorded(**options: Any) -> Any:
+        context = await new_context(**options)
+        restored.append(options.get("storage_state"))
+
+        return context
+
+    return recorded
+
+
 def _vnc_page_address(base: str) -> str:
     """The NoVNC page under *base*, addressed by service version so an update never opens a saved copy."""
     return f"{base}/vnc.html?autoconnect=true&v={_SERVICE_VERSION}"
@@ -979,14 +999,16 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
     proxy = proxy_provider.for_playwright()
     if proxy is not None:
         context_kwargs["proxy"] = browser_tunnel.chained_proxy(proxy)
+    restored: list[dict[str, Any] | None] = []
     context = await new_replay_context(
-        browser.new_context,
+        _recording_restores(browser.new_context, restored),
         flow.url,
         flow.profile,
         replay.storage_state,
         family=BrowserFamily.CHROMIUM,
         **context_kwargs,
     )
+    progress.window_replay = window_replay_of(replay, progress.site, restored[-1])
     progress.refused_navigations = await install_browser_guard(
         context, shared_url_validator, family=BrowserFamily.CHROMIUM
     )

@@ -1669,6 +1669,46 @@ async def test_a_replay_leaves_out_an_other_site_without_login_state_before_one_
     restore.assert_awaited_once_with(_with_other_sites(0, login))
 
 
+def _firebase_only_origin() -> dict[str, Any]:
+    return {
+        "origin": "https://push.example-messaging.com",
+        "localStorage": [],
+        "indexedDB": [
+            *_database("firebase-heartbeat-database"),
+            *_database("firestore/[DEFAULT]/app/main"),
+        ],
+    }
+
+
+def test_a_replay_ranks_an_other_site_with_only_firebase_databases_after_one_with_login_state() -> None:
+    # given
+    firebase = _firebase_only_origin()
+    login = _other_site_origin(0)
+
+    # when
+    with patch(_OTHER_SITE_CAP, 1):
+        replayed = replayed_storage_state(_with_other_sites(0, firebase, login), _URL, _PROFILE)
+
+    # then
+    assert replayed == _with_other_sites(0, login)
+
+
+def test_a_replay_ranks_an_other_site_with_one_login_database_beside_firebase_ones_first() -> None:
+    # given
+    tracking = _tracking_only_origin(0)
+    mixed = {
+        **_firebase_only_origin(),
+        "indexedDB": [*_firebase_only_origin()["indexedDB"], *_database("auth")],
+    }
+
+    # when
+    with patch(_OTHER_SITE_CAP, 1):
+        replayed = replayed_storage_state(_with_other_sites(0, tracking, mixed), _URL, _PROFILE)
+
+    # then
+    assert replayed == _with_other_sites(0, mixed)
+
+
 def test_a_replay_keeps_every_own_site_origin_above_the_cap_mixed_in_order_with_other_sites() -> None:
     # given
     own_sites = [

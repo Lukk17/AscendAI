@@ -1,13 +1,15 @@
 """Tests for what the NoVNC monitor polls and saves (task 1.5)."""
 
 import time
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from src.config.config import settings
+from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.challenge_signals import ChallengeVerdict
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, StoredReplay
+from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, StoredReplay, window_replay_of
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies.main_frame_response import MainFrameResponses
@@ -461,16 +463,20 @@ async def test_a_solved_captcha_keeps_the_origins_of_other_sites_the_replay_left
     page.content = AsyncMock(return_value=_READABLE_PAGE)
     context = MagicMock()
     context.storage_state = AsyncMock(return_value={"cookies": [cookie], "origins": [replayed]})
+    cap = patch("src.reader.cloudflare.cookie_manager.settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS", 1)
+    with cap:
+        replay = await cookie_manager.get_replay(url, family=BrowserFamily.CHROMIUM)
+        window = window_replay_of(replay, "example.com", {"cookies": [cookie], "origins": [replayed]})
 
     # when
-    with patch("src.reader.cloudflare.cookie_manager.settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS", 1):
+    with cap:
         resolved, _ = await ns._poll_captcha(
             page,
             MainFrameResponses(page),
             context,
             {"cookies": [cookie], "origins": []},
             _make_flow(url, "captcha"),
-            ns._FlowProgress(site="example.com"),
+            ns._FlowProgress(site="example.com", window_replay=window),
         )
 
     # then
@@ -478,3 +484,23 @@ async def test_a_solved_captcha_keeps_the_origins_of_other_sites_the_replay_left
     assert resolved is True
     assert stored is not None
     assert stored["origins"] == [replayed, left_out]
+
+
+@pytest.mark.asyncio
+async def test_a_window_records_the_storage_state_of_the_last_context_it_made() -> None:
+    # given
+    from src.reader.strategies import novnc_strategy as ns
+
+    new_context = AsyncMock(side_effect=[RuntimeError("restore failed"), "first", "second"])
+    restored: list[dict[str, Any] | None] = []
+    recording = ns._recording_restores(new_context, restored)
+
+    # when
+    with pytest.raises(RuntimeError):
+        await recording(locale="en-US", storage_state={"origins": ["failed"]})
+    first = await recording(locale="en-US", storage_state={"origins": ["first"]})
+    second = await recording(locale="en-US")
+
+    # then
+    assert (first, second) == ("first", "second")
+    assert restored == [{"origins": ["first"]}, None]

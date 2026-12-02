@@ -53,7 +53,12 @@ from src.observability.safe_address import address_digest
 from src.reader import tier_memory
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.challenge_signals import ChallengeVerdict
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_CAMOUFOX, PRODUCED_BY_IMPORT, cookie_manager
+from src.reader.cloudflare.cookie_manager import (
+    PRODUCED_BY_CAMOUFOX,
+    PRODUCED_BY_IMPORT,
+    WindowReplay,
+    cookie_manager,
+)
 from src.reader.web_reader import NOVNC_STRATEGY_NAME, WebReader
 from tests.download.conftest import (
     FIXTURE_FILES,
@@ -1585,7 +1590,7 @@ async def test_a_browser_tier_of_another_tenant_saves_no_session(
     # given
     fake_site.serve(_PDF_URL, FakeAnswer(status=403, body=_WALL_PAGE))
     clearance = {"name": "cf_clearance", "value": "w2", "domain": ".example.test", "path": "/"}
-    saves: list[asyncio.Task[None]] = []
+    saves: list[asyncio.Task[WindowReplay]] = []
 
     def pass_the_wall() -> None:
         fake_site.serve_file(_PDF_URL, "canary.pdf")

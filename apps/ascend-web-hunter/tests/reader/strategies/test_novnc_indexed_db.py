@@ -11,7 +11,7 @@ from patchright.async_api import Error as PatchrightError
 
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
-from src.reader.cloudflare.cookie_manager import NON_LOGIN_INDEXED_DB_NAMES
+from src.reader.cloudflare.cookie_manager import NON_LOGIN_INDEXED_DB_NAMES, WindowReplay
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies import novnc_strategy
@@ -641,3 +641,23 @@ async def test_a_live_read_whose_local_storage_spends_the_budget_keeps_the_local
 
     # then
     assert progress.site_storage[_ORIGIN] == [{"name": "token", "value": "whole-read"}]
+
+
+async def test_each_save_of_a_login_window_that_polls_on_hands_on_the_record_the_last_save_returned() -> None:
+    # given a login seen only in the live IndexedDB, and two whole reads that fall back to no IndexedDB
+    unreadable = PatchrightError("Unable to serialize IndexedDB: DataCloneError")
+    frame = _frame(
+        _HOME_URL, _live_read(), _live_read(_firebase_database()), _live_read(_firebase_database())
+    )
+    storage_state = AsyncMock(
+        side_effect=[_signed_out_state(), unreadable, _signed_out_state(), unreadable, _signed_out_state()]
+    )
+    after_first, after_second = WindowReplay(auth_digest="first"), WindowReplay(auth_digest="second")
+    save = AsyncMock(side_effect=[after_first, after_second])
+
+    # when
+    outcomes = await _wall_then_content(frame, storage_state, save, polls_after_wall=2)
+
+    # then
+    assert outcomes == [None, None, None]
+    assert [call.kwargs["window_replay"] for call in save.await_args_list] == [WindowReplay(), after_first]

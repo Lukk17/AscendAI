@@ -1543,6 +1543,26 @@ def test_session_replay_max_other_site_origins_defaults_to_sixteen(monkeypatch: 
     assert loaded.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS == 16
 
 
+def test_session_auth_ttl_seconds_rejects_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.setenv("SESSION_AUTH_TTL_SECONDS", "0")
+
+    # when / then
+    with pytest.raises(ValidationError, match="SESSION_AUTH_TTL_SECONDS"):
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_session_auth_ttl_seconds_accepts_one_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.setenv("SESSION_AUTH_TTL_SECONDS", "1")
+
+    # when
+    loaded = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert loaded.SESSION_AUTH_TTL_SECONDS == 1
+
+
 def test_session_replay_max_other_site_origins_rejects_zero(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
     monkeypatch.setenv("SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS", "0")
@@ -1568,3 +1588,12 @@ def test_the_other_site_origin_cap_description_names_the_login_state_ranking_and
     assert "login state first" in description
     assert "does not replace the login keeps" in description
     assert "the order the stored session lists them" not in description
+
+
+def test_the_other_site_origin_cap_description_names_the_cap_on_the_origins_a_save_keeps() -> None:
+    # when
+    description = Settings.model_fields["SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS"].description or ""
+
+    # then
+    assert "an IndexedDB database or a localStorage key of login state first" in description
+    assert "NoVNC window that does not replace the login keeps at most this many" in description

@@ -273,6 +273,7 @@ class Settings(ServiceSettings):
     # Session TTLs
     SESSION_AUTH_TTL_SECONDS: int = Field(
         default=1_209_600,
+        ge=1,
         description="Sliding TTL for auth cookies (long-lived; default 14 days)",
     )
     SESSION_WAF_TTL_SECONDS: int = Field(
@@ -297,9 +298,9 @@ class Settings(ServiceSettings):
         ge=1,
         description=(
             "Most origins of other sites whose localStorage and IndexedDB a replay restores, those that "
-            "hold IndexedDB or a localStorage key of login state first, each group in stored order. The "
-            "origins of the session's own site are always restored. A save that does not replace the "
-            "login keeps the origins left out"
+            "hold an IndexedDB database or a localStorage key of login state first, each group in stored "
+            "order. The origins of the session's own site are always restored. The save of a NoVNC window "
+            "that does not replace the login keeps at most this many of the origins left out"
         ),
     )
     TIER_MEMORY_TTL_SECONDS: int = Field(

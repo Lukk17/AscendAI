@@ -38,7 +38,13 @@ after the cap, `5-crawlee_adaptive` logs the cap once per read, and a NoVNC save
 the origins left out over. Amended a fifteenth time on 2026-12-02 (owner decisions 165 and 167): in D10 a save that
 does not replace the login keeps the origins of other sites a replay left out, merged in Redis as a compare and set,
 the origins of other sites that hold login state go first under the cap, and a second `set_storage_state` on a live
-Chromium context was measured to leave nothing of the first state.
+Chromium context was measured to leave nothing of the first state. Amended a sixteenth time the same day after the
+security review of commit `74b2d33` (owner decisions 163 and 165): in D10 a NoVNC window records what its replay gave
+it, a save that does not replace the login carries over only the origins that replay left out, at most
+`SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, and only while the stored login is still the one replayed, a save that gives
+up its compare and set writes the record built from its last read, a save of a new login leaves out each origin of
+another site the window holds as the replay gave it, the ranking counts IndexedDB only when a database holds login
+state, the merge writes nothing for another tenant, and `SESSION_AUTH_TTL_SECONDS` is at least 1.
 
 ## Context
 
@@ -370,16 +376,17 @@ and no exception goes unread.
 
 Every replay restores each origin of the session's own site, judged by `belongs_to_site` against the site the record is
 keyed by. Of the origins of other sites, such as the frame of a login provider, it restores only the first
-`SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, that hold localStorage or IndexedDB or both, each whole. Inside
-the cap the origins that hold IndexedDB, or a localStorage key `is_login_state_name` accepts, come first, and the rest
-after them, in the order the stored session lists them within each group (owner decision 167), so an origin that holds
-only analytics or consent keys does not take the place of a login provider. The replayed state keeps the stored order
-of the origins it restores. `replay_origins` in `src/reader/cloudflare/cookie_manager.py` holds the rule, because the
-save needs it too. One cap counts them whatever they store, because each costs one navigation of Playwright's restore
-page either way. An origin of another site past that number is left out of the replay whole, and
-one that holds neither is left out too and not counted, since it restores nothing. `replayed_storage_state` applies the
-rule. `restore_replay` applies it once, before any restore and before it takes the digest of `FailedRestores`, so every
-tier and every context of one read replays the same origins, the restore of each origin alone and the count against
+`SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, default 16, that hold localStorage or IndexedDB or both, each whole. Inside the
+cap the origins that hold an IndexedDB database `is_login_state_database` accepts, or a localStorage key
+`is_login_state_name` accepts, come first, and the rest after them, in the order the stored session lists them within
+each group (owner decision 167), so an origin that holds only analytics or consent keys, or only the databases the
+Firebase SDK keeps without a login, does not take the place of a login provider. The replayed state keeps the stored
+order of the origins it restores. `replay_origins` in `src/reader/cloudflare/cookie_manager.py` holds the rule, because
+the save needs it too. One cap counts them whatever they store, because each costs one navigation of Playwright's
+restore page either way. An origin of another site past that number is left out of the replay whole, and one that holds
+neither is left out too and not counted, since it restores nothing. `replayed_storage_state` applies the rule.
+`restore_replay` applies it once, before any restore and before it takes the digest of `FailedRestores`, so every tier
+and every context of one read replays the same origins, the restore of each origin alone and the count against
 `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` see only the origins the replay restores, and a save that changes only an
 origin left out keeps the remembered failure, because the replayed state is the same. A state the rule already applied
 to passes unchanged and logs nothing. `5-crawlee_adaptive` restores in its pre-navigation hook, which runs for every
@@ -395,19 +402,41 @@ run of the thirteenth amendment. 500 origins of the session's own site still tak
 one navigation of Playwright's restore page and a navigation to another site costs about 38 ms against about 10 ms
 within one site. The import still refuses no state for its size, as the accepted requirement says.
 
-A NoVNC window replays the capped state too, and the state of the window holds no origin the replay left out. A login
-in that window replaces the stored login through `replaces_login`, so the new login does not carry the origins left out
-over (owner decision 163), because carrying the old data over could mix a login provider token of an old account into
-the new login. A save that does not replace the login, such as a solved CAPTCHA while the site's own login is still
-there, keeps them (owner decision 165). When such a save replaces a valid stored auth entry, `save_storage_state` adds
-after the origins of the window each origin of another site that `replay_origins` leaves out of that entry and the
-window does not hold. An origin the window holds comes from the window, and the origins of the session's own site come
-from the window only. In Redis this save is a compare and set like the removal above: a Lua script writes the merged
-record only while the key still holds the text it was built from, here with `SET ... EX` and a new lifetime, because a
-save starts a new lifetime as every save does. It reads again up to `SAVE_UNCHANGED_ATTEMPTS`, 3, times, so a save of
-another copy that lands in between is merged, not lost. After 3 changed reads, or when Redis fails, it saves the record
-it built first over the stored one with one warning, because a solved CAPTCHA must not be lost. A save that carries
-nothing over writes as before. One log line names the number of origins kept, never a key or a value.
+A NoVNC window replays the capped state too, and the state of the window holds no origin the replay left out. When the
+window opens, `window_replay_of` records what the replay gave it as a `WindowReplay`: the `storage_state_digest` of the
+stored auth state the replay read, the same digest `FailedRestores` takes, the origins of other sites `replay_origins`
+left out, and each origin of another site the window was made with. The last of them comes from the state of the last
+context the window made, so a replay that fell back to no IndexedDB is recorded as it ran. Both saves of the window
+hand the record to `save_storage_state`, which returns it with the digest of the auth state it stored. A login poll
+that saves without replacing the login and polls on hands that record to its next save, so the window's own save does
+not count as a change of the stored login.
+
+A login in that window replaces the stored login through `replaces_login`, so the new login does not carry the origins
+left out over (owner decision 163), because carrying the old data over could mix a login provider token of an old
+account into the new login. For the same reason the save leaves out each origin of another site the window holds with
+the same localStorage, compared in key order, and the same IndexedDB as the replay gave it, such as the frame of the
+login provider of the old account that the human did not touch. An origin of another site the new login created or
+changed is kept. An import has no window and keeps every origin it is given.
+
+A save that does not replace the login, such as a solved CAPTCHA while the site's own login is still there, keeps the
+origins left out (owner decision 165). When such a save replaces a valid stored auth entry whose state still has the
+digest the window recorded, `save_storage_state` adds after the origins of the window each origin the window recorded as
+left out and does not hold, as the stored entry holds it at the save, the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`
+of them in stored order, so the origins carried over do not grow with every save of one login. When the stored state
+changed after the window opened, other than by a save of that window, for example through a removal of IndexedDB a
+browser could not restore or through another login, the save carries nothing over, because it cannot tell which origins
+belong to the login the window replayed. A save without a recorded window, such as the WAF clearance a browser tier
+stores, carries nothing over. An origin the window holds comes from the window, and the origins of the session's own
+site come from the window only. In Redis this save is a compare and set like the removal above: a Lua script writes the
+merged record only while the key still holds the text it was built from, here with `SET ... EX` and a new lifetime,
+because a save starts a new lifetime as every save does. It reads again up to `SAVE_UNCHANGED_ATTEMPTS`, 3, times, so a
+save of another copy that lands in between is merged, not lost, and each read builds the record again. After 3 changed
+reads, or when Redis fails, it saves the record built from its last read over the stored one with one warning, because a
+solved CAPTCHA must not be lost and a record built from an earlier read could write an old login over a newer one. Like
+every other read and write of a stored session, the merge writes nothing while `stored_sessions_allowed` refuses. A save
+that carries nothing over writes as before. One log line names the number of origins kept, never a key or a value.
+`SESSION_AUTH_TTL_SECONDS` is at least 1 and refused at startup below it, because every save in Redis sets it as the
+lifetime of the key and Redis refuses a lifetime of 0.
 
 `5-crawlee_adaptive` restores the replay with `set_storage_state` in a context Crawlee made. Measured on 2026-12-02 with
 Chromium 148.0.7778.96 on the host in `tests/integration/test_set_storage_state_replaces_state.py`: after a second
@@ -691,11 +720,16 @@ all seven checks of that time to the library guard, and its tests for status and
   that hold localStorage or IndexedDB beyond `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` are left out of the replay
   whole, so a login kept there is not restored.
 - A NoVNC save of a new login after a capped replay stores no origin the replay left out, so the stored session loses
-  them (owner decision 163). A solved CAPTCHA keeps them (owner decision 165).
+  them (owner decision 163). A solved CAPTCHA keeps at most `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` of them (owner
+  decision 165), and none when the stored login changed while the window was open.
+- A NoVNC save of a new login stores no origin of another site it holds as the replay of the old login gave it, also
+  when the new account needed that origin unchanged.
 - A save that carries origins over and finds the stored session changed on each of its 3 reads, or cannot reach Redis,
-  saves over the stored one, so the save of another copy in that moment is lost, as every save was before.
+  saves the record built from its last read over the stored one, so the save of another copy in that moment is lost,
+  as every save was before.
 - With more origins of other sites than `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, an origin that holds only analytics or
-  consent keys is left out before one that holds login state.
+  consent keys, or only the databases the Firebase SDK keeps without a login, is left out before one that holds login
+  state.
 - A store whose layout is long and whose records hold few values can spend its key budget and lose its later records,
   at the import and at every save.
 

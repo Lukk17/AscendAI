@@ -1414,3 +1414,70 @@ async def test_the_window_context_refuses_downloads() -> None:
 
     # then
     assert scripted.browser.new_context.call_args.kwargs["accept_downloads"] is False
+
+
+def _provider(number: int, value: str) -> dict[str, Any]:
+    return _local_storage(f"https://login{number}.provider{number}.net", "token", value)
+
+
+async def _stored_origins(url: str, profile: str) -> list[dict[str, Any]]:
+    stored = await cookie_manager.get_storage_state(url, profile)
+    assert stored is not None
+    origins: list[dict[str, Any]] = stored["origins"]
+
+    return origins
+
+
+async def test_a_solved_captcha_window_keeps_the_origins_of_other_sites_its_replay_left_out() -> None:
+    # given
+    url = "https://www.shop-site.com/"
+    await cookie_manager.save_storage_state(
+        url,
+        {"cookies": [_cookie("session", "OLD")], "origins": [_provider(0, "a"), _provider(1, "a")]},
+        "UA/stored",
+        "work",
+        PRODUCED_BY_NOVNC,
+        replaces_login=True,
+    )
+    window_state = [_provider(0, "a")]
+    scripted = _ScriptedBrowser([_Step(url, _ARTICLE, [_cookie("session", "OLD")], window_state)])
+
+    # when
+    with patch.object(settings, "SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS", 1):
+        await _run_monitor(_make_flow(url, "captcha", "work"), scripted)
+
+    # then
+    assert await _stored_origins(url, "work") == [_provider(0, "a"), _provider(1, "a")]
+
+
+async def test_a_new_login_window_saves_no_origin_of_another_site_it_kept_as_the_old_login_replayed_it() -> (
+    None
+):
+    # given
+    url = "https://www.shop-site.com/"
+    await cookie_manager.save_storage_state(
+        url,
+        {"cookies": [_cookie("session", "OLD")], "origins": [_provider(0, "a"), _provider(1, "a")]},
+        "UA/stored",
+        "work",
+        PRODUCED_BY_NOVNC,
+        replaces_login=True,
+    )
+    scripted = _ScriptedBrowser(
+        [
+            _Step(url, _LOGIN_FORM, [_cookie("session", "OLD")], [_provider(0, "a"), _provider(1, "a")]),
+            _Step(
+                "https://www.shop-site.com/inventory.html",
+                _ARTICLE,
+                [_cookie("session", "NEW"), _cookie("session-username", "second_user")],
+                [_provider(0, "a"), _provider(1, "b")],
+            ),
+        ]
+    )
+
+    # when
+    await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=2.0)
+
+    # then
+    assert await _stored_origins(url, "work") == [_provider(1, "b")]
+    assert await _stored_cookies(url, "work") == {"session": "NEW", "session-username": "second_user"}

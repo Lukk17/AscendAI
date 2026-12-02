@@ -1,8 +1,9 @@
+import hashlib
 import json
 import logging
 import time
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, replace
 from itertools import chain
 from typing import Any, NoReturn, TypeGuard
 from urllib.parse import urlparse
@@ -82,12 +83,23 @@ def browser_family_of(user_agent: str) -> BrowserFamily:
     return BrowserFamily.CHROMIUM
 
 
+def storage_state_digest(storage_state: Mapping[str, Any]) -> str:
+    """The SHA-256 digest of *storage_state* written as JSON with sorted keys and no spaces."""
+    serialized = json.dumps(storage_state, sort_keys=True, separators=(",", ":"))
+
+    return hashlib.sha256(serialized.encode()).hexdigest()
+
+
 @dataclass(frozen=True)
 class StoredReplay:
-    """What one replay of a stored session sends: its storage state and its user agent, either None."""
+    """What one replay of a stored session sends: its storage state and its user agent, either None.
+
+    `auth_digest` is the `storage_state_digest` of the valid stored auth state it holds, None without one.
+    """
 
     storage_state: dict[str, Any] | None = None
     user_agent: str | None = None
+    auth_digest: str | None = None
 
     @property
     def cookies(self) -> StoredCookies:
@@ -150,9 +162,9 @@ def _holds_storage(origin: dict[str, Any]) -> bool:
 
 
 def _holds_login_like_storage(origin: dict[str, Any]) -> bool:
-    return bool(origin.get("indexedDB")) or any(
-        is_login_state_name(str(item.get("name", ""))) for item in origin.get("localStorage") or []
-    )
+    return any(
+        is_login_state_database(str(database.get("name", ""))) for database in origin.get("indexedDB") or []
+    ) or any(is_login_state_name(str(item.get("name", ""))) for item in origin.get("localStorage") or [])
 
 
 def replay_origins(storage_state: dict[str, Any], site: str) -> ReplayOrigins:
@@ -177,6 +189,56 @@ def replay_origins(storage_state: dict[str, Any], site: str) -> ReplayOrigins:
         ],
         left_out=[stored[index] for index in other_sites if index not in replayed_other_sites],
     )
+
+
+@dataclass(frozen=True, slots=True)
+class WindowReplay:
+    """What the replay of a stored login gave a NoVNC window when it opened, for the save it ends with.
+
+    `auth_digest` is the `storage_state_digest` of the stored auth state the replay read, None when it read
+    none. `left_out` names the origins of other sites the replay left out, in stored order.
+    `restored_other_sites` holds each origin of another site the window was made with, with its content.
+    """
+
+    auth_digest: str | None = None
+    left_out: tuple[str, ...] = ()
+    restored_other_sites: frozenset[tuple[str, str]] = frozenset()
+
+
+def _origin_content(origin: Mapping[str, Any]) -> str:
+    """The localStorage of *origin* in key order and its IndexedDB, as one JSON text."""
+    local_storage = sorted(
+        (str(item.get("name", "")), str(item.get("value", ""))) for item in origin.get("localStorage") or []
+    )
+
+    return json.dumps([local_storage, origin.get("indexedDB") or []], sort_keys=True)
+
+
+def window_replay_of(replay: StoredReplay, site: str, restored: Mapping[str, Any] | None) -> WindowReplay:
+    """What *replay* of *site* gave a window made from *restored*, None when made without a state."""
+    stored = replay.storage_state or {}
+
+    return WindowReplay(
+        auth_digest=replay.auth_digest,
+        left_out=tuple(str(origin.get("origin", "")) for origin in replay_origins(stored, site).left_out),
+        restored_other_sites=frozenset(
+            (str(origin.get("origin", "")), _origin_content(origin))
+            for origin in (restored or {}).get("origins", [])
+            if not belongs_to_site(str(origin.get("origin", "")), site)
+        ),
+    )
+
+
+def _without_restored_other_sites(
+    origins: list[dict[str, Any]], window_replay: WindowReplay, site: str
+) -> list[dict[str, Any]]:
+    """*origins* without each origin of another site that *window_replay* restored and the window kept."""
+    return [
+        origin
+        for origin in origins
+        if belongs_to_site(str(origin.get("origin", "")), site)
+        or (str(origin.get("origin", "")), _origin_content(origin)) not in window_replay.restored_other_sites
+    ]
 
 
 NON_LOGIN_INDEXED_DB_NAMES = frozenset(
@@ -389,6 +451,7 @@ class _Capture:
     produced_by: str | None
     replaces_login: bool
     saved_at: float
+    window_replay: WindowReplay
 
 
 class CookieManager:
@@ -587,6 +650,7 @@ class CookieManager:
         return StoredReplay(
             storage_state=_restorable_cookies_only(self._valid_storage_state(record, domain, family)),
             user_agent=clearance_agent or self._agent_of_family(record.get("auth"), family),
+            auth_digest=self._auth_digest(record.get("auth"), domain),
         )
 
     async def save_storage_state(
@@ -599,8 +663,10 @@ class CookieManager:
         *,
         replaces_login: bool = False,
         browser_family: BrowserFamily | None = None,
-    ) -> None:
-        """Persist a full Playwright storage_state, split into auth/WAF sub-records.
+        window_replay: WindowReplay | None = None,
+    ) -> WindowReplay:
+        """Persist a full Playwright storage_state, split into auth/WAF sub-records, and return the window
+        record the next save of the same window hands back.
 
         `produced_by` names the tier that captured *storage_state* (see the
         `PRODUCED_BY_*` constants). `browser_family` names the browser that ran
@@ -613,8 +679,12 @@ class CookieManager:
         `replaces_login` says a new login was completed. The saved auth entry is
         a login when `replaces_login` is set or it carries a valid stored login forward.
         Without `replaces_login` the new auth entry also keeps each origin of another
-        site that a replay of the valid stored one leaves out and *storage_state* lacks,
-        merged in Redis as a compare and set, see `_saved_unless_changed`.
+        site the replay of *window_replay* left out and *storage_state* lacks, at most
+        SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS, while the valid stored auth state is still
+        the one that replay read, merged in Redis as a compare and set, see
+        `_saved_unless_changed`. With `replaces_login` it leaves out each origin of another
+        site that *window_replay* restored and *storage_state* holds unchanged. The window
+        record returned is *window_replay* with the digest of the auth state this save stored.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
@@ -656,14 +726,16 @@ class CookieManager:
             produced_by=produced_by,
             replaces_login=replaces_login,
             saved_at=time.time(),
+            window_replay=window_replay or WindowReplay(),
         )
         existing = await self._load_record(domain, effective_profile)
         record, carried = self._record_with_capture(existing, capture, domain, effective_profile)
-        merged = await self._saved_unless_changed(domain, effective_profile, capture) if carried else None
-        if merged is None:
-            await self._save_record(domain, effective_profile, record)
+        if carried:
+            record, carried = await self._saved_unless_changed(
+                domain, effective_profile, capture, record, carried
+            )
         else:
-            carried = merged
+            await self._save_record(domain, effective_profile, record)
         if carried:
             logger.info(
                 "[CookieManager] Kept %d origins of other sites the replay of %s (profile=%s) left out",
@@ -671,6 +743,8 @@ class CookieManager:
                 domain,
                 effective_profile,
             )
+
+        return replace(capture.window_replay, auth_digest=self._auth_digest(record.get("auth"), domain))
 
     @classmethod
     def _record_with_capture(
@@ -681,13 +755,15 @@ class CookieManager:
         stored_auth = record.get("auth")
         carried: list[dict[str, Any]] = []
         if capture.replaces_login or not cls._drops_valid_login(stored_auth, capture.auth_state, domain):
-            if not capture.replaces_login:
-                carried = cls._left_out_origins(stored_auth, capture.auth_state, domain)
+            if capture.replaces_login:
+                origins = _without_restored_other_sites(
+                    capture.auth_state["origins"], capture.window_replay, domain
+                )
+            else:
+                carried = cls._left_out_origins(stored_auth, capture, domain)
+                origins = [*capture.auth_state["origins"], *carried]
             record["auth"] = {
-                "storage_state": {
-                    **capture.auth_state,
-                    "origins": [*capture.auth_state["origins"], *carried],
-                },
+                "storage_state": {**capture.auth_state, "origins": origins},
                 "user_agent": capture.user_agent,
                 "browser_family": capture.family,
                 "saved_at": capture.saved_at,
@@ -713,26 +789,54 @@ class CookieManager:
         return record, len(carried)
 
     @classmethod
-    def _left_out_origins(
-        cls, stored_auth: dict[str, Any] | None, auth_state: dict[str, Any], site: str
-    ) -> list[dict[str, Any]]:
-        """The origins of other sites a replay of a valid *stored_auth* leaves out and *auth_state* lacks."""
-        if not stored_auth or cls._auth_ttl_remaining_from_entry(stored_auth, site) <= 0:
-            return []
-        captured = {origin.get("origin") for origin in auth_state["origins"]}
-        left_out = replay_origins(stored_auth.get("storage_state") or {}, site).left_out
-
-        return [origin for origin in left_out if origin.get("origin") not in captured]
-
-    async def _saved_unless_changed(self, domain: str, profile: str, capture: _Capture) -> int | None:
-        """How many origins the record of *capture* carried over once written in Redis, None when not written.
-
-        Each attempt builds the record from the one Redis holds and writes it with a new lifetime only while
-        Redis still holds that one, up to SAVE_UNCHANGED_ATTEMPTS times. With no Redis or a failed Redis call
-        nothing is written.
-        """
-        if not self.redis_client:
+    def _auth_digest(cls, auth_entry: dict[str, Any] | None, site: str) -> str | None:
+        """The `storage_state_digest` of the state of *auth_entry* while it is valid, None otherwise."""
+        if not auth_entry or cls._auth_ttl_remaining_from_entry(auth_entry, site) <= 0:
             return None
+
+        return storage_state_digest(auth_entry.get("storage_state") or {})
+
+    @classmethod
+    def _left_out_origins(
+        cls, stored_auth: dict[str, Any] | None, capture: _Capture, site: str
+    ) -> list[dict[str, Any]]:
+        """The origins of other sites the window replay of *capture* left out and its state lacks, as
+        *stored_auth* holds them, the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS in stored order.
+
+        Empty unless *stored_auth* is valid and its state is still the one that replay read.
+        """
+        window_replay = capture.window_replay
+        if (
+            window_replay.auth_digest is None
+            or cls._auth_digest(stored_auth, site) != window_replay.auth_digest
+        ):
+            return []
+        captured = {origin.get("origin") for origin in capture.auth_state["origins"]}
+        carried = set(window_replay.left_out) - captured
+        stored_origins: list[dict[str, Any]] = (stored_auth or {}).get("storage_state", {}).get("origins", [])
+
+        return [origin for origin in stored_origins if origin.get("origin") in carried][
+            : settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS
+        ]
+
+    async def _saved_unless_changed(
+        self, domain: str, profile: str, capture: _Capture, record: dict[str, Any], carried: int
+    ) -> tuple[dict[str, Any], int]:
+        """Save *capture* merged into the stored record, and return the saved record and how many origins it
+        carried over.
+
+        *record* is the record built with *carried* origins from the record read first. In Redis each
+        attempt builds it again from the one Redis holds and writes it with a new lifetime only while Redis
+        still holds that one, up to SAVE_UNCHANGED_ATTEMPTS times. When every attempt finds it changed or a
+        Redis call fails, the record built from the last read is saved over the stored one. Nothing is
+        saved, and 0 origins returned, while `stored_sessions_allowed` refuses.
+        """
+        if not stored_sessions_allowed():
+            return record, 0
+        if not self.redis_client:
+            await self._save_record(domain, profile, record)
+
+            return record, carried
         key = self._redis_key(domain, profile)
         try:
             for _ in range(SAVE_UNCHANGED_ATTEMPTS):
@@ -750,12 +854,13 @@ class CookieManager:
                     REDIS_OPS_TOTAL.labels(op="set", result="success").inc()
                     logger.info("[CookieManager] Saved session to Redis for %s", domain)
 
-                    return carried
+                    return record, carried
         except Exception as e:
             REDIS_OPS_TOTAL.labels(op="set", result="error").inc()
             self._handle_error("Failed to merge the session in Redis, saving it over the stored one", e)
+            await self._save_record(domain, profile, record)
 
-            return None
+            return record, carried
         logger.warning(
             "[CookieManager] Saved the session of %s (profile=%s) over the stored one: it changed during "
             "each of %d attempts to merge it",
@@ -763,8 +868,9 @@ class CookieManager:
             profile,
             SAVE_UNCHANGED_ATTEMPTS,
         )
+        await self._save_record(domain, profile, record)
 
-        return None
+        return record, carried
 
     @classmethod
     def _is_valid_login_entry(cls, auth_entry: dict[str, Any] | None, site: str) -> bool:
