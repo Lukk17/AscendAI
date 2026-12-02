@@ -1,6 +1,7 @@
 """The REDIS_URL values both redis-py and the rate limiter read as Redis over TCP."""
 
 import codecs
+import contextlib
 import inspect
 import re
 import types
@@ -22,6 +23,7 @@ UNREADABLE_REDIS_URL_REFUSAL: Final[str] = (
 MISSING_REDIS_URL_REFUSAL: Final[str] = "REDIS_URL is required, ascend-web-hunter needs Redis"
 PARSED_QUERY_KEYS: Final[frozenset[str]] = frozenset(URL_QUERY_ARGUMENT_PARSERS)
 URL_PART_QUERY_KEYS: Final[frozenset[str]] = frozenset({"host", "port", "path", "db"})
+EXCEPTION_CLASS_QUERY_KEYS: Final[frozenset[str]] = frozenset({"retry_on_error"})
 _UNION_ORIGINS: Final = (Union, types.UnionType)
 _UNRESOLVED_HINT_ERRORS: Final = (NameError, TypeError, AttributeError, SyntaxError)
 _NAMED_PARAMETER_KINDS: Final = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
@@ -30,6 +32,9 @@ _PERCENT: Final[str] = "%"
 _IPV6_LITERAL_START: Final[str] = "["
 _IPV6_ZONE: Final[re.Pattern[str]] = re.compile(r"[0-9A-Fa-f:.]+%25[A-Za-z0-9._~-]+")
 _DEFAULT_ENCODING: Final[str] = "utf-8"
+_DEFAULT_ENCODING_ERRORS: Final[str] = "strict"
+_UNDECODABLE_BYTES: Final[bytes] = b"\xff"
+_CLIENT_NAME: Final[re.Pattern[str]] = re.compile(r"[!-~]*")
 
 
 def require_readable_redis_url(url: str) -> None:
@@ -49,11 +54,19 @@ def require_readable_redis_url(url: str) -> None:
         options = parse_url(url)
         sync_pool = redis.ConnectionPool.from_url(url)
         async_pool = redis.asyncio.ConnectionPool.from_url(url)
+        _build_unconnected_connection(sync_pool)
+        _build_unconnected_connection(async_pool)
         codecs.lookup(str(options.get("encoding", _DEFAULT_ENCODING)))
+        _require_decoding_error_handler(str(options.get("encoding_errors", _DEFAULT_ENCODING_ERRORS)))
         readable_keys = readable_query_keys(sync_pool.connection_class, async_pool.connection_class)
     except Exception:
         raise ValueError(UNREADABLE_REDIS_URL_REFUSAL) from None
-    if not names_the_host_of_its_port or not query_keys <= readable_keys or _hides_a_separator(parts):
+    if (
+        not names_the_host_of_its_port
+        or not query_keys <= readable_keys
+        or not _CLIENT_NAME.fullmatch(str(options.get("client_name", "")))
+        or _hides_a_separator(parts)
+    ):
         raise ValueError(UNREADABLE_REDIS_URL_REFUSAL)
 
 
@@ -61,14 +74,25 @@ def readable_query_keys(sync_class: type, async_class: type) -> frozenset[str]:
     """The query keys a URL may hold for the two connection classes of its scheme.
 
     A key redis-py parses is readable, and so is a key both classes take as a str. A key that names the host,
-    the port, the socket path or the database is never readable.
+    the port, the socket path or the database is never readable, and neither is a key that needs exception
+    classes.
     """
     sync_annotations = _keyword_annotations(sync_class)
     async_annotations = _keyword_annotations(async_class)
     shared = sync_annotations.keys() & async_annotations.keys()
     text_keys = {key for key in shared if _takes_text((sync_annotations[key], async_annotations[key]))}
 
-    return (PARSED_QUERY_KEYS | text_keys) - URL_PART_QUERY_KEYS
+    return (PARSED_QUERY_KEYS | text_keys) - URL_PART_QUERY_KEYS - EXCEPTION_CLASS_QUERY_KEYS
+
+
+def _build_unconnected_connection(pool: redis.ConnectionPool | redis.asyncio.ConnectionPool) -> None:
+    pool.connection_class(**pool.connection_kwargs)
+
+
+def _require_decoding_error_handler(name: str) -> None:
+    handler = codecs.lookup_error(name)
+    with contextlib.suppress(UnicodeDecodeError):
+        handler(UnicodeDecodeError(_DEFAULT_ENCODING, _UNDECODABLE_BYTES, 0, len(_UNDECODABLE_BYTES), name))
 
 
 class _Hint(Enum):

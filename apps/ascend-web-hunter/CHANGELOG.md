@@ -519,6 +519,15 @@ after the last of them. The later three add their own lines.
   `credential_provider` or `retry`, or `ssl_min_version`, which redis-py needs as an `ssl.TLSVersion`, loaded and then
   failed at the first connection. The text TLS keys of a `rediss://` URL, such as `ssl_cert_reqs`, `ssl_ca_certs`,
   `ssl_certfile` and `ssl_keyfile`, keep working. The database goes in the URL path. ADR-022 D10 records it.
+- The `REDIS_URL` rule also builds one connection object from each pool without connecting, so a query key redis-py
+  parses and no connection class of the scheme takes, `?timeout=5` on either scheme and `?ssl_check_hostname=true`,
+  `ssl_include_verify_flags` or `ssl_exclude_verify_flags` on a `redis://` URL, and a text a constructor refuses, such
+  as `?ssl_cert_reqs=bogus`, stop the service when the settings load. The query key `retry_on_error`, which redis-py
+  turns into a list of single characters, an `encoding_errors` handler Python does not know or that cannot decode,
+  such as `nonsense` or `xmlcharrefreplace`, and a `client_name` with a space, a control character or a character
+  outside ASCII, such as `?client_name=a%20b`, stop it too. Before, each loaded and failed at the first connection or
+  at the first text that did not encode or decode. `?socket_timeout=5`, `?client_name=webhunter` and
+  `?encoding_errors=strict` keep working. ADR-022 D10 records it.
 
 ## [0.0.15] - <release date>
 

@@ -4,16 +4,19 @@ part of the address."""
 
 import logging
 import os
+import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
 
 from src.config.config import Settings
-from src.storage.readable_redis_url import readable_query_keys
+from src.storage.readable_redis_url import readable_query_keys, require_readable_redis_url
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PASSWORD = "s3cret"
@@ -59,6 +62,18 @@ _UNUSABLE_QUERY = (
     "redis://redis.internal:6379/0?redis_connect_func=x",
     "redis://redis.internal:6379/0?event_dispatcher=x",
     "rediss://redis.internal:6380/0?ssl_min_version=TLSv1_2",
+    "redis://redis.internal:6379/0?timeout=5",
+    "rediss://redis.internal:6380/0?timeout=5",
+    "redis://h:6379/0?ssl_check_hostname=true",
+    "redis://h:6379/0?ssl_include_verify_flags=VERIFY_X509_STRICT",
+    "rediss://redis.internal:6380/0?ssl_cert_reqs=bogus",
+    "redis://redis.internal:6379/0?retry_on_error=ConnectionError",
+    "redis://redis.internal:6379/0?encoding_errors=nonsense",
+    "redis://redis.internal:6379/0?encoding_errors=xmlcharrefreplace",
+    "redis://redis.internal:6379/0?client_name=a%20b",
+    "redis://redis.internal:6379/0?client_name=a%01b",
+    "redis://redis.internal:6379/0?client_name=caf%C3%A9",
+    "redis://redis.internal:6379/0?client_name=a%2520b",
 )
 _UNUSABLE_QUERY_IDS = (
     "negative-pool-size",
@@ -79,6 +94,18 @@ _UNUSABLE_QUERY_IDS = (
     "connect-callback-needs-a-function",
     "event-dispatcher-needs-an-object",
     "minimum-tls-version-needs-a-tls-version",
+    "parsed-key-no-connection-class-takes",
+    "parsed-key-no-tls-connection-class-takes",
+    "parsed-tls-key-on-a-plain-url",
+    "parsed-tls-flags-on-a-plain-url",
+    "unknown-certificate-requirement",
+    "exception-classes-as-text",
+    "unknown-error-handler",
+    "error-handler-that-cannot-decode",
+    "space-in-the-client-name",
+    "control-character-in-the-client-name",
+    "non-ascii-client-name",
+    "space-in-a-twice-encoded-client-name",
 )
 _INTERPRETER_VARIABLES = ("PATH", "SYSTEMROOT")
 
@@ -176,6 +203,11 @@ def test_a_redis_url_with_an_at_sign_after_the_network_location_refuses_the_sett
         "rediss://h:6380/0?ssl_certfile=/c.pem&ssl_keyfile=/k.pem",
         "redis://redis.internal:6379/0?socket_timeout=5",
         "redis://redis.internal:6379/0?client_name=ascend&encoding=utf-8",
+        "redis://redis.internal:6379/0?client_name=webhunter",
+        "redis://redis.internal:6379/0?client_name=a%7Bb%7D~!",
+        "redis://redis.internal:6379/0?encoding_errors=strict",
+        "redis://redis.internal:6379/0?encoding_errors=replace",
+        "rediss://h:6380/0?ssl_check_hostname=false&ssl_include_verify_flags=VERIFY_X509_STRICT",
     ],
     ids=[
         "redis",
@@ -190,6 +222,11 @@ def test_a_redis_url_with_an_at_sign_after_the_network_location_refuses_the_sett
         "rediss-client-certificate",
         "parsed-key",
         "text-keys-both-connection-classes-take",
+        "client-name",
+        "client-name-with-braces-redis-takes",
+        "strict-error-handler",
+        "replacing-error-handler",
+        "parsed-tls-keys-on-a-rediss-url",
     ],
 )
 def test_a_redis_or_rediss_url_is_accepted(redis_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,6 +238,24 @@ def test_a_redis_or_rediss_url_is_accepted(redis_url: str, monkeypatch: pytest.M
 
     # then
     assert redis_url == loaded.REDIS_URL
+
+
+def test_the_rule_builds_its_pools_and_connections_without_a_socket_or_a_thread() -> None:
+    # given
+    redis_url = "rediss://:pw@redis.internal:6380/0?ssl_ca_certs=/etc/ssl/ca.pem&client_name=webhunter"
+
+    # when
+    with (
+        patch.object(socket, "socket") as opened_socket,
+        patch.object(socket, "getaddrinfo") as looked_up_address,
+        patch.object(threading.Thread, "start", autospec=True) as started_thread,
+    ):
+        require_readable_redis_url(redis_url)
+
+    # then
+    assert opened_socket.call_count == 0
+    assert looked_up_address.call_count == 0
+    assert started_thread.call_count == 0
 
 
 def test_the_startup_check_refuses_a_unix_socket_url_without_showing_it(tmp_path: Path) -> None:

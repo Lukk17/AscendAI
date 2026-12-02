@@ -618,7 +618,7 @@ A NoVNC save that replaces the login SHALL also keep no cookie, localStorage ite
 
 ### Requirement: A REDIS_URL that is no Redis URL stops the service
 
-Before the rate limiter, the settings SHALL refuse with a fixed message an empty `REDIS_URL` and one not starting with `redis://` or `rediss://`, that redis-py cannot read or pool, or with an `@` after the host, a `%` in the host outside an IPv6 zone, a port and no host, a `host`, `port`, `path` or `db` query key, or a key redis-py neither parses nor takes as text in both connection classes. No log, banner or error SHALL show its password or user name, the banner only its scheme, host and port.
+Before the rate limiter, the settings SHALL refuse with a fixed message an empty `REDIS_URL` and one not starting with `redis://` or `rediss://`, that redis-py cannot read or build pools and unconnected connections from, or with an `@` after the host, a `%` in the host outside an IPv6 zone, a port and no host, or a query key or value redis-py cannot use. No log, banner or error SHALL show its password or user name, the banner only its scheme, host and port.
 
 #### Scenario: A password with a slash
 
@@ -652,7 +652,7 @@ Before the rate limiter, the settings SHALL refuse with a fixed message an empty
 
 #### Scenario: A query key redis-py does not read
 
-- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?foo=bar` or `redis://redis.internal:6379/0?ssl_cert_reqs=required`
+- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?foo=bar` or `redis://redis.internal:6379/0?ssl_cert_reqs=required`, a key redis-py neither parses nor takes as text in both connection classes
 - **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
 
 #### Scenario: A rediss URL with ssl_cert_reqs
@@ -667,13 +667,34 @@ Before the rate limiter, the settings SHALL refuse with a fixed message an empty
 
 #### Scenario: A host query key
 
-- **WHEN** `REDIS_URL` is `redis://?host=other.example` or `redis://redis.internal/0?port=7000`, whose address redis-py takes from the query
+- **WHEN** `REDIS_URL` is `redis://?host=other.example`, `redis://redis.internal/0?port=7000`, `redis://redis.internal:6379?db=3` or `redis://redis.internal:6379/0?path=/run/redis.sock`, whose address or database redis-py takes from the query
 - **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
 
 #### Scenario: A query key that needs an object
 
 - **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?parser_class=x`, `redis://redis.internal:6379/0?retry=x` or `rediss://redis.internal:6380/0?ssl_min_version=TLSv1_2`
 - **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+
+#### Scenario: A parsed query key the connection class does not take
+
+- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?timeout=5`, `rediss://redis.internal:6380/0?timeout=5` or `redis://redis.internal:6379/0?ssl_check_hostname=true`, which redis-py parses and no connection class of the scheme takes
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+- **AND** no socket is opened and no thread is started to find it out
+
+#### Scenario: Exception classes as text
+
+- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?retry_on_error=ConnectionError`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+
+#### Scenario: An error handler or a client name Redis cannot use
+
+- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?encoding_errors=nonsense`, `redis://redis.internal:6379/0?encoding_errors=xmlcharrefreplace` or `redis://redis.internal:6379/0?client_name=a%20b`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+
+#### Scenario: A client name and an error handler Redis can use
+
+- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?client_name=webhunter`, `redis://redis.internal:6379/0?encoding_errors=strict` or `redis://redis.internal:6379/0?socket_timeout=5`
+- **THEN** the settings load and redis-py builds a sync and an asyncio connection pool and an unconnected connection from each
 
 #### Scenario: A Unix socket address with a password
 

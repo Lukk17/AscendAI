@@ -91,6 +91,11 @@ Amended a twenty-sixth time on 2026-12-02 after the review of commit `565b9dc`: 
 parse is accepted only when both connection classes of the scheme take a str for it, read from the resolved type
 annotations, so a key that needs a Python object, such as `parser_class`, `retry` or `ssl_min_version`, is refused, and
 the query keys `host`, `port`, `path` and `db`, which would override what the URL itself names, are refused.
+Amended a twenty-seventh time on 2026-12-02 after the review of commit `87ad389`: in D10 the rule also builds one
+connection object from each pool without connecting, so a key the connection class does not take, such as `timeout` on
+either scheme or `ssl_check_hostname` on a `redis://` URL, is refused, and it refuses the query key `retry_on_error`,
+an `encoding_errors` handler Python does not know or that cannot handle a decode error, and a `client_name` with a
+space, a control character or a character outside ASCII.
 
 ## Context
 
@@ -614,8 +619,31 @@ connection. So is `ssl_min_version`, typed `Optional[TLSVersion]`: redis-py sets
 TLS context, which raises a `TypeError` at the first TLS connect in both packages. The twenty-fifth amendment had
 accepted all of them. A key redis-py does not parse is refused on a `redis://` URL when the plain connection classes do
 not take it, such as `ssl_cert_reqs`, and so is a key only one package takes, such as `ssl_validate_ocsp` of the sync
-`SSLConnection`, because the service uses both. The parsed keys stay accepted on either scheme, the parsed TLS keys
-`ssl_check_hostname`, `ssl_include_verify_flags` and `ssl_exclude_verify_flags` included. The query keys `host`,
+`SSLConnection`, because the service uses both. Since the twenty-seventh amendment the rule also builds one connection
+object from each of the two pools, with the `connection_class` and the `connection_kwargs` of the pool, the way the
+pool's own `make_connection` does it, without calling `make_connection`, which in the sync package counts the
+connection against `max_connections` and records a connection metric. In redis-py 8.0.0 the constructors of
+`Connection` and `SSLConnection` in both packages only store their arguments, build an encoder, a parser object and a
+retry policy, and read the keepalive defaults, and the asyncio `SSLConnection` builds its TLS context only at the first
+connect, so the build opens no socket, looks up no address and starts no thread. A unit test patches `socket.socket`,
+`socket.getaddrinfo` and `threading.Thread.start` and proves none is called. A parsed key that no connection class
+takes therefore fails the build with a `TypeError` and is refused: `timeout`, which only `BlockingConnectionPool`
+takes, on either scheme, and the parsed TLS keys `ssl_check_hostname`, `ssl_include_verify_flags` and
+`ssl_exclude_verify_flags` on a `redis://` URL. The twenty-sixth amendment had accepted all of them on either scheme,
+and each raised a `TypeError` at the first connection. A text value a constructor refuses, such as
+`?ssl_cert_reqs=bogus` on a `rediss://` URL, is refused the same way. The query key `retry_on_error` is refused,
+because redis-py parses it with `list`, so `?retry_on_error=ConnectionError` became a list of single characters and
+never exception classes. The rule looks up the `encoding_errors` handler with `codecs.lookup_error` and hands it one
+undecodable byte, so a name Python does not know, such as `nonsense`, and a handler that only encodes, such as
+`xmlcharrefreplace` or `namereplace`, which raise a `TypeError` when the service decodes an answer it reads with
+`decode_responses=True`, are refused, while `strict` and `replace` are accepted. A `client_name` is accepted only when
+every character is printable ASCII from `!` to `~`, as Redis checks the name in `CLIENT SETNAME`, which redis-py sends
+at connect time. Measured on 2026-12-02 against the local Redis 8.10.1: it refuses `a b`, `café`, a name with the
+control character 0x01 and one with 0x7F with `Client names cannot contain spaces, newlines or special characters.`,
+and accepts `a{b}(c)[d]` and `!~`. So the rule does not refuse braces, which `_validate_no_invalid_chars` of the
+installed `redis/driver_info.py` refuses only for the library names redis-py sends in `CLIENT SETINFO`. The rule
+reads the name as redis-py's `parse_url` gives it, decoded twice, so `?client_name=a%20b` and `?client_name=a%2520b`
+are both refused. The query keys `host`,
 `port`, `path` and `db` are refused on either scheme. redis-py's `parse_url` reads each of them from the query. `host`
 and `port` take effect when the URL names no host or no port, so `redis://?host=other.example` and
 `redis://redis.internal/0?port=7000` would reach an address the startup banner does not show, `db` wins over the
@@ -982,7 +1010,9 @@ all seven checks of that time to the library guard, and its tests for status and
   take as a str stops it too, and so does the query key `host`, `port`, `path` or `db`. The TLS keys of a `rediss://`
   URL that carry a text, such as `ssl_cert_reqs` or `ssl_ca_certs`, are accepted, the same keys on a `redis://` URL are
   refused, and `ssl_min_version` is refused, because redis-py needs an `ssl.TLSVersion` for it, which a URL cannot
-  carry.
+  carry. A query key the connection class of the scheme does not take, such as `timeout` or `ssl_check_hostname` on a
+  `redis://` URL, `retry_on_error`, an `encoding_errors` handler that cannot decode, and a `client_name` outside
+  printable ASCII or with a space stop it too, at settings load and never at the first connection.
 
 ## Alternatives considered
 

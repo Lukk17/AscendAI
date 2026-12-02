@@ -188,6 +188,9 @@ def test_a_url_with_an_at_sign_after_the_network_location_is_refused_by_its_type
         "rediss://h:6380/0?ssl_ca_certs=/etc/ssl/ca.pem",
         "rediss://h:6380/0?ssl_certfile=/c.pem&ssl_keyfile=/k.pem",
         "redis://redis.internal:6379/0?socket_timeout=5",
+        "redis://redis.internal:6379/0?client_name=webhunter",
+        "redis://redis.internal:6379/0?encoding_errors=strict",
+        "rediss://h:6380/0?ssl_check_hostname=false&ssl_include_verify_flags=VERIFY_X509_STRICT",
     ],
 )
 def test_a_redis_or_rediss_url_makes_a_client(redis_url: str) -> None:
@@ -195,11 +198,13 @@ def test_a_redis_or_rediss_url_makes_a_client(redis_url: str) -> None:
     client = redis_from_url(redis_url)
     async_pool = redis.asyncio.ConnectionPool.from_url(redis_url)
     sync_pool = redis.ConnectionPool.from_url(redis_url)
+    async_connection = async_pool.connection_class(**async_pool.connection_kwargs)
+    sync_connection = sync_pool.connection_class(**sync_pool.connection_kwargs)
 
     # then
     assert isinstance(client, redis.asyncio.Redis)
-    assert isinstance(async_pool, redis.asyncio.ConnectionPool)
-    assert isinstance(sync_pool, redis.ConnectionPool)
+    assert isinstance(async_connection, redis.asyncio.connection.AbstractConnection)
+    assert isinstance(sync_connection, redis.connection.AbstractConnection)
 
 
 @pytest.mark.parametrize(
