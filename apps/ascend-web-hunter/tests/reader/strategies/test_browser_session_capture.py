@@ -239,8 +239,6 @@ async def test_a_browser_that_cannot_hand_over_its_state_still_answers_the_read(
 @pytest.mark.asyncio
 async def test_a_stored_login_survives_a_clearance_capture(monkeypatch: pytest.MonkeyPatch) -> None:
     # given a valid login in the real cookie manager, kept in memory
-    monkeypatch.setattr(cookie_manager, "redis_client", None)
-    monkeypatch.setattr(cookie_manager, "_memory_store", {})
     await cookie_manager.save_storage_state(
         _URL, {"cookies": [_LOGIN_COOKIE], "origins": []}, "LoginUA/1.0", None, "6-novnc", replaces_login=True
     )
@@ -267,8 +265,6 @@ async def test_a_clearance_capture_does_not_make_the_site_look_logged_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # given
-    monkeypatch.setattr(cookie_manager, "redis_client", None)
-    monkeypatch.setattr(cookie_manager, "_memory_store", {})
     _, context = _capturing_page([_WALL_HTML, _PAGE_HTML], [_CLEARANCE, _SITE_COOKIE])
 
     # when

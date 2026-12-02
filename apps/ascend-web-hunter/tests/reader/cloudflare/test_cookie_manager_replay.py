@@ -12,6 +12,7 @@ from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_PATCHRIGHT,
     CookieManager,
 )
+from tests.reader.cloudflare.stored_session_records import store_record, stored_record
 from tests.stored_cookie_values import cookie_values
 
 _URL = "https://www.example.com/page"
@@ -28,11 +29,8 @@ _LOCAL_STORAGE_ORIGIN = {
 
 def _fresh() -> CookieManager:
     CookieManager._instance = None
-    manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
 
-    return manager
+    return CookieManager()
 
 
 async def _store_login(manager: CookieManager) -> None:
@@ -107,8 +105,9 @@ async def test_an_expired_clearance_of_the_same_family_is_left_out() -> None:
     manager = _fresh()
     await _store_login(manager)
     await _store_clearance(manager, _CHROMIUM_CLEARANCE_AGENT, BrowserFamily.CHROMIUM, PRODUCED_BY_PATCHRIGHT)
-    record = manager._memory_store[f"{manager.registrable_domain(_URL)}:{settings.SESSION_DEFAULT_PROFILE}"]
+    record = stored_record(manager.registrable_domain(_URL))
     record["waf"]["saved_at"] = time.time() - settings.SESSION_WAF_TTL_SECONDS - 1
+    store_record(record, manager.registrable_domain(_URL))
 
     # when
     replay = await manager.get_replay(_URL, None, family=BrowserFamily.CHROMIUM)

@@ -16,6 +16,7 @@ from src.reader.cloudflare.cookie_manager import (
     site_indexed_db_entries,
 )
 from src.session.session_manager import SessionManager
+from tests.reader.cloudflare.stored_session_records import change_stored_auth, stored_record
 
 _URL = "https://app.example.com/dashboard"
 _SITE = "example.com"
@@ -27,11 +28,8 @@ _FIREBASE_STORE = "firebaseLocalStorage"
 
 def _fresh() -> CookieManager:
     CookieManager._instance = None
-    manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
 
-    return manager
+    return CookieManager()
 
 
 def _in_line_record(key: str, token: str) -> dict[str, Any]:
@@ -98,7 +96,7 @@ async def test_the_waf_split_and_merge_keep_the_indexed_db_beside_the_clearance(
     await _save_login(manager, state)
 
     # when
-    record = manager._memory_store["example.com:default"]
+    record = stored_record()
     restored = await manager.get_storage_state(_URL)
 
     # then
@@ -136,7 +134,7 @@ async def test_an_indexed_db_only_login_still_lapses_at_the_ceiling() -> None:
     # given
     manager = _fresh()
     await _save_login(manager, _firebase_login("firebase:authUser:key:[DEFAULT]"))
-    manager._memory_store["example.com:default"]["auth"]["saved_at"] = time.time() - 10_000_000
+    change_stored_auth("saved_at", time.time() - 10_000_000)
 
     # when
     ttl_remaining = await manager.get_auth_ttl_remaining(_URL)
@@ -157,7 +155,7 @@ async def test_a_capture_without_the_indexed_db_login_keeps_the_stored_login() -
 
     # then
     assert await manager.has_valid_login(_URL) is True
-    assert manager._memory_store["example.com:default"]["auth"]["storage_state"] == login
+    assert stored_record()["auth"]["storage_state"] == login
 
 
 async def test_a_capture_that_drops_one_of_two_in_line_records_keeps_the_stored_login() -> None:
@@ -170,7 +168,7 @@ async def test_a_capture_that_drops_one_of_two_in_line_records_keeps_the_stored_
     await manager.save_storage_state(_URL, _firebase_login("firebase:authUser:key:[DEFAULT]"), "ua")
 
     # then
-    assert manager._memory_store["example.com:default"]["auth"]["storage_state"] == login
+    assert stored_record()["auth"]["storage_state"] == login
 
 
 async def test_a_capture_carrying_the_indexed_db_login_forward_replaces_it() -> None:
@@ -184,7 +182,7 @@ async def test_a_capture_carrying_the_indexed_db_login_forward_replaces_it() -> 
     await manager.save_storage_state(_URL, renewed, "ua")
 
     # then
-    assert manager._memory_store["example.com:default"]["auth"]["storage_state"] == renewed
+    assert stored_record()["auth"]["storage_state"] == renewed
     assert await manager.has_valid_login(_URL) is True
 
 
@@ -383,7 +381,7 @@ async def test_a_capture_without_the_heartbeat_database_still_replaces_the_login
     await manager.save_storage_state(_URL, renewed, "ua")
 
     # then
-    assert manager._memory_store["example.com:default"]["auth"]["storage_state"] == renewed
+    assert stored_record()["auth"]["storage_state"] == renewed
 
 
 def test_holds_login_state_stops_at_the_first_login_record_without_serializing_the_rest() -> None:

@@ -13,4 +13,5 @@ def redis_from_url(url: str) -> redis.Redis:
         require_readable_redis_url(url)
         return redis.Redis.from_url(url, decode_responses=True)
     except Exception as e:
-        raise RuntimeError(f"REDIS_URL is not a Redis URL: {type(e).__name__}") from None
+        failure = type(e).__name__
+    raise RuntimeError(f"REDIS_URL is not a Redis URL: {failure}")

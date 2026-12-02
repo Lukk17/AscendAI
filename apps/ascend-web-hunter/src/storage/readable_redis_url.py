@@ -1,19 +1,14 @@
 """The REDIS_URL values both redis-py and the rate limiter read as Redis over TCP."""
 
-import codecs
-import contextlib
-import inspect
 import re
-import types
-from collections.abc import Iterable
-from enum import Enum, auto
-from typing import Final, Union, get_args, get_origin, get_type_hints
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import Final
 from urllib.parse import SplitResult, parse_qsl, unquote, urlsplit
 
 import redis
 import redis.asyncio
 from redis.asyncio.connection import parse_url
-from redis.connection import URL_QUERY_ARGUMENT_PARSERS
 
 REDIS_URL_PREFIXES: Final[tuple[str, ...]] = ("redis://", "rediss://")
 UNREADABLE_REDIS_URL_REFUSAL: Final[str] = (
@@ -21,20 +16,46 @@ UNREADABLE_REDIS_URL_REFUSAL: Final[str] = (
     "percent-encode reserved characters in the password"
 )
 MISSING_REDIS_URL_REFUSAL: Final[str] = "REDIS_URL is required, ascend-web-hunter needs Redis"
-PARSED_QUERY_KEYS: Final[frozenset[str]] = frozenset(URL_QUERY_ARGUMENT_PARSERS)
-URL_PART_QUERY_KEYS: Final[frozenset[str]] = frozenset({"host", "port", "path", "db"})
-EXCEPTION_CLASS_QUERY_KEYS: Final[frozenset[str]] = frozenset({"retry_on_error"})
-_UNION_ORIGINS: Final = (Union, types.UnionType)
-_UNRESOLVED_HINT_ERRORS: Final = (NameError, TypeError, AttributeError, SyntaxError)
-_NAMED_PARAMETER_KINDS: Final = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+PLAIN_QUERY_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "socket_timeout",
+        "socket_connect_timeout",
+        "socket_keepalive",
+        "health_check_interval",
+        "max_connections",
+        "retry_on_timeout",
+        "client_name",
+    }
+)
+TLS_QUERY_KEYS: Final[frozenset[str]] = PLAIN_QUERY_KEYS | frozenset(
+    {
+        "ssl_cert_reqs",
+        "ssl_ca_certs",
+        "ssl_ca_path",
+        "ssl_certfile",
+        "ssl_keyfile",
+        "ssl_password",
+        "ssl_check_hostname",
+    }
+)
+LONGEST_SECONDS: Final[int] = 86_400
+_TLS_SCHEME: Final[str] = "rediss"
+_ALLOWED_QUERY_KEYS: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {"redis": PLAIN_QUERY_KEYS, _TLS_SCHEME: TLS_QUERY_KEYS}
+)
+_KEYS_THAT_NEED_A_CERTIFICATE: Final[frozenset[str]] = frozenset({"ssl_keyfile", "ssl_password"})
+_CERTIFICATE_KEY: Final[str] = "ssl_certfile"
+_TEXT_SENT_TO_REDIS: Final[tuple[str, ...]] = ("username", "password", "client_name", "ssl_password")
+_TEXT_ENCODING: Final[str] = "utf-8"
+_FLAG_TEXTS: Final[frozenset[str]] = frozenset({"true", "false", "yes", "no", "1", "0"})
+_CERTIFICATE_REQUIREMENTS: Final[frozenset[str]] = frozenset({"none", "optional", "required"})
+_DECIMAL: Final[re.Pattern[str]] = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+_WHOLE_NUMBER: Final[re.Pattern[str]] = re.compile(r"[0-9]+")
+_CLIENT_NAME: Final[re.Pattern[str]] = re.compile(r"[!-~]+")
 _USER_INFO_SEPARATOR: Final[str] = "@"
 _PERCENT: Final[str] = "%"
 _IPV6_LITERAL_START: Final[str] = "["
 _IPV6_ZONE: Final[re.Pattern[str]] = re.compile(r"[0-9A-Fa-f:.]+%25[A-Za-z0-9._~-]+")
-_DEFAULT_ENCODING: Final[str] = "utf-8"
-_DEFAULT_ENCODING_ERRORS: Final[str] = "strict"
-_UNDECODABLE_BYTES: Final[bytes] = b"\xff"
-_CLIENT_NAME: Final[re.Pattern[str]] = re.compile(r"[!-~]*")
 
 
 def require_readable_redis_url(url: str) -> None:
@@ -48,103 +69,89 @@ def require_readable_redis_url(url: str) -> None:
     if not url.startswith(REDIS_URL_PREFIXES):
         raise ValueError(UNREADABLE_REDIS_URL_REFUSAL)
     try:
-        parts = urlsplit(url)
-        query_keys = {key for key, _ in parse_qsl(parts.query, keep_blank_values=True)}
-        names_the_host_of_its_port = bool(parts.hostname) or parts.port is None
-        options = parse_url(url)
-        sync_pool = redis.ConnectionPool.from_url(url)
-        async_pool = redis.asyncio.ConnectionPool.from_url(url)
-        _build_unconnected_connection(sync_pool)
-        _build_unconnected_connection(async_pool)
-        codecs.lookup(str(options.get("encoding", _DEFAULT_ENCODING)))
-        _require_decoding_error_handler(str(options.get("encoding_errors", _DEFAULT_ENCODING_ERRORS)))
-        readable_keys = readable_query_keys(sync_pool.connection_class, async_pool.connection_class)
+        readable = _is_readable(url)
     except Exception:
-        raise ValueError(UNREADABLE_REDIS_URL_REFUSAL) from None
-    if (
-        not names_the_host_of_its_port
-        or not query_keys <= readable_keys
-        or not _CLIENT_NAME.fullmatch(str(options.get("client_name", "")))
-        or _hides_a_separator(parts)
-    ):
+        readable = False
+    if not readable:
         raise ValueError(UNREADABLE_REDIS_URL_REFUSAL)
 
 
-def readable_query_keys(sync_class: type, async_class: type) -> frozenset[str]:
-    """The query keys a URL may hold for the two connection classes of its scheme.
+def _is_readable(url: str) -> bool:
+    parts = urlsplit(url)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    options = parse_url(url)
+    for name in _TEXT_SENT_TO_REDIS:
+        str(options.get(name, "")).encode(_TEXT_ENCODING)
+    _build_unconnected_connection(redis.ConnectionPool.from_url(url))
+    _build_unconnected_connection(redis.asyncio.ConnectionPool.from_url(url))
 
-    A key redis-py parses is readable, and so is a key both classes take as a str. A key that names the host,
-    the port, the socket path or the database is never readable, and neither is a key that needs exception
-    classes.
-    """
-    sync_annotations = _keyword_annotations(sync_class)
-    async_annotations = _keyword_annotations(async_class)
-    shared = sync_annotations.keys() & async_annotations.keys()
-    text_keys = {key for key in shared if _takes_text((sync_annotations[key], async_annotations[key]))}
-
-    return (PARSED_QUERY_KEYS | text_keys) - URL_PART_QUERY_KEYS - EXCEPTION_CLASS_QUERY_KEYS
+    return bool(parts.hostname) and _is_usable_query(parts.scheme, query) and not _hides_a_separator(parts)
 
 
 def _build_unconnected_connection(pool: redis.ConnectionPool | redis.asyncio.ConnectionPool) -> None:
     pool.connection_class(**pool.connection_kwargs)
 
 
-def _require_decoding_error_handler(name: str) -> None:
-    handler = codecs.lookup_error(name)
-    with contextlib.suppress(UnicodeDecodeError):
-        handler(UnicodeDecodeError(_DEFAULT_ENCODING, _UNDECODABLE_BYTES, 0, len(_UNDECODABLE_BYTES), name))
-
-
-class _Hint(Enum):
-    ABSENT = auto()
-    UNRESOLVED = auto()
-
-
-def _keyword_annotations(connection_class: type) -> dict[str, object]:
-    """Each keyword argument *connection_class* takes, mapped to its resolved annotation."""
-    annotations: dict[str, object] = {}
-    for owner in _owners_reached(connection_class):
-        hints = _resolved_hints(owner)
-        for parameter in inspect.signature(owner).parameters.values():
-            if parameter.kind in _NAMED_PARAMETER_KINDS:
-                annotations.setdefault(
-                    parameter.name,
-                    _Hint.UNRESOLVED if hints is None else hints.get(parameter.name, _Hint.ABSENT),
-                )
-
-    return annotations
-
-
-def _owners_reached(connection_class: type) -> tuple[type, ...]:
-    owners = connection_class.__mro__
-    passes_keywords_on = [
-        _takes_any_keyword(inspect.signature(owner).parameters.values()) for owner in owners
-    ]
-
-    return owners[: passes_keywords_on.index(False) + 1]
-
-
-def _resolved_hints(owner: type) -> dict[str, object] | None:
-    try:
-        return get_type_hints(inspect.getattr_static(owner, "__init__"))
-    except _UNRESOLVED_HINT_ERRORS:
-        return None
-
-
-def _takes_text(annotations: tuple[object, object]) -> bool:
-    if _Hint.UNRESOLVED in annotations:
+def _is_usable_query(scheme: str, query: list[tuple[str, str]]) -> bool:
+    texts = {key: unquote(value) for key, value in query}
+    if len(texts) != len(query) or not texts.keys() <= _ALLOWED_QUERY_KEYS[scheme]:
         return False
-    declared = [annotation for annotation in annotations if annotation is not _Hint.ABSENT]
+    if _KEYS_THAT_NEED_A_CERTIFICATE & texts.keys() and _CERTIFICATE_KEY not in texts:
+        return False
 
-    return bool(declared) and all(_admits_str(annotation) for annotation in declared)
-
-
-def _admits_str(annotation: object) -> bool:
-    return annotation is str or (get_origin(annotation) in _UNION_ORIGINS and str in get_args(annotation))
+    return all(_VALUE_RULES[key](text) for key, text in texts.items())
 
 
-def _takes_any_keyword(parameters: Iterable[inspect.Parameter]) -> bool:
-    return any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters)
+def _is_positive_seconds(text: str) -> bool:
+    return bool(_DECIMAL.fullmatch(text)) and 0 < float(text) <= LONGEST_SECONDS
+
+
+def _is_interval_seconds(text: str) -> bool:
+    return bool(_WHOLE_NUMBER.fullmatch(text)) and int(text) <= LONGEST_SECONDS
+
+
+def _is_pool_size(text: str) -> bool:
+    return bool(_WHOLE_NUMBER.fullmatch(text)) and int(text) >= 1
+
+
+def _is_flag(text: str) -> bool:
+    return text.isascii() and text.lower() in _FLAG_TEXTS
+
+
+def _is_client_name(text: str) -> bool:
+    return bool(_CLIENT_NAME.fullmatch(text))
+
+
+def _is_certificate_requirement(text: str) -> bool:
+    return text in _CERTIFICATE_REQUIREMENTS
+
+
+def _is_file_name(text: str) -> bool:
+    return bool(text) and text.isprintable()
+
+
+def _is_present(text: str) -> bool:
+    return bool(text)
+
+
+_VALUE_RULES: Final[Mapping[str, Callable[[str], bool]]] = MappingProxyType(
+    {
+        "socket_timeout": _is_positive_seconds,
+        "socket_connect_timeout": _is_positive_seconds,
+        "health_check_interval": _is_interval_seconds,
+        "max_connections": _is_pool_size,
+        "socket_keepalive": _is_flag,
+        "retry_on_timeout": _is_flag,
+        "ssl_check_hostname": _is_flag,
+        "client_name": _is_client_name,
+        "ssl_cert_reqs": _is_certificate_requirement,
+        "ssl_ca_certs": _is_file_name,
+        "ssl_ca_path": _is_file_name,
+        "ssl_certfile": _is_file_name,
+        "ssl_keyfile": _is_file_name,
+        "ssl_password": _is_present,
+    }
+)
 
 
 def _hides_a_separator(parts: SplitResult) -> bool:

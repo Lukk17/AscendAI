@@ -40,6 +40,8 @@ httpx.HTTPTransport.handle_request = _blocked_handle_request  # type: ignore[met
 httpx.AsyncHTTPTransport.handle_async_request = _blocked_handle_async_request  # type: ignore[method-assign, assignment]
 
 fake_redis_server = fakeredis.FakeServer()
+REAL_SYNC_REDIS_FROM_URL = redis.Redis.from_url
+REAL_ASYNC_REDIS_FROM_URL = redis.asyncio.Redis.from_url
 
 
 def _fake_sync_redis_from_url(_cls: type[redis.Redis], _url: str, /, **kwargs: Any) -> fakeredis.FakeRedis:
@@ -118,15 +120,8 @@ async def _reset_global_cookie_manager() -> None:
     from src.reader.novnc.flow_registry import novnc_flow_registry
 
     manager = cookie_module.cookie_manager
-    old_client = manager.redis_client
-    manager._memory_store.clear()
-    if old_client is not None:
-        await old_client.aclose()
-    manager.redis_client = (
-        async_redis.Redis.from_url(service_settings.REDIS_URL, decode_responses=True)
-        if service_settings.REDIS_URL
-        else None
-    )
+    await manager.redis_client.aclose()
+    manager.redis_client = async_redis.Redis.from_url(service_settings.REDIS_URL, decode_responses=True)
     cookie_module.CookieManager._instance = manager
     novnc_flow_registry._local.clear()
     _flush_fake_redis()

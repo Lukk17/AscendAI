@@ -2,21 +2,35 @@
 limiter or any Redis client is built, and neither the refusal, a log line nor the startup output shows any
 part of the address."""
 
+import inspect
 import logging
 import os
 import socket
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 import pytest
+import redis
+import redis.asyncio
 from pydantic import ValidationError
+from redis.asyncio.connection import URL_QUERY_ARGUMENT_PARSERS as ASYNC_QUERY_PARSERS
+from redis.connection import URL_QUERY_ARGUMENT_PARSERS as SYNC_QUERY_PARSERS
 
 from src.config.config import Settings
-from src.storage.readable_redis_url import readable_query_keys, require_readable_redis_url
+from src.storage.readable_redis_url import (
+    PLAIN_QUERY_KEYS,
+    TLS_QUERY_KEYS,
+    require_readable_redis_url,
+)
+from tests.storage.real_redis_clients import (
+    ACCEPTED_REDIS_URL_IDS,
+    ACCEPTED_REDIS_URLS,
+    build_real_clients_and_pack_their_commands,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _PASSWORD = "s3cret"
@@ -46,67 +60,109 @@ _ENCODED_FRAGMENTS = ("secret", "user", "123/abc")
 _UNUSABLE_QUERY = (
     "redis://redis.internal:6379/0?max_connections=-1",
     "redis://redis.internal:6379/0?cache=1",
-    "redis://redis.internal:6379/0?encoding=bogus",
     "redis://redis.internal:6379/0?foo=bar",
     "redis://redis.internal:6379/0?ssl_cert_reqs=required",
     "rediss://redis.internal:6380/0?ssl_validate_ocsp=false",
     "redis://redis.internal:6379/0?encoder_class=x",
-    "redis://?host=other.example",
-    "redis://redis.internal:6379/0?port=7000",
-    "redis://redis.internal/0?port=7000",
-    "redis://redis.internal:6379?db=3",
-    "redis://redis.internal:6379/0?path=/run/redis.sock",
     "redis://redis.internal:6379/0?parser_class=x",
     "redis://redis.internal:6379/0?credential_provider=x",
     "redis://redis.internal:6379/0?retry=x",
     "redis://redis.internal:6379/0?redis_connect_func=x",
     "redis://redis.internal:6379/0?event_dispatcher=x",
     "rediss://redis.internal:6380/0?ssl_min_version=TLSv1_2",
-    "redis://redis.internal:6379/0?timeout=5",
-    "rediss://redis.internal:6380/0?timeout=5",
+    "rediss://redis.internal:6380/0?ssl_include_verify_flags=VERIFY_X509_STRICT",
     "redis://h:6379/0?ssl_check_hostname=true",
-    "redis://h:6379/0?ssl_include_verify_flags=VERIFY_X509_STRICT",
     "rediss://redis.internal:6380/0?ssl_cert_reqs=bogus",
-    "redis://redis.internal:6379/0?retry_on_error=ConnectionError",
-    "redis://redis.internal:6379/0?encoding_errors=nonsense",
-    "redis://redis.internal:6379/0?encoding_errors=xmlcharrefreplace",
+    "rediss://redis.internal:6380/0?ssl_cert_reqs=REQUIRED",
     "redis://redis.internal:6379/0?client_name=a%20b",
     "redis://redis.internal:6379/0?client_name=a%01b",
     "redis://redis.internal:6379/0?client_name=caf%C3%A9",
     "redis://redis.internal:6379/0?client_name=a%2520b",
+    "redis://redis.internal:6379/0?client_name=",
+    "redis://redis.internal:6379/0?socket_timeout=5&socket_timeout=-1",
+    "redis://redis.internal:6379/0?socket_keepalive",
 )
 _UNUSABLE_QUERY_IDS = (
     "negative-pool-size",
     "cache",
-    "unknown-encoding",
     "unknown-key",
     "tls-key-on-a-plain-url",
     "key-only-the-sync-package-takes",
-    "key-only-the-asyncio-package-takes",
-    "host-key-with-no-host-in-the-url",
-    "port-key-beside-the-url-port",
-    "port-key-with-no-port-in-the-url",
-    "db-key",
-    "path-key",
+    "encoder-needs-a-class",
     "parser-class-needs-a-class",
     "credential-provider-needs-an-object",
     "retry-needs-an-object",
     "connect-callback-needs-a-function",
     "event-dispatcher-needs-an-object",
     "minimum-tls-version-needs-a-tls-version",
-    "parsed-key-no-connection-class-takes",
-    "parsed-key-no-tls-connection-class-takes",
-    "parsed-tls-key-on-a-plain-url",
-    "parsed-tls-flags-on-a-plain-url",
+    "tls-verify-flags",
+    "tls-hostname-check-on-a-plain-url",
     "unknown-certificate-requirement",
-    "exception-classes-as-text",
-    "unknown-error-handler",
-    "error-handler-that-cannot-decode",
+    "uppercase-certificate-requirement",
     "space-in-the-client-name",
     "control-character-in-the-client-name",
     "non-ascii-client-name",
     "space-in-a-twice-encoded-client-name",
+    "empty-client-name",
+    "key-given-twice",
+    "key-with-no-value",
 )
+_REFUSED_KEYS = (
+    "encoding=utf-8",
+    "encoding_errors=strict",
+    "protocol=3",
+    "legacy_responses=false",
+    "lib_name=redis-py",
+    "lib_version=8.0.0",
+    "socket_read_size=65536",
+    "timeout=5",
+    "retry_on_error=ConnectionError",
+    "username=u",
+    "password=p",
+    "host=other.example",
+    "port=7000",
+    "path=/run/redis.sock",
+    "db=3",
+)
+_VALUE_OUT_OF_RANGE = (
+    "socket_timeout=0",
+    "socket_timeout=-1",
+    "socket_timeout=inf",
+    "socket_timeout=nan",
+    "socket_timeout=1e3",
+    "socket_timeout=86400.5",
+    "socket_timeout=1" + "0" * 400,
+    "socket_timeout=",
+    "socket_timeout=%E0%A5%AB",
+    "socket_connect_timeout=0",
+    "socket_connect_timeout=-0.5",
+    "health_check_interval=-1",
+    "health_check_interval=1.5",
+    "health_check_interval=86401",
+    "max_connections=0",
+    "max_connections=%2B5",
+    "max_connections=5_0",
+    "socket_keepalive=off",
+    "socket_keepalive=on",
+    "socket_keepalive=disabled",
+    "retry_on_timeout=2",
+    "retry_on_timeout=true%20",
+)
+_FLAG_SPELLINGS = {
+    "true": True,
+    "True": True,
+    "TRUE": True,
+    "yes": True,
+    "Yes": True,
+    "1": True,
+    "false": False,
+    "False": False,
+    "FALSE": False,
+    "no": False,
+    "NO": False,
+    "0": False,
+}
+_FLAG_KEYS = ("socket_keepalive", "retry_on_timeout", "ssl_check_hostname")
 _INTERPRETER_VARIABLES = ("PATH", "SYSTEMROOT")
 
 
@@ -188,48 +244,10 @@ def test_a_redis_url_with_an_at_sign_after_the_network_location_refuses_the_sett
         assert fragment not in caplog.text
 
 
-@pytest.mark.parametrize(
-    "redis_url",
-    [
-        f"redis://:{_PASSWORD}@redis.internal:6379/0",
-        f"rediss://:{_PASSWORD}@redis.internal:6380/0",
-        "redis://:pw@host:6379/0",
-        "rediss://user:pw@host:6380",
-        "redis://redis.internal:6379/0?password=p%40ss",
-        "redis://[fe80::1%25eth0]:6379/0",
-        "redis://redis.internal:6379/0?socket_timeout=5&protocol=3&username=u&password=p",
-        "rediss://h:6380/0?ssl_cert_reqs=required",
-        "rediss://h:6380/0?ssl_ca_certs=/etc/ssl/ca.pem",
-        "rediss://h:6380/0?ssl_certfile=/c.pem&ssl_keyfile=/k.pem",
-        "redis://redis.internal:6379/0?socket_timeout=5",
-        "redis://redis.internal:6379/0?client_name=ascend&encoding=utf-8",
-        "redis://redis.internal:6379/0?client_name=webhunter",
-        "redis://redis.internal:6379/0?client_name=a%7Bb%7D~!",
-        "redis://redis.internal:6379/0?encoding_errors=strict",
-        "redis://redis.internal:6379/0?encoding_errors=replace",
-        "rediss://h:6380/0?ssl_check_hostname=false&ssl_include_verify_flags=VERIFY_X509_STRICT",
-    ],
-    ids=[
-        "redis",
-        "rediss",
-        "redis-password",
-        "rediss-user-and-password",
-        "encoded-at-in-the-query-password",
-        "ipv6-literal-with-a-zone",
-        "query-keys-redis-py-reads",
-        "rediss-certificate-check",
-        "rediss-certificate-authority",
-        "rediss-client-certificate",
-        "parsed-key",
-        "text-keys-both-connection-classes-take",
-        "client-name",
-        "client-name-with-braces-redis-takes",
-        "strict-error-handler",
-        "replacing-error-handler",
-        "parsed-tls-keys-on-a-rediss-url",
-    ],
-)
-def test_a_redis_or_rediss_url_is_accepted(redis_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("redis_url", ACCEPTED_REDIS_URLS, ids=ACCEPTED_REDIS_URL_IDS)
+def test_a_redis_or_rediss_url_is_accepted_and_builds_the_real_clients(
+    redis_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # given
     monkeypatch.setenv("REDIS_URL", redis_url)
 
@@ -238,6 +256,7 @@ def test_a_redis_or_rediss_url_is_accepted(redis_url: str, monkeypatch: pytest.M
 
     # then
     assert redis_url == loaded.REDIS_URL
+    build_real_clients_and_pack_their_commands(loaded.REDIS_URL)
 
 
 def test_the_rule_builds_its_pools_and_connections_without_a_socket_or_a_thread() -> None:
@@ -407,82 +426,249 @@ def test_the_service_refuses_a_query_the_rate_limiter_cannot_use_before_building
     assert "must be a positive integer" not in answer.stderr
 
 
-class _TextConnection:
-    def __init__(self, label: str | None = None) -> None:
-        self.label = label
+def _refused_settings(redis_url: str, monkeypatch: pytest.MonkeyPatch) -> ValidationError:
+    monkeypatch.setenv("REDIS_URL", redis_url)
+    with pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+    return refused.value
 
 
-class _UnannotatedConnection:
-    def __init__(self, label: str | None = None) -> None:
-        self.label = label
-
-
-class _UnresolvableConnection:
-    def __init__(self, label: str | None = None) -> None:
-        self.label = label
-
-
-class _ObjectConnection:
-    def __init__(self, label: object = None) -> None:
-        self.label = label
-
-
-class _AnyConnection:
-    def __init__(self, label: Any = None) -> None:
-        self.label = label
-
-
-class _FlagConnection:
-    def __init__(self, label: bool = False) -> None:
-        self.label = label
-
-
-class _OtherKeyConnection:
-    def __init__(self, other: str | None = None) -> None:
-        self.other = other
-
-
-del _UnannotatedConnection.__init__.__annotations__["label"]
-_UnresolvableConnection.__init__.__annotations__["label"] = "_NoSuchType"
-
-
-@pytest.mark.parametrize(
-    ("sync_class", "async_class"),
-    [(_TextConnection, _TextConnection), (_UnannotatedConnection, _TextConnection)],
-    ids=["text-in-both", "unannotated-in-one-and-text-in-the-other"],
-)
-def test_a_key_both_connection_classes_take_as_text_is_readable(sync_class: type, async_class: type) -> None:
-    # when
-    keys = readable_query_keys(sync_class, async_class)
-
-    # then
-    assert "label" in keys
-
-
-@pytest.mark.parametrize(
-    ("sync_class", "async_class"),
-    [
-        (_UnresolvableConnection, _TextConnection),
-        (_UnannotatedConnection, _UnannotatedConnection),
-        (_ObjectConnection, _TextConnection),
-        (_AnyConnection, _TextConnection),
-        (_FlagConnection, _FlagConnection),
-        (_OtherKeyConnection, _TextConnection),
-    ],
-    ids=[
-        "unresolvable-annotation",
-        "unannotated-in-both",
-        "object-in-one",
-        "any-in-one",
-        "bool-in-both",
-        "taken-by-one-class-only",
-    ],
-)
-def test_a_key_not_taken_as_text_by_both_connection_classes_is_not_readable(
-    sync_class: type, async_class: type
+@pytest.mark.parametrize("scheme_and_port", ["redis://h:6379", "rediss://h:6380"], ids=["redis", "rediss"])
+@pytest.mark.parametrize("query", _REFUSED_KEYS)
+def test_a_query_key_outside_the_allowed_set_refuses_the_settings(
+    scheme_and_port: str, query: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # when
-    keys = readable_query_keys(sync_class, async_class)
+    refused = _refused_settings(f"{scheme_and_port}/0?{query}", monkeypatch)
 
     # then
-    assert "label" not in keys
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused)
+
+
+@pytest.mark.parametrize("scheme_and_port", ["redis://h:6379", "rediss://h:6380"], ids=["redis", "rediss"])
+@pytest.mark.parametrize("query", _VALUE_OUT_OF_RANGE)
+def test_an_allowed_key_with_a_value_out_of_range_refuses_the_settings(
+    scheme_and_port: str, query: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # when
+    refused = _refused_settings(f"{scheme_and_port}/0?{query}", monkeypatch)
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "ssl_check_hostname=off",
+        "ssl_ca_certs=",
+        "ssl_ca_path=",
+        "ssl_certfile=%00/c.pem",
+        "ssl_certfile=/c.pem%0A",
+        "ssl_keyfile=/k.pem",
+        "ssl_password=k3y",
+        "ssl_certfile=/c.pem&ssl_password=",
+        "ssl_certfile=/c.pem&ssl_password=k\udcff",
+    ],
+    ids=[
+        "hostname-check-read-as-true-by-redis-py",
+        "empty-certificate-authority-file",
+        "empty-certificate-authority-folder",
+        "null-byte-in-a-file-name",
+        "line-break-in-a-file-name",
+        "key-without-a-certificate",
+        "key-password-without-a-certificate",
+        "empty-key-password",
+        "key-password-that-is-no-utf-8",
+    ],
+)
+def test_a_tls_key_with_a_value_redis_py_cannot_use_refuses_the_settings(
+    query: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # when
+    refused = _refused_settings(f"rediss://h:6380/0?{query}", monkeypatch)
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused)
+
+
+def test_the_allowed_query_keys_are_exactly_the_keys_a_deployment_needs() -> None:
+    # then
+    assert (
+        frozenset(
+            {
+                "socket_timeout",
+                "socket_connect_timeout",
+                "socket_keepalive",
+                "health_check_interval",
+                "max_connections",
+                "retry_on_timeout",
+                "client_name",
+            }
+        )
+        == PLAIN_QUERY_KEYS
+    )
+    assert (
+        PLAIN_QUERY_KEYS
+        | frozenset(
+            {
+                "ssl_cert_reqs",
+                "ssl_ca_certs",
+                "ssl_ca_path",
+                "ssl_certfile",
+                "ssl_keyfile",
+                "ssl_password",
+                "ssl_check_hostname",
+            }
+        )
+        == TLS_QUERY_KEYS
+    )
+
+
+def _named_parameters(owner: type) -> set[str]:
+    return {
+        name
+        for base in owner.__mro__
+        if "__init__" in vars(base)
+        for name in inspect.signature(vars(base)["__init__"]).parameters
+    }
+
+
+def _pool_and_connection_parameters(redis_url: str) -> Iterator[set[str]]:
+    for pool_class in (redis.ConnectionPool, redis.asyncio.ConnectionPool):
+        connection_class = pool_class.from_url(redis_url).connection_class
+        yield _named_parameters(pool_class) | _named_parameters(connection_class)
+
+
+@pytest.mark.parametrize(
+    ("redis_url", "keys"),
+    [("redis://h:6379/0", PLAIN_QUERY_KEYS), ("rediss://h:6380/0", TLS_QUERY_KEYS)],
+    ids=["redis", "rediss"],
+)
+def test_every_allowed_key_is_still_taken_by_the_pool_or_connection_classes_of_both_packages(
+    redis_url: str, keys: frozenset[str]
+) -> None:
+    # when
+    taken = list(_pool_and_connection_parameters(redis_url))
+
+    # then
+    assert len(taken) == 2
+    for parameters in taken:
+        assert keys <= parameters
+
+
+def _parsed(parsers: Mapping[str, object], key: str, text: str) -> object:
+    parser = parsers[key]
+    assert callable(parser)
+
+    return parser(text)
+
+
+@pytest.mark.parametrize("key", _FLAG_KEYS)
+@pytest.mark.parametrize(("spelling", "meaning"), list(_FLAG_SPELLINGS.items()))
+def test_every_accepted_flag_spelling_means_the_same_in_both_packages(
+    key: str, spelling: str, meaning: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    monkeypatch.setenv("REDIS_URL", f"rediss://h:6380/0?{key}={spelling}")
+
+    # when
+    loaded = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert loaded.REDIS_URL.endswith(spelling)
+    assert _parsed(SYNC_QUERY_PARSERS, key, spelling) is meaning
+    assert _parsed(ASYNC_QUERY_PARSERS, key, spelling) is meaning
+
+
+@pytest.mark.parametrize("spelling", ["off", "disabled", "nein"])
+def test_a_refused_flag_spelling_is_one_redis_py_reads_as_true(spelling: str) -> None:
+    # then
+    for key in _FLAG_KEYS:
+        assert _parsed(SYNC_QUERY_PARSERS, key, spelling) is True
+        assert _parsed(ASYNC_QUERY_PARSERS, key, spelling) is True
+
+
+@pytest.mark.parametrize(
+    "redis_url",
+    ["redis://", "redis:///0", "redis://:pw@/0", "rediss://user:pw@/0", "redis://?socket_timeout=5"],
+    ids=["nothing", "database-only", "password-only", "tls-user-and-password-only", "query-only"],
+)
+def test_a_redis_url_with_no_host_refuses_the_settings(
+    redis_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # when
+    refused = _refused_settings(redis_url, monkeypatch)
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused)
+
+
+@pytest.mark.parametrize(
+    "redis_url",
+    [
+        "redis://:pa55\udcffword@redis.internal:6379/0",
+        "redis://pa55\udcffuser:pw@redis.internal:6379/0",
+    ],
+    ids=["password", "user-name"],
+)
+def test_a_credential_that_is_no_utf_8_refuses_the_settings_without_showing_it(
+    redis_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # when
+    with caplog.at_level(logging.DEBUG):
+        refused = _refused_settings(redis_url, monkeypatch)
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused)
+    assert "pa55" not in str(refused)
+    assert "pa55" not in caplog.text
+
+
+_VALUES_A_PARSER_ECHOES = (
+    f"redis://:{_PASSWORD}@redis\uff03internal:6379/0",
+    f"redis://:{_PASSWORD}@redis.internal:99999999/0",
+    f"redis://:{_PASSWORD}@redis.internal:port{_PASSWORD}/0",
+    f"redis://:{_PASSWORD}@[::1:6379/0",
+    f"redis://:{_PASSWORD}\udcff@redis.internal:6379/0",
+    f"rediss://h:6380/0?ssl_cert_reqs={_PASSWORD}",
+)
+_VALUES_A_PARSER_ECHOES_IDS = (
+    "netloc-refused-by-the-normalization-check",
+    "port-out-of-range",
+    "port-that-is-no-number",
+    "unparsable",
+    "password-that-is-no-utf-8",
+    "certificate-requirement-redis-py-names",
+)
+
+
+@pytest.mark.parametrize("redis_url", _VALUES_A_PARSER_ECHOES, ids=_VALUES_A_PARSER_ECHOES_IDS)
+def test_the_refusal_carries_no_inner_exception(redis_url: str) -> None:
+    # when
+    with pytest.raises(ValueError, match=_REFUSAL) as refused:
+        require_readable_redis_url(redis_url)
+
+    # then
+    assert refused.value.__context__ is None
+    assert refused.value.__cause__ is None
+
+
+@pytest.mark.parametrize("redis_url", _VALUES_A_PARSER_ECHOES, ids=_VALUES_A_PARSER_ECHOES_IDS)
+def test_the_settings_refusal_carries_no_inner_exception_and_no_part_of_the_value(
+    redis_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # when
+    refused = _refused_settings(redis_url, monkeypatch)
+
+    # then
+    (error,) = refused.errors()
+    inner = error["ctx"]["error"]
+    assert str(inner) == _REFUSAL
+    assert inner.__context__ is None
+    assert inner.__cause__ is None
+    assert refused.__context__ is None
+    assert refused.__cause__ is None
+    assert _PASSWORD not in str(refused)
+    assert _PASSWORD not in str(refused.errors(include_input=False))

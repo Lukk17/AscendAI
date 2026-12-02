@@ -18,6 +18,7 @@ from src.reader.cloudflare.cookie_manager import (
     CookieManager,
     browser_family_of,
 )
+from tests.reader.cloudflare.stored_session_records import store_record, stored_record
 
 _URL = "https://www.example.com/page"
 _CHROMIUM_LOGIN_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/148.0.0.0 Safari/537.36"
@@ -27,11 +28,8 @@ _FIREFOX_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:135.0) Gecko/20100101 Firef
 
 def _fresh() -> CookieManager:
     CookieManager._instance = None
-    manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
 
-    return manager
+    return CookieManager()
 
 
 def _login_state() -> dict[str, Any]:
@@ -66,7 +64,7 @@ async def _agents(manager: CookieManager) -> tuple[str | None, str | None]:
 
 
 def _record(manager: CookieManager) -> dict[str, Any]:
-    return manager._memory_store[f"{manager.registrable_domain(_URL)}:{settings.SESSION_DEFAULT_PROFILE}"]
+    return stored_record(manager.registrable_domain(_URL))
 
 
 async def test_a_clearance_a_firefox_browser_earned_is_never_handed_to_a_chromium_tier() -> None:
@@ -99,7 +97,9 @@ async def test_an_expired_clearance_leaves_the_agent_of_the_stored_login() -> No
     manager = _fresh()
     await _store_login(manager, _CHROMIUM_LOGIN_AGENT, BrowserFamily.CHROMIUM)
     await _store_clearance(manager, _CHROMIUM_CLEARANCE_AGENT, BrowserFamily.CHROMIUM, PRODUCED_BY_PATCHRIGHT)
-    _record(manager)["waf"]["saved_at"] = time.time() - settings.SESSION_WAF_TTL_SECONDS - 1
+    record = _record(manager)
+    record["waf"]["saved_at"] = time.time() - settings.SESSION_WAF_TTL_SECONDS - 1
+    store_record(record, manager.registrable_domain(_URL))
 
     # when
     agents = await _agents(manager)
@@ -179,10 +179,13 @@ async def test_a_record_saved_before_the_family_was_stored_is_classified_by_its_
     # given
     manager = _fresh()
     domain = manager.registrable_domain(_URL)
-    manager._memory_store[f"{domain}:{settings.SESSION_DEFAULT_PROFILE}"] = {
-        "auth": {"storage_state": _login_state(), "user_agent": agent, "saved_at": time.time()},
-        "waf": {"storage_state": _clearance_state(), "user_agent": agent, "saved_at": time.time()},
-    }
+    store_record(
+        {
+            "auth": {"storage_state": _login_state(), "user_agent": agent, "saved_at": time.time()},
+            "waf": {"storage_state": _clearance_state(), "user_agent": agent, "saved_at": time.time()},
+        },
+        domain,
+    )
     other = BrowserFamily.CHROMIUM if family is BrowserFamily.FIREFOX else BrowserFamily.FIREFOX
 
     # when
@@ -216,10 +219,13 @@ async def test_an_entry_with_no_agent_string_hands_out_no_agent() -> None:
     # given
     manager = _fresh()
     domain = manager.registrable_domain(_URL)
-    manager._memory_store[f"{domain}:{settings.SESSION_DEFAULT_PROFILE}"] = {
-        "auth": {"storage_state": _login_state(), "user_agent": None, "saved_at": time.time()},
-        "waf": {"storage_state": _clearance_state(), "user_agent": 7, "saved_at": time.time()},
-    }
+    store_record(
+        {
+            "auth": {"storage_state": _login_state(), "user_agent": None, "saved_at": time.time()},
+            "waf": {"storage_state": _clearance_state(), "user_agent": 7, "saved_at": time.time()},
+        },
+        domain,
+    )
 
     # when
     agents = await _agents(manager)

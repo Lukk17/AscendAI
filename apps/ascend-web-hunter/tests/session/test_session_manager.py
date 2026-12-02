@@ -103,8 +103,6 @@ async def test_status_does_not_report_active_for_a_freshly_saved_empty_cookie_ja
 
     CookieManager._instance = None
     fresh_cookie_manager = CookieManager()
-    fresh_cookie_manager._memory_store = {}
-    fresh_cookie_manager.redis_client = None
     await fresh_cookie_manager.save_storage_state(
         "https://empty-jar.example.com", {"cookies": [], "origins": []}, "UA"
     )

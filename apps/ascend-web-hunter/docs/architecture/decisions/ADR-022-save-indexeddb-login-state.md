@@ -96,6 +96,12 @@ connection object from each pool without connecting, so a key the connection cla
 either scheme or `ssl_check_hostname` on a `redis://` URL, is refused, and it refuses the query key `retry_on_error`,
 an `encoding_errors` handler Python does not know or that cannot handle a decode error, and a `client_name` with a
 space, a control character or a character outside ASCII.
+Amended a twenty-eighth time on 2026-12-02 after the security review of commit `e10416c`: in D10 the accepted query
+keys of `REDIS_URL` are a written list per scheme with a written value rule for each key instead of a list read from
+the installed redis-py, so `encoding`, `encoding_errors`, `protocol` and every other key outside the list are refused,
+the rule encodes the user name, the password, the client name and `ssl_password` as UTF-8 and refuses a URL with no
+host, the rule and `redis_from_url` raise their fixed error with neither a cause nor a context, and the cookie manager
+has no memory store and always builds its Redis client with `redis_from_url`.
 
 ## Context
 
@@ -390,9 +396,8 @@ logs one warning that says so. The removal is a compare and set in Redis: a Lua 
 keeps the lifetime it had left, because removing an IndexedDB is no new login. `KEEPTTL` needs Redis 6.0, and the local
 Redis and the `redis:8.10.1-alpine` image of both compose files run 8.10.1, measured. It reads again up to
 `FORGET_INDEXED_DB_ATTEMPTS`, 3, times and then keeps the record with one warning, so a save of another copy that lands
-between the read and the write is never overwritten. The memory store, which only a service with no Redis client uses,
-writes only while it still holds the record it read. In both stores an IndexedDB saved since that replay differs from
-the one replayed and is kept. When Redis fails during the removal, nothing is removed and one error line names the site,
+between the read and the write is never overwritten. An IndexedDB saved since that replay differs from the one
+replayed and is kept. When Redis fails during the removal, nothing is removed and one error line names the site,
 the profile and the exception type. The next read makes one context. Any other error, and a second failure, is raised.
 Measured on 2026-11-26 in `tests/integration/test_replay_without_unrestorable_indexed_db.py`: a stored unique index
 break held in `valueEncoded` values fails `4-playwright_stealth`, `4a-patchright` and `5-crawlee_adaptive` with `Unable
@@ -562,20 +567,26 @@ window's basis, and `restore_replay` moves the window's `ReplayBasis` to it, so 
 save of the window look like a changed login. A save without a window still judges the stored login by names alone,
 as before.
 
-Every save is a compare and set like the removal above, in Redis and, for a service with no Redis client, in the memory
-store. In Redis a Lua script writes the record only while the key still holds the text it was built from, with `SET ...
-EX` and a new lifetime, because a save starts a new lifetime as every save does. In the memory store the record is
-written only while the store still holds the record it was built from. Each attempt reads the record again and builds it
+Every save is a compare and set like the removal above. A Lua script writes the record only while the key still holds
+the text it was built from, with `SET ... EX` and a new lifetime, because a save starts a new lifetime as every save
+does. Each attempt reads the record again and builds it
 again off the event loop, up to `SAVE_UNCHANGED_ATTEMPTS`, 3, times, so a save that lands in between is merged, not
 lost. A browser tier that stores its WAF clearance while a new NoVNC login lands therefore never writes the old login
 back. After 3 changed reads a save of a new login writes the record built from its last read over the stored one with
 one warning, because a new login must not be lost. Any other save then merges only its WAF entry, again as a compare and
 set, and never writes the auth entry, with one warning. A save with no WAF cookie, or whose WAF merge also finds the
-record changed 3 times, writes nothing. The memory store serves only a cookie manager built with no Redis client,
-which only the unit tests build: since the twenty-fourth amendment the settings refuse an empty `REDIS_URL`, so the
-service always has one. Since the twentieth amendment a `REDIS_URL` that is set but is no Redis URL refuses
-startup with `RuntimeError("REDIS_URL is not a Redis URL: <type>")`, raised without its cause, so a typing error in the
-address never moves sessions to memory and no log line or error shows its password or its user name. Since the
+record changed 3 times, writes nothing. Since the twenty-eighth amendment the cookie manager has no memory store. It
+always builds its Redis client with `redis_from_url`, the settings refuse an empty `REDIS_URL` since the twenty-fourth
+amendment, so the service always has Redis, and the unit tests use fakeredis. Since the twentieth amendment a
+`REDIS_URL` that is set but is no Redis URL refuses startup with `RuntimeError("REDIS_URL is not a Redis URL:
+<type>")`, so no log line or error shows its password or its user name. Since the twenty-eighth amendment the rule and
+`redis_from_url` note the failure inside the `except` block and raise their fixed error after it, so the error carries
+neither a cause nor a context. `raise ... from None` had hidden the cause but kept the context, and for a value that the
+Unicode normalization check of `urlsplit` refuses, or whose port is out of range or no number, the context text holds the
+whole password. Pydantic keeps the error the validator raised in the `ctx` of `errors()`, so nothing more is reachable
+there. Pydantic keeps the raw value as `input` of `errors()`, and every place the service turns a refusal into text,
+the text of the `ValidationError` under `hide_input_in_errors` and the startup check with `include_input=False`, leaves
+it out. Since the
 twenty-first amendment the settings also refuse, when they load and so before `src/api/rest/download_endpoints.py` and
 `src/main.py` hand `REDIS_URL` to the rate limiter, a `REDIS_URL` that is set and that the rule refuses, with one fixed
 message that names no part of the value. Since the twenty-third amendment that message is `REDIS_URL is not a redis://
@@ -600,26 +611,39 @@ service in memory. The same amendment closes three gaps. redis-py unquotes the h
 the tier memory, the NoVNC flow registry and the read cache purge, as `user:secret@redis.internal:6379`, and
 `redis://:123/abc%40redis:6379/0` has no host and the port 123. The rule therefore refuses a host that holds a `%`,
 except the zone of a bracketed IPv6 address such as `[fe80::1%25eth0]`, a value with a port and no host, and an `@` in
-the percent-decoded path and fragment. The query stays out of that check, so `?password=p%40ss` is accepted. Since the
-twenty-fifth amendment a query key is accepted when redis-py parses it, as a key of `URL_QUERY_ARGUMENT_PARSERS` of the
-installed redis package, or when the connection class of the pool redis-py builds for the scheme, `SSLConnection` for
-`rediss://` and `Connection` for `redis://`, takes it as a keyword argument in both the sync and the asyncio package.
-The rule reads those keyword arguments with `inspect.signature` along the method resolution order of each class, as
-far as `**kwargs` passes them on, and never from a written list. redis-py hands a key it does not parse to the
-connection class as it is, as a str. Since the twenty-sixth amendment such a key is accepted only when both
-connection classes take a str for it. The rule resolves the type annotation of the parameter in each class with
-`typing.get_type_hints`, and `str`, or a union that holds `str` such as `Optional[str]` or `Union[str, VerifyMode]`,
-takes a str. A parameter one class leaves unannotated, such as `ssl_cert_reqs` of the sync `SSLConnection`, follows
-the annotation of the other class. A parameter neither class annotates is refused, and so is one whose annotation does
-not resolve. So the TLS keys of a `rediss://` URL that carry a text, `ssl_cert_reqs`, `ssl_ca_certs`, `ssl_ca_path`,
-`ssl_ca_data`, `ssl_certfile`, `ssl_keyfile`, `ssl_password` and `ssl_ciphers`, are accepted, as a managed Redis may
-need them. A key that needs a Python object, such as `parser_class`, `credential_provider`, `redis_connect_func`,
-`retry` or `event_dispatcher`, is refused, because redis-py would build the pools with the text and fail at the first
-connection. So is `ssl_min_version`, typed `Optional[TLSVersion]`: redis-py sets the text as `minimum_version` of the
-TLS context, which raises a `TypeError` at the first TLS connect in both packages. The twenty-fifth amendment had
-accepted all of them. A key redis-py does not parse is refused on a `redis://` URL when the plain connection classes do
-not take it, such as `ssl_cert_reqs`, and so is a key only one package takes, such as `ssl_validate_ocsp` of the sync
-`SSLConnection`, because the service uses both. Since the twenty-seventh amendment the rule also builds one connection
+the percent-decoded path and fragment. The query stays out of that check, so `?password=p%40ss` was accepted until the twenty-eighth amendment refused
+the key `password`. The twenty-fifth to the twenty-seventh amendments read the accepted query keys from the
+installed redis-py, from `URL_QUERY_ARGUMENT_PARSERS` and from the keyword arguments and type annotations of both
+connection classes. That rule let through values that failed later, such as `?socket_timeout=-1`, or
+`?socket_keepalive=off`, which redis-py reads as true, and it would have accepted any key a redis-py upgrade added.
+Since the twenty-eighth amendment the accepted keys are a written list per scheme in
+`src/storage/readable_redis_url.py`, chosen for what a deployment needs, and each key has a written value rule. On
+`redis://` and `rediss://`: `socket_timeout` and `socket_connect_timeout` are a decimal number of seconds above 0 and
+at most 86400, `health_check_interval` a whole number of seconds from 0 to 86400, because redis-py parses it with
+`int`, `max_connections` a whole number of at least 1, `socket_keepalive` and `retry_on_timeout` a flag, and
+`client_name` printable ASCII from `!` to `~`. On `rediss://` only: `ssl_cert_reqs` is `none`, `optional` or
+`required`, `ssl_ca_certs`, `ssl_ca_path`, `ssl_certfile` and `ssl_keyfile` a file name that is not empty and holds no
+control character, `ssl_password` a text that is not empty, and `ssl_check_hostname` a flag. `ssl_keyfile` and
+`ssl_password` need `ssl_certfile`, because redis-py loads a key only together with a certificate. A flag is `true`,
+`false`, `yes`, `no`, `1` or `0` in any letter case. Both packages read a flag with the same `to_bool`, which reads
+`0`, `f`, `false`, `n` and `no` as false and any other text as true, so `off`, `on` and `disabled` are refused. The
+ceiling of 86400 seconds exists because a socket timeout of 10000000000 seconds raises `OverflowError: timestamp out of
+range for platform time_t` in the sync client the rate limiter uses, measured on 2026-12-02 with Python 3.12. A number
+is written with ASCII digits only, so `+5`, `5_0`, `1e3`, `inf`, `nan` and digits of other scripts are refused, although
+`int` and `float` read some of them. A key given twice and a key with no value are refused, because redis-py reads only
+the first value and drops an empty one. Every other key is refused, among them `encoding`, `encoding_errors`,
+`protocol`, `legacy_responses`, `lib_name`, `lib_version`, `socket_read_size`, `timeout`, `retry_on_error`,
+`username`, `password`, `host`, `port`, `path` and `db`, so the service always reads Redis answers as UTF-8 with
+strict errors and the user name and the password come only from the URL itself. A unit test pins both lists, and
+another proves that every listed key is still a keyword argument of the pool or connection classes of both installed
+packages and that every accepted flag text means the same in both, so a redis-py upgrade that changes either fails
+the suite. The rule also encodes the user name, the password, the client name and `ssl_password` that redis-py reads
+from the URL as UTF-8 with strict errors, so a password that holds a lone surrogate, which is how Python reads a byte
+of the environment that is no UTF-8, is refused when the settings load instead of raising a `UnicodeEncodeError` that
+shows a password character at the first `AUTH`. It refuses a URL with no host, such as `redis://`, `redis:///0` or
+`redis://:pw@/0`, as it refuses a port with no host. The service reads no certificate file and builds no TLS context
+when the settings load, so a missing or unreadable certificate file, a wrong key password, or a certificate the server
+does not accept fails at the first TLS connection, not at startup. Since the twenty-seventh amendment the rule also builds one connection
 object from each of the two pools, with the `connection_class` and the `connection_kwargs` of the pool, the way the
 pool's own `make_connection` does it, without calling `make_connection`, which in the sync package counts the
 connection against `max_connections` and records a connection metric. In redis-py 8.0.0 the constructors of
@@ -630,13 +654,10 @@ connect, so the build opens no socket, looks up no address and starts no thread.
 takes therefore fails the build with a `TypeError` and is refused: `timeout`, which only `BlockingConnectionPool`
 takes, on either scheme, and the parsed TLS keys `ssl_check_hostname`, `ssl_include_verify_flags` and
 `ssl_exclude_verify_flags` on a `redis://` URL. The twenty-sixth amendment had accepted all of them on either scheme,
-and each raised a `TypeError` at the first connection. A text value a constructor refuses, such as
-`?ssl_cert_reqs=bogus` on a `rediss://` URL, is refused the same way. The query key `retry_on_error` is refused,
-because redis-py parses it with `list`, so `?retry_on_error=ConnectionError` became a list of single characters and
-never exception classes. The rule looks up the `encoding_errors` handler with `codecs.lookup_error` and hands it one
-undecodable byte, so a name Python does not know, such as `nonsense`, and a handler that only encodes, such as
-`xmlcharrefreplace` or `namereplace`, which raise a `TypeError` when the service decodes an answer it reads with
-`decode_responses=True`, are refused, while `strict` and `replace` are accepted. A `client_name` is accepted only when
+and each raised a `TypeError` at the first connection. The query key `retry_on_error` is refused, because
+redis-py parses it with `list`, so `?retry_on_error=ConnectionError` became a list of single characters and never
+exception classes. The twenty-seventh amendment checked the `encoding_errors` handler, and since the twenty-eighth the
+key is refused. A `client_name` is accepted only when
 every character is printable ASCII from `!` to `~`, as Redis checks the name in `CLIENT SETNAME`, which redis-py sends
 at connect time. Measured on 2026-12-02 against the local Redis 8.10.1: it refuses `a b`, `café`, a name with the
 control character 0x01 and one with 0x7F with `Client names cannot contain spaces, newlines or special characters.`,
@@ -649,9 +670,8 @@ and `port` take effect when the URL names no host or no port, so `redis://?host=
 `redis://redis.internal/0?port=7000` would reach an address the startup banner does not show, `db` wins over the
 database in the path, and `path` is no argument of a connection over TCP. The database belongs in the URL path.
 The twenty-fourth amendment had accepted only the parsed keys, `username` and `password`, which refused the TLS keys.
-Every other key is refused, and the rule builds a sync and an asyncio connection pool from the value without connecting
-and looks up an `encoding` parameter, so `?max_connections=-1`, `?cache=1`, `?encoding=bogus` and `?foo=bar` are
-refused when the settings load and not inside the rate limiter at import or at the first Redis command. A password with `/` or another
+Every other key is refused, and the rule builds a sync and an asyncio connection pool from the value without
+connecting, so `?max_connections=-1`, `?cache=1`, `?encoding=bogus` and `?foo=bar` are refused when the settings load and not inside the rate limiter at import or at the first Redis command. A password with `/` or another
 reserved character must be percent-encoded. The startup banner shows only the scheme, host and port of a `REDIS_URL` that is
 set, read with `url_origin` of `ascend-python-common`, and shows the unreadable address text without a probe when that
 gives nothing, because a password with an unencoded `/`, such as `redis://:123/abc@redis:6379/0`, leaves the rest of
@@ -659,9 +679,9 @@ the password in what the URL parser takes for the path. The settings already ref
 guard. The promise covers the password and the user name of `REDIS_URL`, not its host: the banner shows
 the host and port by design, and a redis-py connection error carries them.
 Every other Redis client of the service, the crawl jobs, the downloads, the crawl worker, the extraction recipes and the
-readiness probe, is made through the same `redis_from_url` in `src/storage/redis_url.py`. With a Redis client, a Redis call that fails during a read
+readiness probe, is made through the same `redis_from_url` in `src/storage/redis_url.py`. A Redis call that fails during a read
 makes the read answer that no session is stored, as when Redis holds no key, and a Redis call that fails during a save,
-a write over, a slide, a removal of IndexedDB or a clear writes nothing more, in Redis or in memory, and logs one error
+a write over, a slide, a removal of IndexedDB or a clear writes nothing more and logs one error
 line that names the site, the profile and the exception type only, never the exception text, which can hold the Redis
 address. The eighteenth amendment kept a save in the memory store during a Redis outage and reconciled the two stores by
 `saved_at` on the next read. Such a memory copy could later replace a newer login in Redis, or a newer login could be
@@ -697,8 +717,8 @@ driver process ends and every page it serves is closed. Measured on 2026-11-26 i
 `tests/integration/test_non_finite_number_kills_the_driver.py`: a cookie with `expires` NaN ends the driver with
 `SyntaxError: Unexpected token 'N'`, and another page of the same driver then answers `Connection closed while reading
 from the driver`. Every import model sets `allow_inf_nan=False`, which reaches every nested `JsonValue`, so the body
-answers `400 validation`. `_save_record` serializes with `json.dumps(..., allow_nan=False)` before Redis and before the
-memory store, so no path stores such a record and the save raises `ValueError`. `_load_record` reads Redis with a
+answers `400 validation`. `_save_record` serializes with `json.dumps(..., allow_nan=False)` before Redis, so no path stores
+such a record and the save raises `ValueError`. `_load_record` reads Redis with a
 `parse_constant` that refuses the three tokens, so a record an earlier version stored counts as no record.
 
 ### D12, the import refuses a cookie or localStorage the browsers cannot restore
@@ -1005,14 +1025,16 @@ all seven checks of that time to the library guard, and its tests for status and
   the lowercase `redis://` or `rediss://`, or whose password holds an unencoded `/` or another reserved character that
   redis-py cannot read or that leaves an `@` after the host, stops it too, so such a password must be percent-encoded.
   The startup banner shows the host and port of Redis, never its password or user name.
-- The service needs Redis. An empty `REDIS_URL` stops it at startup, so no deployment keeps sessions in memory. A
-  `REDIS_URL` with a query key that redis-py does not parse and that the connection classes of its scheme do not both
-  take as a str stops it too, and so does the query key `host`, `port`, `path` or `db`. The TLS keys of a `rediss://`
-  URL that carry a text, such as `ssl_cert_reqs` or `ssl_ca_certs`, are accepted, the same keys on a `redis://` URL are
-  refused, and `ssl_min_version` is refused, because redis-py needs an `ssl.TLSVersion` for it, which a URL cannot
-  carry. A query key the connection class of the scheme does not take, such as `timeout` or `ssl_check_hostname` on a
-  `redis://` URL, `retry_on_error`, an `encoding_errors` handler that cannot decode, and a `client_name` outside
-  printable ASCII or with a space stop it too, at settings load and never at the first connection.
+- The service needs Redis and keeps no session in memory. An empty `REDIS_URL` stops it at startup, and so does a URL
+  with no host.
+- `REDIS_URL` takes only the query keys of the written list, `socket_timeout`, `socket_connect_timeout`,
+  `socket_keepalive`, `health_check_interval`, `max_connections`, `retry_on_timeout` and `client_name`, and on a
+  `rediss://` URL also `ssl_cert_reqs`, `ssl_ca_certs`, `ssl_ca_path`, `ssl_certfile`, `ssl_keyfile`, `ssl_password` and
+  `ssl_check_hostname`, each with a value its rule accepts. Any other key, a value out of range, a key given twice, and a
+  user name, password or client name that is no UTF-8 stop the service at settings load, never at the first
+  connection. A key redis-py adds in a later version stays refused until the list names it.
+- A missing certificate file, a wrong key password or a TLS value only the TLS layer reads fails at the first TLS
+  connection, because the service reads no certificate file when the settings load.
 
 ## Alternatives considered
 

@@ -770,20 +770,16 @@ class CookieManager:
         return cls._instance
 
     def __init__(self) -> None:
-        """Connect the store to REDIS_URL when it is set, else keep sessions in memory.
+        """Connect the store to the Redis of REDIS_URL.
 
         Raises:
-            RuntimeError: when REDIS_URL is set and is no Redis URL, naming only the type of the failure.
+            RuntimeError: when REDIS_URL is no Redis URL, naming only the type of the failure.
         """
         if self._initialized:
             return
 
-        self.redis_client: redis.Redis | None = None
-        if settings.REDIS_URL:
-            self.redis_client = redis_from_url(settings.REDIS_URL)
-            logger.info("[CookieManager] Redis backend configured")
-
-        self._memory_store: dict[str, dict[str, Any]] = {}
+        self.redis_client: redis.Redis = redis_from_url(settings.REDIS_URL)
+        logger.info("[CookieManager] Redis backend configured")
         self._initialized = True
 
     @staticmethod
@@ -856,10 +852,6 @@ class CookieManager:
         cookie_remaining = min(hard_expiries) - now
 
         return max(min(ceiling_remaining, cookie_remaining), 0.0)
-
-    @staticmethod
-    def _memory_key(domain: str, profile: str) -> str:
-        return f"{domain}:{profile}"
 
     @staticmethod
     def _entry_family(entry: dict[str, Any]) -> BrowserFamily:
@@ -1329,7 +1321,7 @@ class CookieManager:
                 return False, built
 
     async def _read_for_update(self, domain: str, profile: str) -> _Read:
-        """The stored record and its Redis text, the memory record when the service has no Redis client.
+        """The stored record and its Redis text.
 
         A Redis text that is no JSON, holds a number that is not finite, is nested too deep or is no JSON
         object reads as no record, with one warning, so the next save replaces it.
@@ -1337,8 +1329,6 @@ class CookieManager:
         Raises:
             _RedisFailedError: when the Redis call fails.
         """
-        if self.redis_client is None:
-            return _Read(self._memory_store.get(self._memory_key(domain, profile)))
         try:
             raw = await self.redis_client.get(self._redis_key(domain, profile))
         except Exception as e:
@@ -1373,14 +1363,6 @@ class CookieManager:
             _RedisFailedError: when the Redis call fails.
         """
         serialized = json.dumps(record, allow_nan=False)
-        if self.redis_client is None:
-            memory_key = self._memory_key(domain, profile)
-            if self._memory_store.get(memory_key) is not read.existing:
-                return None
-            self._memory_store[memory_key] = record
-            logger.info("[CookieManager] Saved session to memory for %s", domain)
-
-            return serialized
         try:
             written = await self.redis_client.eval(
                 _SAVE_UNCHANGED_SCRIPT,
@@ -1682,17 +1664,12 @@ class CookieManager:
     async def _replace_unchanged(
         self, domain: str, profile: str, read: _Read, record: dict[str, Any]
     ) -> bool:
-        """Write *record* in Redis while the key still holds the text *read* read, keeping its lifetime, or in
-        the memory store, which nothing changes between the read and this write.
+        """Write *record* in Redis while the key still holds the text *read* read, keeping its lifetime.
 
         Raises:
             _RedisFailedError: when the Redis call fails.
         """
         serialized = json.dumps(record, allow_nan=False)
-        if self.redis_client is None:
-            self._memory_store[self._memory_key(domain, profile)] = record
-
-            return True
         try:
             replaced = await self.redis_client.eval(
                 _REPLACE_UNCHANGED_SCRIPT, 1, self._redis_key(domain, profile), read.raw, serialized
@@ -1710,9 +1687,8 @@ class CookieManager:
         url: str,
         profile: str | None = None,
     ) -> bool:
-        """Delete the stored session record for *url* + *profile*, from Redis, or from the memory store when
-        the service has no Redis client. Idempotent: returns whether a record existed, but deleting an absent
-        record is not an error.
+        """Delete the stored session record for *url* + *profile* from Redis. Idempotent: returns whether a
+        record existed, but deleting an absent record is not an error.
 
         Raises:
             SessionStoreUnavailableError: when the Redis call failed, which deletes nothing.
@@ -1721,19 +1697,14 @@ class CookieManager:
             return False
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
-        if self.redis_client is None:
-            existed = self._memory_store.pop(self._memory_key(domain, effective_profile), None) is not None
-        else:
-            try:
-                existed = bool(await self.redis_client.delete(self._redis_key(domain, effective_profile)))
-                REDIS_OPS_TOTAL.labels(op="delete", result="success").inc()
-            except Exception as e:
-                REDIS_OPS_TOTAL.labels(op="delete", result="error").inc()
-                self._log_redis_failure(
-                    "clear", domain, effective_profile, _RedisFailedError(type(e).__name__)
-                )
+        try:
+            existed = bool(await self.redis_client.delete(self._redis_key(domain, effective_profile)))
+            REDIS_OPS_TOTAL.labels(op="delete", result="success").inc()
+        except Exception as e:
+            REDIS_OPS_TOTAL.labels(op="delete", result="error").inc()
+            self._log_redis_failure("clear", domain, effective_profile, _RedisFailedError(type(e).__name__))
 
-                raise SessionStoreUnavailableError from None
+            raise SessionStoreUnavailableError from None
 
         logger.info("[CookieManager] Cleared session for %s (profile=%s)", domain, effective_profile)
 
@@ -1757,8 +1728,7 @@ class CookieManager:
             self._log_redis_failure("read", domain, profile, failure)
 
             return None
-        if self.redis_client is not None:
-            REDIS_OPS_TOTAL.labels(op="get", result="miss" if read.existing is None else "hit").inc()
+        REDIS_OPS_TOTAL.labels(op="get", result="miss" if read.existing is None else "hit").inc()
 
         return read.existing
 
@@ -1768,7 +1738,7 @@ class CookieManager:
         profile: str,
         record: dict[str, Any],
     ) -> None:
-        """Store *record* in Redis, or in memory when the service has no Redis client.
+        """Store *record* in Redis.
 
         Raises:
             _RedisFailedError: when the Redis call fails, which then stores *record* nowhere.
@@ -1782,11 +1752,6 @@ class CookieManager:
 
             return
         serialized = json.dumps(record, allow_nan=False)
-        if self.redis_client is None:
-            self._memory_store[self._memory_key(domain, profile)] = record
-            logger.info("[CookieManager] Saved session to memory for %s", domain)
-
-            return
         try:
             await self.redis_client.set(
                 self._redis_key(domain, profile),

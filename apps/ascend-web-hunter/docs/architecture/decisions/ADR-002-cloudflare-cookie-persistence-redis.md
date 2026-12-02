@@ -61,9 +61,10 @@ The payload stored per domain is:
 {"cookies": {"cf_clearance": "...", ...}, "user_agent": "Mozilla/5.0 ..."}
 ```
 
-If Redis is unavailable (connection failure at init or per-call), `CookieManager` falls back to an in-process
-`_memory_store` dict. This means a single-instance deployment continues to function without Redis, at the cost
-of losing cookie state across restarts and across instances.
+Until the twenty-eighth amendment of ADR-022 (2026-12-02), `CookieManager` fell back to an in-process
+`_memory_store` dict when it had no Redis client. It now has none: the service needs Redis and refuses to start
+without a `REDIS_URL`, a Redis failure during a read answers that no session is stored, and a Redis failure during a
+write writes nothing and logs one error line. See ADR-022 D10.
 
 Strategies that acquire cookies (`FlareSolverrStrategy`, `NoVNCStrategy`) call `cookie_manager.save_session_data`.
 Strategies that consume cookies (`BeautifulSoupStrategy`, `TrafilaturaStrategy`) call `get_session_data` at the

@@ -6,6 +6,7 @@ import pytest
 from src.api.exceptions import SessionStoreUnavailableError
 from src.config.config import settings
 from src.reader.cloudflare.cookie_manager import CookieManager, belongs_to_site
+from tests.reader.cloudflare.stored_session_records import store_record, stored_text
 
 
 def _cookie_values(state: dict[str, Any]) -> dict[str, str]:
@@ -14,11 +15,8 @@ def _cookie_values(state: dict[str, Any]) -> dict[str, str]:
 
 def _fresh_manager() -> CookieManager:
     CookieManager._instance = None
-    manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
 
-    return manager
+    return CookieManager()
 
 
 def _current_instance() -> CookieManager | None:
@@ -26,7 +24,7 @@ def _current_instance() -> CookieManager | None:
 
 
 @pytest.mark.asyncio
-async def test_cookie_manager_save_and_get_via_memory() -> None:
+async def test_cookie_manager_save_and_get() -> None:
     # given
     manager = _fresh_manager()
     url = "https://www.linkedin.com/jobs"
@@ -104,25 +102,12 @@ async def test_redis_get_returns_parsed_payload() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_redis_miss_answers_no_session_while_memory_holds_one() -> None:
+async def test_a_redis_miss_answers_no_session() -> None:
     # given
     manager = _fresh_manager()
     mock_redis = AsyncMock()
     mock_redis.get = AsyncMock(return_value=None)
     manager.redis_client = mock_redis
-
-    import time
-
-    manager._memory_store["example.com:default"] = {
-        "auth": {
-            "storage_state": {
-                "cookies": [{"name": "k", "value": "m", "domain": "example.com", "path": "/"}],
-                "origins": [],
-            },
-            "user_agent": "UA",
-            "saved_at": time.time(),
-        }
-    }
 
     # when
     data = await manager.get_storage_state("https://example.com")
@@ -132,25 +117,12 @@ async def test_a_redis_miss_answers_no_session_while_memory_holds_one() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_redis_read_error_answers_no_session_while_memory_holds_one() -> None:
+async def test_a_redis_read_error_answers_no_session() -> None:
     # given
     manager = _fresh_manager()
     mock_redis = AsyncMock()
     mock_redis.get = AsyncMock(side_effect=RuntimeError("down"))
     manager.redis_client = mock_redis
-
-    import time
-
-    manager._memory_store["example.com:default"] = {
-        "auth": {
-            "storage_state": {
-                "cookies": [{"name": "k", "value": "m", "domain": "example.com", "path": "/"}],
-                "origins": [],
-            },
-            "user_agent": "UA",
-            "saved_at": time.time(),
-        }
-    }
 
     # when
     data = await manager.get_storage_state("https://example.com")
@@ -177,7 +149,7 @@ async def test_save_via_redis_success() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_redis_save_error_writes_nothing_to_memory() -> None:
+async def test_a_redis_save_error_writes_nothing_more() -> None:
     # given
     manager = _fresh_manager()
     mock_redis = AsyncMock()
@@ -189,20 +161,7 @@ async def test_a_redis_save_error_writes_nothing_to_memory() -> None:
     await manager.save_session_data("https://example.com", {"k": "v"}, "UA")
 
     # then
-    assert manager._memory_store == {}
-
-
-@pytest.mark.asyncio
-async def test_init_with_no_redis_url_leaves_client_none() -> None:
-    # given
-    CookieManager._instance = None
-
-    # when
-    with patch("src.reader.cloudflare.cookie_manager.settings.REDIS_URL", ""):
-        manager = CookieManager()
-
-    # then
-    assert manager.redis_client is None
+    mock_redis.set.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -243,16 +202,18 @@ async def test_get_domain_handles_bare_host_without_scheme() -> None:
     import time
 
     manager = _fresh_manager()
-    manager._memory_store["example.com:default"] = {
-        "auth": {
-            "storage_state": {
-                "cookies": [{"name": "k", "value": "v", "domain": "example.com", "path": "/"}],
-                "origins": [],
-            },
-            "user_agent": "UA",
-            "saved_at": time.time(),
+    store_record(
+        {
+            "auth": {
+                "storage_state": {
+                    "cookies": [{"name": "k", "value": "v", "domain": "example.com", "path": "/"}],
+                    "origins": [],
+                },
+                "user_agent": "UA",
+                "saved_at": time.time(),
+            }
         }
-    }
+    )
 
     # when
     data = await manager.get_storage_state("example.com/path")
@@ -268,16 +229,19 @@ async def test_get_domain_returns_empty_for_empty_url() -> None:
     import time
 
     manager = _fresh_manager()
-    manager._memory_store[":default"] = {
-        "auth": {
-            "storage_state": {
-                "cookies": [{"name": "k", "value": "v", "domain": "", "path": "/"}],
-                "origins": [],
-            },
-            "user_agent": "UA",
-            "saved_at": time.time(),
-        }
-    }
+    store_record(
+        {
+            "auth": {
+                "storage_state": {
+                    "cookies": [{"name": "k", "value": "v", "domain": "", "path": "/"}],
+                    "origins": [],
+                },
+                "user_agent": "UA",
+                "saved_at": time.time(),
+            }
+        },
+        site="",
+    )
 
     # when
     data = await manager.get_storage_state("")
@@ -295,16 +259,19 @@ async def test_get_domain_returns_host_when_no_psl_suffix() -> None:
     import time
 
     manager = _fresh_manager()
-    manager._memory_store["intranet-host:default"] = {
-        "auth": {
-            "storage_state": {
-                "cookies": [{"name": "k", "value": "v", "domain": "intranet-host", "path": "/"}],
-                "origins": [],
-            },
-            "user_agent": "UA",
-            "saved_at": time.time(),
-        }
-    }
+    store_record(
+        {
+            "auth": {
+                "storage_state": {
+                    "cookies": [{"name": "k", "value": "v", "domain": "intranet-host", "path": "/"}],
+                    "origins": [],
+                },
+                "user_agent": "UA",
+                "saved_at": time.time(),
+            }
+        },
+        site="intranet-host",
+    )
 
     # when
     data = await manager.get_storage_state("http://intranet-host/path")
@@ -315,7 +282,7 @@ async def test_get_domain_returns_host_when_no_psl_suffix() -> None:
 
 
 @pytest.mark.asyncio
-async def test_clear_session_removes_memory_record_and_reports_existed() -> None:
+async def test_clear_session_removes_the_stored_record_and_reports_existed() -> None:
     # given
     manager = _fresh_manager()
     await manager.save_session_data("https://example.com", {"k": "v"}, "UA")
@@ -325,7 +292,7 @@ async def test_clear_session_removes_memory_record_and_reports_existed() -> None
 
     # then
     assert existed is True
-    assert manager._memory_store.get("example.com:default") is None
+    assert stored_text() is None
     data = await manager.get_storage_state("https://example.com")
     assert data is None
 

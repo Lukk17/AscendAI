@@ -69,9 +69,14 @@ resolves to the IPv6 address first, as measured on a Windows host, the asyncio R
 Redis that listens on IPv4 only. Every read of a stored session then answers that none is stored, and every save,
 slide and clear writes nothing and logs one `[CookieManager] Could not ... Redis failed` error line. A session import
 or clear then answers 503 `storage_unavailable`. A `REDIS_URL` that is no Redis URL redis-py can use, such as a
-password with a `/` that is not percent-encoded as `%2F`, stops the service when the settings load with `REDIS_URL is
-not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`, and an
-empty one with `REDIS_URL is required, ascend-web-hunter needs Redis`. Neither shows any part of the value.
+password with a `/` that is not percent-encoded as `%2F`, a URL with no host, a query key outside the written list in
+[configuration.md](configuration.md), such as `?timeout=5` or `?encoding=utf-8`, or a value its rule refuses, such as
+`?socket_timeout=-1` or `?socket_keepalive=off`, stops the service when the settings load with `REDIS_URL is not a
+redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`, and an empty
+one with `REDIS_URL is required, ascend-web-hunter needs Redis`. Neither shows any part of the value. The service
+reads no certificate file when the settings load, so a `rediss://` URL whose `ssl_ca_certs`, `ssl_certfile` or
+`ssl_keyfile` names a missing file, or whose `ssl_password` is wrong, loads, and `/ready` then reports `redis: error`
+because the first TLS connection fails.
 `127.0.0.1` behaves the same on Windows, Linux and macOS, which is why it is the default.
 
 `docker compose exec` is identical in both shells.

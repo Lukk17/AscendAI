@@ -1,5 +1,5 @@
 """A REDIS_URL that is no Redis URL is refused by its type name only: no log line and no exception message
-shows any part of it, and the session store refuses to start rather than keep sessions in memory."""
+shows any part of it or chains an inner exception, and the session store refuses to start."""
 
 import logging
 from collections.abc import Callable, Iterator
@@ -18,6 +18,11 @@ from src.main import _ServiceLifespan
 from src.reader import recipe_store
 from src.reader.cloudflare.cookie_manager import CookieManager
 from src.storage.redis_url import redis_from_url
+from tests.storage.real_redis_clients import (
+    ACCEPTED_REDIS_URL_IDS,
+    ACCEPTED_REDIS_URLS,
+    build_real_clients_and_pack_their_commands,
+)
 
 _BROKEN_URL = "redis://:pa55/word@redis.internal:6379/0"
 _PASSWORD_PART = "pa55"
@@ -33,7 +38,7 @@ def broken_redis_url() -> Iterator[None]:
 def _assert_refused_without_the_url(raised: pytest.ExceptionInfo[RuntimeError], log_text: str) -> None:
     assert str(raised.value) == _REFUSAL
     assert raised.value.__cause__ is None
-    assert raised.value.__suppress_context__ is True
+    assert raised.value.__context__ is None
     assert _PASSWORD_PART not in log_text
 
 
@@ -62,6 +67,21 @@ def test_the_session_store_refuses_to_start_on_a_url_that_is_no_redis_url(
 
     # then
     _assert_refused_without_the_url(raised, caplog.text)
+
+
+def test_the_session_store_refuses_to_start_without_a_redis_url_instead_of_keeping_sessions_in_memory() -> (
+    None
+):
+    # given
+    CookieManager._instance = None
+
+    # when
+    with patch.object(settings, "REDIS_URL", ""), pytest.raises(RuntimeError) as raised:
+        CookieManager()
+
+    # then
+    assert str(raised.value) == _REFUSAL
+    assert raised.value.__context__ is None
 
 
 def _crawl_jobs() -> object:
@@ -170,41 +190,41 @@ def test_a_url_with_an_at_sign_after_the_network_location_is_refused_by_its_type
     # then
     assert str(raised.value) == _REFUSAL
     assert raised.value.__cause__ is None
-    assert raised.value.__suppress_context__ is True
+    assert raised.value.__context__ is None
     for fragment in (":123", "123/", "/abc", "abc@", "us/er", ":pw"):
         assert fragment not in caplog.text
+
+
+@pytest.mark.parametrize("redis_url", ACCEPTED_REDIS_URLS, ids=ACCEPTED_REDIS_URL_IDS)
+def test_a_redis_or_rediss_url_makes_a_client_and_the_real_clients_take_it(redis_url: str) -> None:
+    # when
+    client = redis_from_url(redis_url)
+
+    # then
+    assert isinstance(client, redis.asyncio.Redis)
+    build_real_clients_and_pack_their_commands(redis_url)
 
 
 @pytest.mark.parametrize(
     "redis_url",
     [
-        "redis://:pa55word@redis.internal:6379/0",
-        "rediss://:pa55word@redis.internal:6380/0",
-        "redis://:pw@host:6379/0",
-        "rediss://user:pw@host:6380",
-        "redis://redis.internal:6379/0?password=p%40ss",
-        "redis://[fe80::1%25eth0]:6379/0",
-        "rediss://h:6380/0?ssl_cert_reqs=required",
-        "rediss://h:6380/0?ssl_ca_certs=/etc/ssl/ca.pem",
-        "rediss://h:6380/0?ssl_certfile=/c.pem&ssl_keyfile=/k.pem",
-        "redis://redis.internal:6379/0?socket_timeout=5",
-        "redis://redis.internal:6379/0?client_name=webhunter",
-        "redis://redis.internal:6379/0?encoding_errors=strict",
-        "rediss://h:6380/0?ssl_check_hostname=false&ssl_include_verify_flags=VERIFY_X509_STRICT",
+        "redis://:pa55\udcffword@redis.internal:6379/0",
+        "redis://",
+        "redis://:pa55word@/0",
+        "redis://redis.internal:6379/0?socket_timeout=-1",
+        "redis://redis.internal:6379/0?password=pa55word",
     ],
+    ids=["password-that-is-no-utf-8", "no-host", "password-and-no-host", "value-out-of-range", "refused-key"],
 )
-def test_a_redis_or_rediss_url_makes_a_client(redis_url: str) -> None:
+def test_a_url_the_rule_refuses_is_refused_by_its_type_name_only(
+    redis_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
     # when
-    client = redis_from_url(redis_url)
-    async_pool = redis.asyncio.ConnectionPool.from_url(redis_url)
-    sync_pool = redis.ConnectionPool.from_url(redis_url)
-    async_connection = async_pool.connection_class(**async_pool.connection_kwargs)
-    sync_connection = sync_pool.connection_class(**sync_pool.connection_kwargs)
+    with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as raised:
+        redis_from_url(redis_url)
 
     # then
-    assert isinstance(client, redis.asyncio.Redis)
-    assert isinstance(async_connection, redis.asyncio.connection.AbstractConnection)
-    assert isinstance(sync_connection, redis.connection.AbstractConnection)
+    _assert_refused_without_the_url(raised, caplog.text)
 
 
 @pytest.mark.parametrize(
@@ -221,7 +241,8 @@ def test_a_url_with_a_percent_encoded_separator_is_refused_by_its_type_name_only
 
     # then
     assert str(raised.value) == _REFUSAL
-    assert raised.value.__suppress_context__ is True
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
     for fragment in ("secret", "user", "123/abc"):
         assert fragment not in str(raised.value)
         assert fragment not in caplog.text

@@ -252,8 +252,6 @@ async def test_playwright_restores_a_local_storage_only_login() -> None:
 
     CookieManager._instance = None
     manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
     login: dict[str, Any] = {
         "cookies": [],
         "origins": [

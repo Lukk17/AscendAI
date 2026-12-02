@@ -554,22 +554,22 @@ Every save of a stored session, the slide of its lifetime included, SHALL write 
 
 ### Requirement: A Redis failure never moves a session to memory
 
-With a Redis client, a session SHALL be read and written in Redis only. A Redis failure during a read SHALL answer that no session is stored. A Redis failure during a save, a slide, a removal of IndexedDB or a clear SHALL write nothing anywhere and log one error line naming only the site, the profile and the type of the error. Only a service without a Redis client SHALL keep sessions in memory.
+A session SHALL be read and written in Redis only, and the service SHALL keep no session in memory. A Redis failure during a read SHALL answer that no session is stored. A Redis failure during a save, a slide, a removal of IndexedDB or a clear SHALL write nothing and log one error line naming only the site, the profile and the type of the error.
 
 #### Scenario: A save during a Redis outage
 
 - **WHEN** Redis fails while a solved CAPTCHA or a new NoVNC login is saved
-- **THEN** neither Redis nor the memory store holds it
+- **THEN** Redis does not hold it
 - **AND** one error line names the site, the profile and the type of the error, and never the address of Redis
 
 #### Scenario: A slide or a removal during a Redis outage
 
 - **WHEN** Redis fails while the lifetime of a login is slid or an IndexedDB is removed from it
-- **THEN** Redis holds the record it held and the memory store holds nothing
+- **THEN** Redis holds the record it held
 
 #### Scenario: A read during a Redis outage
 
-- **WHEN** Redis fails while a session is read and the memory store holds a record of that session
+- **WHEN** Redis fails while a session is read
 - **THEN** the read has no stored session
 
 #### Scenario: A read after Redis is back
@@ -618,7 +618,7 @@ A NoVNC save that replaces the login SHALL also keep no cookie, localStorage ite
 
 ### Requirement: A REDIS_URL that is no Redis URL stops the service
 
-Before the rate limiter, the settings SHALL refuse with a fixed message an empty `REDIS_URL` and one not starting with `redis://` or `rediss://`, that redis-py cannot read or build pools and unconnected connections from, or with an `@` after the host, a `%` in the host outside an IPv6 zone, a port and no host, or a query key or value redis-py cannot use. No log, banner or error SHALL show its password or user name, the banner only its scheme, host and port.
+Before the rate limiter, the settings SHALL refuse with a fixed message an empty `REDIS_URL` and one not starting with `redis://` or `rediss://`, with no host, that redis-py cannot read or build pools and unconnected connections from, with an `@` after the host or a `%` in the host outside an IPv6 zone, or whose user name or password is no UTF-8. No log, banner or error, nor its cause or context, SHALL show its password or user name.
 
 #### Scenario: A password with a slash
 
@@ -644,63 +644,75 @@ Before the rate limiter, the settings SHALL refuse with a fixed message an empty
 - **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is required, ascend-web-hunter needs Redis`
 - **AND** no session is kept in memory
 
+#### Scenario: A URL with no host
+
+- **WHEN** `REDIS_URL` is `redis://`, `redis:///0` or `redis://:pw@/0`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+
+#### Scenario: A password that is no UTF-8
+
+- **WHEN** `REDIS_URL` holds a password with a byte that is no UTF-8, which Python reads from the environment as a lone surrogate
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+- **AND** no log line and no error holds a character of the password
+
+#### Scenario: A refusal carries no inner error
+
+- **WHEN** `REDIS_URL` is `redis://:s3cret@redis.internal:99999999/0`, whose port error names the whole password
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+- **AND** the refusal has neither a cause nor a context, and no error holds `s3cret`
+
 #### Scenario: A percent-encoded separator
 
 - **WHEN** `REDIS_URL` is `redis://user%3Asecret%40redis.internal:6379/0` or `redis://:123/abc%40redis:6379/0`
 - **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
 - **AND** no log line and no error holds `secret`, `user` or `123/abc`
 
-#### Scenario: A query key redis-py does not read
-
-- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?foo=bar` or `redis://redis.internal:6379/0?ssl_cert_reqs=required`, a key redis-py neither parses nor takes as text in both connection classes
-- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
-
-#### Scenario: A rediss URL with ssl_cert_reqs
-
-- **WHEN** `REDIS_URL` is `rediss://redis.internal:6380/0?ssl_cert_reqs=required` or `rediss://redis.internal:6380/0?ssl_ca_certs=/etc/ssl/ca.pem`
-- **THEN** the settings load and redis-py builds a sync and an asyncio connection pool from it
-
-#### Scenario: A query key only one redis-py package takes
-
-- **WHEN** `REDIS_URL` is `rediss://redis.internal:6380/0?ssl_validate_ocsp=false`, which only the sync `SSLConnection` takes
-- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
-
-#### Scenario: A host query key
-
-- **WHEN** `REDIS_URL` is `redis://?host=other.example`, `redis://redis.internal/0?port=7000`, `redis://redis.internal:6379?db=3` or `redis://redis.internal:6379/0?path=/run/redis.sock`, whose address or database redis-py takes from the query
-- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
-
-#### Scenario: A query key that needs an object
-
-- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?parser_class=x`, `redis://redis.internal:6379/0?retry=x` or `rediss://redis.internal:6380/0?ssl_min_version=TLSv1_2`
-- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
-
-#### Scenario: A parsed query key the connection class does not take
-
-- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?timeout=5`, `rediss://redis.internal:6380/0?timeout=5` or `redis://redis.internal:6379/0?ssl_check_hostname=true`, which redis-py parses and no connection class of the scheme takes
-- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
-- **AND** no socket is opened and no thread is started to find it out
-
-#### Scenario: Exception classes as text
-
-- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?retry_on_error=ConnectionError`
-- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
-
-#### Scenario: An error handler or a client name Redis cannot use
-
-- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?encoding_errors=nonsense`, `redis://redis.internal:6379/0?encoding_errors=xmlcharrefreplace` or `redis://redis.internal:6379/0?client_name=a%20b`
-- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
-
-#### Scenario: A client name and an error handler Redis can use
-
-- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?client_name=webhunter`, `redis://redis.internal:6379/0?encoding_errors=strict` or `redis://redis.internal:6379/0?socket_timeout=5`
-- **THEN** the settings load and redis-py builds a sync and an asyncio connection pool and an unconnected connection from each
-
 #### Scenario: A Unix socket address with a password
 
 - **WHEN** `REDIS_URL` is `unix:///run/redis.sock?password=s3cret`
 - **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
 - **AND** no log line and no error holds `s3cret`
+
+### Requirement: REDIS_URL takes only the query keys of a written list
+
+`REDIS_URL` SHALL accept only `socket_timeout`, `socket_connect_timeout`, `socket_keepalive`, `health_check_interval`, `max_connections`, `retry_on_timeout` and `client_name`, and on `rediss://` also `ssl_cert_reqs`, `ssl_ca_certs`, `ssl_ca_path`, `ssl_certfile`, `ssl_keyfile`, `ssl_password` and `ssl_check_hostname`, once each, with a value its rule accepts. Any other key or value SHALL stop the service at settings load.
+
+#### Scenario: An unknown query key
+
+- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?foo=bar`, `?encoding=utf-8`, `?protocol=3`, `?timeout=5`, `?retry_on_error=ConnectionError` or `?password=p`, or `redis://redis.internal:6379/0?ssl_cert_reqs=required` on the plain scheme
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+- **AND** no socket is opened and no thread is started to find it out
+
+#### Scenario: A host query key
+
+- **WHEN** `REDIS_URL` is `redis://redis.internal/0?port=7000`, `redis://redis.internal:6379?db=3` or `redis://redis.internal:6379/0?path=/run/redis.sock`, whose address or database redis-py takes from the query
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+
+#### Scenario: A value out of range
+
+- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?socket_timeout=-1`, `?socket_timeout=inf`, `?max_connections=0`, `?health_check_interval=1.5` or `?socket_keepalive=off`, which redis-py reads as true
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+
+#### Scenario: A client name Redis refuses
+
+- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?client_name=a%20b`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+
+#### Scenario: A key password without a certificate
+
+- **WHEN** `REDIS_URL` is `rediss://redis.internal:6380/0?ssl_password=k3y` or `rediss://redis.internal:6380/0?ssl_keyfile=/k.pem`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+
+#### Scenario: Allowed keys with accepted values
+
+- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?client_name=webhunter&socket_timeout=5&socket_keepalive=true` or `rediss://redis.internal:6380/0?ssl_cert_reqs=required&ssl_ca_certs=/etc/ssl/ca.pem`
+- **THEN** the settings load, and the asyncio client and the rate limit storage build from it and pack `AUTH` and `GET` without connecting
+
+#### Scenario: A certificate file that does not exist
+
+- **WHEN** `REDIS_URL` is `rediss://redis.internal:6380/0?ssl_ca_certs=/missing/ca.pem`
+- **THEN** the settings load, because the service reads no certificate file at settings load
+- **AND** the first TLS connection to Redis fails
 
 ### Requirement: A stored session text that is no JSON object reads as no session
 

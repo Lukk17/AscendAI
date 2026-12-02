@@ -25,7 +25,6 @@ from tests.reader.novnc.test_flow_registry import FakeRedis
 def _isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Any:
     fake = FakeRedis()
     monkeypatch.setattr(novnc_flow_registry, "_redis", fake)
-    monkeypatch.setattr("src.reader.cloudflare.cookie_manager.cookie_manager.redis_client", None)
     novnc_flow_registry._local.clear()
     yield fake
     novnc_flow_registry._local.clear()
@@ -79,11 +78,9 @@ def _factory(page_url: str, cookie_name: str) -> Any:
 async def _drive_two_flows_to_resolution() -> tuple[Any, Any]:
     """Open two flows for two domains through the real get_html path and wait
     for both monitors to resolve. Returns the two Playwright doubles."""
-    from src.reader.cloudflare.cookie_manager import cookie_manager
 
     factory_a = _factory("https://regression-a.com/", "cookie-a")
     factory_b = _factory("https://regression-b.com/", "cookie-b")
-    cookie_manager._memory_store.clear()
     with (
         patch("src.reader.strategies.novnc_strategy.settings.PUBLIC_VNC_URL", "http://vnc"),
         patch(

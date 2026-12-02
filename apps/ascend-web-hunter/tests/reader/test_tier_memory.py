@@ -45,14 +45,7 @@ class _FakeRedis:
         self.store[key] = (value, time.monotonic() + (ex or 0))
 
 
-@pytest.fixture(autouse=True)
-def _isolated_memory() -> Any:
-    tier_memory._memory_store.clear()
-    yield
-    tier_memory._memory_store.clear()
-
-
-def _manager_with(fake: _FakeRedis | None) -> MagicMock:
+def _manager_with(fake: _FakeRedis) -> MagicMock:
     manager = MagicMock()
     manager.redis_client = fake
     manager.registrable_domain = CookieManager.registrable_domain
@@ -158,7 +151,7 @@ async def test_redis_error_returns_none_and_logs_warning(
 
 
 @pytest.mark.asyncio
-async def test_record_redis_error_falls_back_without_raising(
+async def test_record_redis_error_logs_without_raising(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # given
@@ -177,32 +170,6 @@ async def test_record_redis_error_falls_back_without_raising(
 
 
 @pytest.mark.asyncio
-async def test_memory_fallback_without_redis() -> None:
-    # when
-    with patch("src.reader.tier_memory.cookie_manager", new=_manager_with(None)):
-        await tier_memory.record(_URL, "4b-camoufox")
-        remembered = await tier_memory.get(_URL)
-
-    # then
-    assert remembered == "4b-camoufox"
-
-
-@pytest.mark.asyncio
-async def test_memory_fallback_entry_expires() -> None:
-    # when
-    with (
-        patch("src.reader.tier_memory.cookie_manager", new=_manager_with(None)),
-        patch("src.reader.tier_memory.settings.TIER_MEMORY_TTL_SECONDS", 0.05),
-    ):
-        await tier_memory.record(_URL, "4b-camoufox")
-        await asyncio.sleep(0.06)
-        remembered = await tier_memory.get(_URL)
-
-    # then
-    assert remembered is None
-
-
-@pytest.mark.asyncio
 async def test_bytes_value_is_decoded() -> None:
     # given
     fake = _FakeRedis()
@@ -215,13 +182,3 @@ async def test_bytes_value_is_decoded() -> None:
 
     # then
     assert remembered == "4b-camoufox"
-
-
-@pytest.mark.asyncio
-async def test_memory_fallback_without_a_record_is_none() -> None:
-    # when
-    with patch("src.reader.tier_memory.cookie_manager", new=_manager_with(None)):
-        remembered = await tier_memory.get(_URL)
-
-    # then
-    assert remembered is None

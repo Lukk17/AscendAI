@@ -209,16 +209,6 @@ async def test_missing_client_waits_for_reconnect(stop: asyncio.Event) -> None:
 
 
 @pytest.mark.asyncio
-async def test_publish_without_client_is_false() -> None:
-    # when
-    with patch("src.reader.cache_purge.cookie_manager.redis_client", None):
-        published = await publish_purge("example.com")
-
-    # then
-    assert published is False
-
-
-@pytest.mark.asyncio
 async def test_publish_error_warns_and_is_false(
     stop: asyncio.Event, caplog: pytest.LogCaptureFixture
 ) -> None:

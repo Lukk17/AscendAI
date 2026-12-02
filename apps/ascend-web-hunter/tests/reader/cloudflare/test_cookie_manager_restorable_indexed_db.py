@@ -20,6 +20,7 @@ from src.reader.cloudflare.cookie_manager import (
     storage_state_digest,
 )
 from src.session.tenant_sessions import stored_sessions_for
+from tests.reader.cloudflare.stored_session_records import store_record, stored_record, stored_text
 from tests.shared_encoded_arrays import doubling_encoded_array
 
 _URL = "https://app.example.com/dashboard"
@@ -30,11 +31,8 @@ _FALSY_KEY_RECORD = {"value": "secret-value-of-key-zero"}
 
 def _fresh() -> CookieManager:
     CookieManager._instance = None
-    manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
 
-    return manager
+    return CookieManager()
 
 
 def _database(name: str, records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -53,7 +51,7 @@ def _capture(*databases: dict[str, Any]) -> dict[str, Any]:
 
 
 def _stored_databases(manager: CookieManager) -> list[dict[str, Any]]:
-    record = manager._memory_store[f"example.com:{settings.SESSION_DEFAULT_PROFILE}"]
+    record = stored_record()
     databases: list[dict[str, Any]] = record["auth"]["storage_state"]["origins"][0]["indexedDB"]
 
     return databases
@@ -120,7 +118,7 @@ async def test_a_capture_with_a_key_of_40_doubling_levels_loses_that_record_with
 
 
 def _stored_auth(manager: CookieManager) -> dict[str, Any]:
-    auth: dict[str, Any] = manager._memory_store[f"example.com:{settings.SESSION_DEFAULT_PROFILE}"]["auth"]
+    auth: dict[str, Any] = stored_record()["auth"]
 
     return auth
 
@@ -195,20 +193,19 @@ async def test_an_indexed_db_saved_since_the_failed_replay_is_kept(caplog: pytes
 async def test_a_failed_replay_with_no_stored_login_changes_nothing(record: dict[str, Any] | None) -> None:
     # given
     manager = _fresh()
-    key = f"example.com:{settings.SESSION_DEFAULT_PROFILE}"
     if record is not None:
-        manager._memory_store[key] = record
+        store_record(record)
 
     # when
     await manager.forget_unrestorable_indexed_db(_URL, None, _capture(_database("first", [_LOGIN_RECORD])))
 
     # then
-    assert manager._memory_store.get(key) == record
+    stored = stored_text()
+    assert (None if stored is None else json.loads(stored)) == record
 
 
 _WITHOUT_FAILED = "src.reader.cloudflare.cookie_manager._without_failed_indexed_db"
 _REDIS_KEY = f"session:example.com:{settings.SESSION_DEFAULT_PROFILE}"
-_MEMORY_KEY = f"example.com:{settings.SESSION_DEFAULT_PROFILE}"
 _NEWER_CAPTURE = _capture(_database("first", [{"key": "login", "value": "newer-login"}]))
 
 
@@ -331,14 +328,12 @@ async def test_a_stored_session_that_changes_on_every_attempt_keeps_its_indexed_
     assert "secret" not in caplog.text
 
 
-async def test_a_forget_with_a_redis_client_never_touches_a_memory_record() -> None:
+async def test_a_forget_of_a_record_redis_no_longer_holds_writes_nothing() -> None:
     # given
     manager, direct = _with_redis()
     await _save(manager, _capture(_database("first", [_LOGIN_RECORD])))
     replayed = await manager.get_storage_state(_URL)
     assert replayed is not None
-    memory_record = json.loads(_raw(direct))
-    manager._memory_store[_MEMORY_KEY] = memory_record
     direct.delete(_REDIS_KEY)
 
     # when
@@ -346,7 +341,6 @@ async def test_a_forget_with_a_redis_client_never_touches_a_memory_record() -> N
 
     # then
     assert rebased is None
-    assert manager._memory_store[_MEMORY_KEY] is memory_record
     assert direct.get(_REDIS_KEY) is None
 
 
@@ -372,21 +366,6 @@ async def test_a_forget_in_redis_hands_back_the_digest_it_wrote_over_the_state_o
     # then
     assert rebased == storage_state_digest(json.loads(_raw(direct))["auth"]["storage_state"])
     assert rebased != replay.auth_digest
-
-
-async def test_a_forget_in_memory_hands_back_the_digest_it_wrote_over_the_state_of_its_basis() -> None:
-    # given
-    manager = _fresh()
-    replay = await _replay_for_a_window(manager)
-    assert replay.storage_state is not None
-
-    # when
-    rebased = await manager.forget_unrestorable_indexed_db(
-        _URL, None, replay.storage_state, basis=replay.auth_digest
-    )
-
-    # then
-    assert rebased == storage_state_digest(_stored_auth(manager)["storage_state"])
 
 
 async def test_a_forget_over_a_state_other_than_its_basis_hands_back_no_digest() -> None:
@@ -425,11 +404,11 @@ async def test_a_failed_replay_of_another_tenant_changes_no_stored_session() -> 
     await _save(manager, _capture(_database("first", [_LOGIN_RECORD])))
     replayed = await manager.get_storage_state(_URL)
     assert replayed is not None
-    before = json.loads(json.dumps(manager._memory_store[_MEMORY_KEY]))
+    before = stored_text()
 
     # when
     with stored_sessions_for("e2e-dl-b"):
         await manager.forget_unrestorable_indexed_db(_URL, None, replayed)
 
     # then
-    assert manager._memory_store[_MEMORY_KEY] == before
+    assert stored_text() == before

@@ -39,11 +39,8 @@ class PurgeReader(Protocol):
 
 async def publish_purge(domain: str) -> bool:
     """Publish one domain purge, never raising."""
-    client = cookie_manager.redis_client
-    if client is None:
-        return False
     try:
-        await client.publish(READ_CACHE_PURGE_CHANNEL, domain)
+        await cookie_manager.redis_client.publish(READ_CACHE_PURGE_CHANNEL, domain)
     except Exception:
         logger.warning("read_cache_purge: publish failed for %s", domain)
 

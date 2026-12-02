@@ -418,8 +418,7 @@ after the last of them. The later three add their own lines.
   unchanged, and keeps only what changed. Before, it compared whole origins, so a session cookie of the old account's
   login provider, an unchanged token next to one changed key, and an origin whose IndexedDB the window could not read
   were saved into the new login. ADR-022 D10 records it.
-- Every save of a stored session, and the slide of its lifetime, is a compare and set, in Redis, or in memory while
-  the service has no Redis client. A save that is not a new login and finds the record changed on all 3 attempts
+- Every save of a stored session, and the slide of its lifetime, is a compare and set in Redis. A save that is not a new login and finds the record changed on all 3 attempts
   merges only its WAF clearance, or writes nothing. Before, a save that carried nothing over wrote the record it read
   first, so a browser tier storing its WAF clearance while a new NoVNC login landed could write the old login back.
   ADR-022 D10 records it.
@@ -440,8 +439,7 @@ after the last of them. The later three add their own lines.
   or a token refresh record, and an untouched part of the site itself, such as a host-only `sid` cookie, were saved
   into the new login. An IndexedDB record is known by the key its store holds it under, read from a `valueEncoded`
   value too. ADR-022 D10 records it.
-- The memory store holds sessions only while the service has no Redis client. With a Redis client, a Redis failure
-  during a read answers that no session is stored, and a failure during a save, a slide, a removal of IndexedDB or a
+- The service keeps no session in memory. A Redis failure during a read answers that no session is stored, and a failure during a save, a slide, a removal of IndexedDB or a
   clear writes nothing anywhere and logs one error line with the site, the profile and the type of the error. So
   during a Redis outage a solved CAPTCHA or a new NoVNC login is not saved. Before, a failed Redis call moved the
   session to the memory of one copy, which another copy never saw and which could be served or written back into
@@ -507,27 +505,35 @@ after the last of them. The later three add their own lines.
   `?foo=bar` or `?cache=1`, and a value redis-py cannot build a connection pool from, such as `?max_connections=-1`,
   also stops it when the settings load. Before, they failed inside the rate limiter at import or at the first Redis
   command. ADR-022 D10 records it.
-- A query key of `REDIS_URL` counts as read when redis-py parses it or when the connection class redis-py uses for the
-  scheme takes it as a keyword argument in both its sync and its asyncio package, read from the installed classes. So
-  the TLS keys of a `rediss://` URL, such as `?ssl_cert_reqs=required` or `?ssl_ca_certs=/etc/ssl/ca.pem`, keep
-  working, while the same keys on a `redis://` URL and a key only one package takes, such as `ssl_validate_ocsp`, stop
-  the service when the settings load. ADR-022 D10 records it.
-- A query key of `REDIS_URL` that redis-py does not parse counts as read only when both connection classes of the
-  scheme take a str for it, read from their type annotations, and the query keys `host`, `port`, `path` and `db` stop
-  the service when the settings load. Before, `redis://?host=other.example` and `redis://redis.internal/0?port=7000`
-  reached an address the startup banner did not show, and a key that needs a Python object, such as `parser_class`,
-  `credential_provider` or `retry`, or `ssl_min_version`, which redis-py needs as an `ssl.TLSVersion`, loaded and then
-  failed at the first connection. The text TLS keys of a `rediss://` URL, such as `ssl_cert_reqs`, `ssl_ca_certs`,
-  `ssl_certfile` and `ssl_keyfile`, keep working. The database goes in the URL path. ADR-022 D10 records it.
-- The `REDIS_URL` rule also builds one connection object from each pool without connecting, so a query key redis-py
-  parses and no connection class of the scheme takes, `?timeout=5` on either scheme and `?ssl_check_hostname=true`,
-  `ssl_include_verify_flags` or `ssl_exclude_verify_flags` on a `redis://` URL, and a text a constructor refuses, such
-  as `?ssl_cert_reqs=bogus`, stop the service when the settings load. The query key `retry_on_error`, which redis-py
-  turns into a list of single characters, an `encoding_errors` handler Python does not know or that cannot decode,
-  such as `nonsense` or `xmlcharrefreplace`, and a `client_name` with a space, a control character or a character
-  outside ASCII, such as `?client_name=a%20b`, stop it too. Before, each loaded and failed at the first connection or
-  at the first text that did not encode or decode. `?socket_timeout=5`, `?client_name=webhunter` and
-  `?encoding_errors=strict` keep working. ADR-022 D10 records it.
+- `REDIS_URL` accepts only the query keys of a written list, `socket_timeout`, `socket_connect_timeout`,
+  `socket_keepalive`, `health_check_interval`, `max_connections`, `retry_on_timeout` and `client_name`, and on a
+  `rediss://` URL also `ssl_cert_reqs`, `ssl_ca_certs`, `ssl_ca_path`, `ssl_certfile`, `ssl_keyfile`, `ssl_password`
+  and `ssl_check_hostname`, each once, with a value its rule accepts: seconds above 0 and at most 86400 for the two
+  timeouts, whole seconds from 0 to 86400 for `health_check_interval`, 1 or more for `max_connections`, `true`,
+  `false`, `yes`, `no`, `1` or `0` for the three flags, printable ASCII with no space for `client_name`, `none`,
+  `optional` or `required` for `ssl_cert_reqs`, a printable path for the four file keys, and `ssl_keyfile` and
+  `ssl_password` only next to `ssl_certfile`. Every other key, such as `encoding`, `encoding_errors`, `protocol`,
+  `timeout`, `password`, `host`, `db` or `ssl_min_version`, and a value such as `?socket_timeout=-1`,
+  `?max_connections=0` or `?socket_keepalive=off`, which redis-py reads as true, stops the service when the settings
+  load with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters
+  in the password`. Before, the allowed keys followed the installed redis-py, so an upgrade could add a key nobody
+  reviewed. The service still builds both connection pools and one unconnected connection of each from the value.
+  ADR-022 D10 records it.
+- A `REDIS_URL` with no host, such as `redis://` or `redis://:pw@/0`, and one whose user name, password, `client_name`
+  or `ssl_password` is no UTF-8, such as a password Python read from the environment as a lone surrogate, stop the
+  service when the settings load. Before, redis-py connected to `localhost` for a URL with no host, and text that did
+  not encode failed at the first command. The service always sends text to Redis as UTF-8 with strict errors. ADR-022
+  D10 records it.
+- The refusal of a `REDIS_URL` carries neither a cause nor a context, so no traceback and no pydantic error context
+  holds the exception that named the password. Before, the refusal was raised with `from None` inside the failing
+  check, which hid that exception from the printed traceback but kept it as the context of the refusal. ADR-022 D10
+  records it.
+- The service keeps no stored session and no tier memory in process memory. The session store always
+  builds its Redis client from `REDIS_URL`, and a failed tier memory save logs one warning and remembers nothing.
+  Before, a failed tier memory save kept the tier in the memory of one copy. ADR-022 D10 records it.
+- The service reads no certificate file of a `rediss://` URL when the settings load. A missing or unreadable
+  `ssl_ca_certs`, `ssl_certfile` or `ssl_keyfile`, a wrong `ssl_password` and a server certificate that does not match
+  fail at the first TLS connection, and `/ready` reports `redis: error`. ADR-022 D10 records it.
 
 ## [0.0.15] - <release date>
 

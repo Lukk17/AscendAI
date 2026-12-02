@@ -15,10 +15,9 @@ _DOMAIN = "example.com"
 _PROFILE = "default"
 
 
-def _fresh(redis_client: AsyncMock | None) -> CookieManager:
+def _fresh(redis_client: AsyncMock | fakeredis.aioredis.FakeRedis) -> CookieManager:
     CookieManager._instance = None
     manager = CookieManager()
-    manager._memory_store = {}
     manager.redis_client = redis_client
 
     return manager
@@ -33,12 +32,9 @@ def _record(number: float) -> dict[str, Any]:
 @pytest.mark.parametrize(
     "number", [float("nan"), float("inf"), float("-inf")], ids=["nan", "infinity", "minus-infinity"]
 )
-@pytest.mark.parametrize("with_redis", [True, False], ids=["redis", "memory"])
-async def test_a_record_holding_a_number_that_is_not_finite_is_stored_nowhere(
-    number: float, with_redis: bool
-) -> None:
+async def test_a_record_holding_a_number_that_is_not_finite_is_stored_nowhere(number: float) -> None:
     # given
-    redis_client = AsyncMock() if with_redis else None
+    redis_client = AsyncMock()
     manager = _fresh(redis_client)
 
     # when
@@ -46,9 +42,7 @@ async def test_a_record_holding_a_number_that_is_not_finite_is_stored_nowhere(
         await manager._save_record(_DOMAIN, _PROFILE, _record(number))
 
     # then
-    assert manager._memory_store == {}
-    if redis_client is not None:
-        redis_client.set.assert_not_awaited()
+    redis_client.set.assert_not_awaited()
 
 
 async def test_a_finite_record_is_stored_in_redis() -> None:
@@ -89,8 +83,7 @@ async def test_a_record_in_redis_holding_a_number_that_is_not_finite_is_not_repl
 async def test_a_save_replaces_a_record_in_redis_holding_a_number_that_is_not_finite() -> None:
     # given
     server = fakeredis.FakeServer()
-    manager = _fresh(None)
-    manager.redis_client = fakeredis.aioredis.FakeRedis(server=server, decode_responses=True)
+    manager = _fresh(fakeredis.aioredis.FakeRedis(server=server, decode_responses=True))
     direct = fakeredis.FakeRedis(server=server, decode_responses=True)
     key = f"session:{_DOMAIN}:{_PROFILE}"
     direct.set(key, json.dumps(_record(float("nan"))))

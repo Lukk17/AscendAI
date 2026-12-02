@@ -8,6 +8,7 @@ import pytest
 
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, CookieManager
+from tests.reader.cloudflare.stored_session_records import store_record, stored_record
 from tests.stored_cookie_values import cookie_values
 
 _URL = "https://app.example.com/dashboard"
@@ -16,11 +17,8 @@ _PROFILE = "work"
 
 def _fresh() -> CookieManager:
     CookieManager._instance = None
-    manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
 
-    return manager
+    return CookieManager()
 
 
 def _cookie(name: str, value: str, **fields: Any) -> dict[str, Any]:
@@ -38,7 +36,7 @@ def _cookie(name: str, value: str, **fields: Any) -> dict[str, Any]:
 
 
 def _stored_cookie_names(manager: CookieManager, entry: str) -> list[str]:
-    record = manager._memory_store[f"example.com:{_PROFILE}"]
+    record = stored_record(profile=_PROFILE)
 
     return [cookie["name"] for cookie in record[entry]["storage_state"]["cookies"]]
 
@@ -93,7 +91,7 @@ async def test_a_capture_whose_cookies_all_restore_is_saved_whole_and_logs_nothi
         )
 
     # then
-    record = manager._memory_store[f"example.com:{_PROFILE}"]
+    record = stored_record(profile=_PROFILE)
     assert record["auth"]["storage_state"]["cookies"] == [capture["cookies"][0]]
     assert record["waf"]["storage_state"]["cookies"] == [capture["cookies"][1]]
     assert "cookies" not in caplog.text
@@ -111,7 +109,7 @@ async def test_a_capture_without_a_restorable_cookie_keeps_the_stored_login() ->
     )
 
     # then
-    stored = manager._memory_store[f"example.com:{_PROFILE}"]["auth"]["storage_state"]["cookies"]
+    stored = stored_record(profile=_PROFILE)["auth"]["storage_state"]["cookies"]
     assert stored == login["cookies"]
 
 
@@ -137,7 +135,7 @@ async def test_a_capture_of_the_host_the_browsers_store_replaces_a_login_stored_
     await manager.save_storage_state(_URL, capture, None, _PROFILE, PRODUCED_BY_NOVNC)
 
     # then
-    stored = manager._memory_store[f"example.com:{_PROFILE}"]["auth"]["storage_state"]["cookies"]
+    stored = stored_record(profile=_PROFILE)["auth"]["storage_state"]["cookies"]
     assert stored == capture["cookies"]
 
 
@@ -152,7 +150,7 @@ async def test_a_capture_of_only_the_host_only_cookie_keeps_the_stored_domain_co
     await manager.save_storage_state(_URL, capture, None, _PROFILE, PRODUCED_BY_NOVNC)
 
     # then
-    stored = manager._memory_store[f"example.com:{_PROFILE}"]["auth"]["storage_state"]["cookies"]
+    stored = stored_record(profile=_PROFILE)["auth"]["storage_state"]["cookies"]
     assert stored == login["cookies"]
 
 
@@ -173,7 +171,7 @@ async def test_a_capture_of_both_cookies_of_one_name_replaces_the_stored_domain_
     await manager.save_storage_state(_URL, capture, None, _PROFILE, PRODUCED_BY_NOVNC)
 
     # then
-    stored = manager._memory_store[f"example.com:{_PROFILE}"]["auth"]["storage_state"]["cookies"]
+    stored = stored_record(profile=_PROFILE)["auth"]["storage_state"]["cookies"]
     assert stored == capture["cookies"]
 
 
@@ -195,7 +193,7 @@ async def test_a_capture_with_a_host_of_200000_characters_is_saved_without_it_wi
 
     # then
     assert time.perf_counter() - started < 1.0
-    stored = manager._memory_store[f"example.com:{_PROFILE}"]["auth"]["storage_state"]
+    stored = stored_record(profile=_PROFILE)["auth"]["storage_state"]
     assert [cookie["name"] for cookie in stored["cookies"]] == ["session"]
 
 
@@ -204,9 +202,10 @@ async def test_a_replay_of_an_older_record_leaves_out_the_cookies_no_browser_res
     manager = _fresh()
     capture = {"cookies": [_cookie("session", "s"), _cookie("cf_clearance", "c")], "origins": []}
     await manager.save_storage_state(_URL, capture, None, _PROFILE, PRODUCED_BY_NOVNC, replaces_login=True)
-    record = manager._memory_store[f"example.com:{_PROFILE}"]
+    record = stored_record(profile=_PROFILE)
     record["auth"]["storage_state"]["cookies"].append(_cookie("tabbed", "secret-one\tsecret-two"))
     record["waf"]["storage_state"]["cookies"].append(_cookie("__cf_bm", " secret-spaced"))
+    store_record(record, profile=_PROFILE)
 
     # when
     replay = await manager.get_replay(_URL, _PROFILE, family=BrowserFamily.CHROMIUM)

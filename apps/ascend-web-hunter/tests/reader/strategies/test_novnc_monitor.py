@@ -437,7 +437,6 @@ async def test_capture_survives_later_failure_of_own_flow(monkeypatch: pytest.Mo
 
         return await real_clear(*args, **kwargs)
 
-    monkeypatch.setattr(cookie_manager, "redis_client", None)
     real_clear = cookie_manager.clear_session
     clear_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     monkeypatch.setattr(cookie_manager, "clear_session", spy_clear)

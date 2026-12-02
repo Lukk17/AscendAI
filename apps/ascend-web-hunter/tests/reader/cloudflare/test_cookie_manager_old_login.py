@@ -1,13 +1,13 @@
 """Data of an old login never mixes into a new login: a window save that keeps the login keeps a login that
 landed since the window opened, and a save of a new login drops what the replay gave the window."""
 
+import json
 from dataclasses import replace
 from typing import Any
 from unittest.mock import AsyncMock
 
 from playwright.async_api import Error as PlaywrightError
 
-from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_IMPORT,
@@ -20,21 +20,18 @@ from src.reader.cloudflare.cookie_manager import (
     window_replay_of,
 )
 from src.session.replay_context import ReplayBasis, restore_replay, without_indexed_db
+from tests.reader.cloudflare.stored_session_records import stored_record, stored_text
 
 _URL = "https://app.example.com/dashboard"
 _SITE = "example.com"
 _SITE_ORIGIN = "https://app.example.com"
 _PROVIDER = "https://accounts.provider.net"
-_MEMORY_KEY = f"{_SITE}:{settings.SESSION_DEFAULT_PROFILE}"
 
 
 def _fresh() -> CookieManager:
     CookieManager._instance = None
-    manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
 
-    return manager
+    return CookieManager()
 
 
 def _cookie(name: str, value: str, domain: str = "app.example.com") -> dict[str, Any]:
@@ -72,7 +69,7 @@ async def _import(manager: CookieManager, state: dict[str, Any]) -> None:
 
 
 def _stored(manager: CookieManager) -> dict[str, Any]:
-    record: dict[str, Any] = manager._memory_store[_MEMORY_KEY]
+    record: dict[str, Any] = stored_record()
 
     return record
 
@@ -152,13 +149,14 @@ async def test_a_captcha_save_of_a_window_whose_login_left_the_store_stores_no_a
     manager = _fresh()
     await _import(manager, _login("l1"))
     window = await _open_window(manager)
-    del manager._memory_store[_MEMORY_KEY]
+    await manager.clear_session(_URL)
 
     # when
     await _save(manager, _login("l1"), replaces_login=False, window=window)
 
     # then
-    assert "auth" not in manager._memory_store.get(_MEMORY_KEY, {})
+    stored = stored_text()
+    assert stored is None or "auth" not in json.loads(stored)
 
 
 async def test_a_second_captcha_save_after_the_kept_newer_login_was_cleared_stores_no_auth_entry() -> None:

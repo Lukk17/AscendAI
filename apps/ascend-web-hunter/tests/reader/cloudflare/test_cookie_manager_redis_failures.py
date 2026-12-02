@@ -1,6 +1,5 @@
-"""The memory store holds sessions only when the service has no Redis client. With a Redis client a Redis
-failure during a read, a save, a slide or a forget touches no memory store and writes nothing, and a read
-after Redis is back serves only what Redis holds. A slide never re-dates an expired auth entry."""
+"""A Redis failure during a read, a save, a slide or a forget writes nothing, and a read after Redis is back
+serves only what Redis holds. A slide never re-dates an expired auth entry."""
 
 import json
 import logging
@@ -17,12 +16,11 @@ import pytest
 from src.api.exceptions import SessionStoreUnavailableError
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, PRODUCED_BY_NOVNC, CookieManager
+from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, CookieManager
 
 _URL = "https://app.example.com/dashboard"
 _SITE = "example.com"
 _PROFILE = settings.SESSION_DEFAULT_PROFILE
-_MEMORY_KEY = f"{_SITE}:{_PROFILE}"
 _REDIS_KEY = f"session:{_SITE}:{_PROFILE}"
 _SECRET = "redis://:hunter2@redis.internal:6379"
 _LOGGER = "src.reader.cloudflare.cookie_manager"
@@ -32,19 +30,9 @@ def _with_redis() -> tuple[CookieManager, fakeredis.FakeRedis]:
     server = fakeredis.FakeServer()
     CookieManager._instance = None
     manager = CookieManager()
-    manager._memory_store = {}
     manager.redis_client = fakeredis.aioredis.FakeRedis(server=server, decode_responses=True)
 
     return manager, fakeredis.FakeRedis(server=server, decode_responses=True)
-
-
-def _without_redis() -> CookieManager:
-    CookieManager._instance = None
-    manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
-
-    return manager
 
 
 def _login(account: str, saved_at: float) -> dict[str, Any]:
@@ -96,12 +84,12 @@ def _assert_one_error_line_naming_only_the_session_and_the_failure(caplog: pytes
     assert "hunter2" not in caplog.text
 
 
-async def test_a_redis_failure_while_reading_answers_no_stored_session_and_reads_no_memory_record(
+async def test_a_redis_failure_while_reading_answers_no_stored_session(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # given
-    manager, _ = _with_redis()
-    manager._memory_store[_MEMORY_KEY] = _login("memory", time.time())
+    manager, direct = _with_redis()
+    direct.set(_REDIS_KEY, json.dumps(_login("l1", time.time())))
 
     # when
     with caplog.at_level(logging.WARNING, logger=_LOGGER), _redis_fails(manager, "get"):
@@ -110,18 +98,6 @@ async def test_a_redis_failure_while_reading_answers_no_stored_session_and_reads
     # then
     assert replay.storage_state is None
     _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
-
-
-async def test_a_read_with_a_redis_client_never_serves_a_memory_record() -> None:
-    # given
-    manager, _ = _with_redis()
-    manager._memory_store[_MEMORY_KEY] = _login("memory", time.time())
-
-    # when
-    replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM)
-
-    # then
-    assert replay.storage_state is None
 
 
 @pytest.mark.parametrize("failing_call", ["get", "eval"])
@@ -141,7 +117,6 @@ async def test_a_redis_failure_while_saving_writes_nothing_anywhere(
 
     # then
     assert direct.get(_REDIS_KEY) == stored
-    assert manager._memory_store == {}
     _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
 
 
@@ -174,7 +149,6 @@ async def test_a_redis_failure_on_the_last_write_of_a_new_login_writes_nothing_a
 
     # then
     assert direct.get(_REDIS_KEY) == landings[-1]
-    assert manager._memory_store == {}
     _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
 
 
@@ -208,7 +182,6 @@ async def test_a_redis_failure_while_sliding_writes_nothing_anywhere(
 
     # then
     assert direct.get(_REDIS_KEY) == stored
-    assert manager._memory_store == {}
     _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
 
 
@@ -229,20 +202,7 @@ async def test_a_redis_failure_while_forgetting_indexed_db_writes_nothing_anywhe
     # then
     assert rebased is None
     assert direct.get(_REDIS_KEY) == stored
-    assert manager._memory_store == {}
     _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
-
-
-async def test_a_save_and_a_read_without_a_redis_client_use_the_memory_store() -> None:
-    # given
-    manager = _without_redis()
-
-    # when
-    await manager.save_storage_state(_URL, _state("l1"), "ua", None, PRODUCED_BY_NOVNC, replaces_login=True)
-
-    # then
-    assert manager._memory_store[_MEMORY_KEY]["auth"]["storage_state"] == _state("l1")
-    assert (await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM)).storage_state == _state("l1")
 
 
 async def test_a_slide_of_an_expired_auth_entry_writes_nothing() -> None:
@@ -305,7 +265,6 @@ async def test_a_redis_failure_while_importing_a_login_refuses_the_import_and_wr
     assert raised.value.__suppress_context__ is True
     assert "hunter2" not in str(raised.value)
     assert direct.get(_REDIS_KEY) == stored
-    assert manager._memory_store == {}
     _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
 
 

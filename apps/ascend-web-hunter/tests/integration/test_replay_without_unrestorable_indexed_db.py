@@ -72,8 +72,6 @@ def web_server() -> Iterator[str]:
 def local_site(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("src.config.config.settings.ALLOWED_PRIVATE_HOSTS", ("localhost",))
     monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
-    monkeypatch.setattr(cookie_manager, "redis_client", None)
-    monkeypatch.setattr(cookie_manager, "_memory_store", {})
 
 
 def _encoded_account(address: str) -> dict[str, Any]:

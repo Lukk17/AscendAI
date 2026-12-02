@@ -9,7 +9,6 @@ ladder instead of failing.
 """
 
 import logging
-import time
 
 from src.config.config import settings
 from src.observability.metrics import REDIS_OPS_TOTAL
@@ -18,8 +17,6 @@ from src.reader.cloudflare.cookie_manager import cookie_manager
 logger = logging.getLogger(__name__)
 
 _KEY_PREFIX = "tier_memory:"
-
-_memory_store: dict[str, tuple[str, float]] = {}
 
 
 def _key(url: str) -> str:
@@ -37,29 +34,11 @@ def _is_ladder_tier(tier: str) -> bool:
     return tier in TIER_ORDER
 
 
-def _memory_get(key: str) -> str | None:
-    entry = _memory_store.get(key)
-    if entry is None:
-        return None
-
-    tier, stored_at = entry
-    if time.monotonic() - stored_at > settings.TIER_MEMORY_TTL_SECONDS:
-        del _memory_store[key]
-
-        return None
-
-    return tier
-
-
 async def get(url: str) -> str | None:
     """Return the remembered tier for the registrable domain of *url*, or None."""
     key = _key(url)
-    client = cookie_manager.redis_client
-    if client is None:
-        return _memory_get(key)
-
     try:
-        raw = await client.get(key)
+        raw = await cookie_manager.redis_client.get(key)
     except Exception as exc:
         REDIS_OPS_TOTAL.labels(op="get", result="error").inc()
         logger.warning("[tier_memory] failed to load tier memory from Redis: %s", exc)
@@ -87,15 +66,9 @@ async def record(url: str, tier: str) -> None:
 
     key = _key(url)
 
-    client = cookie_manager.redis_client
-    if client is not None:
-        try:
-            await client.set(key, tier, ex=settings.TIER_MEMORY_TTL_SECONDS)
-            REDIS_OPS_TOTAL.labels(op="set", result="success").inc()
-
-            return
-        except Exception as exc:
-            REDIS_OPS_TOTAL.labels(op="set", result="error").inc()
-            logger.warning("[tier_memory] failed to save tier memory to Redis: %s", exc)
-
-    _memory_store[key] = (tier, time.monotonic())
+    try:
+        await cookie_manager.redis_client.set(key, tier, ex=settings.TIER_MEMORY_TTL_SECONDS)
+        REDIS_OPS_TOTAL.labels(op="set", result="success").inc()
+    except Exception as exc:
+        REDIS_OPS_TOTAL.labels(op="set", result="error").inc()
+        logger.warning("[tier_memory] failed to save tier memory to Redis: %s", exc)

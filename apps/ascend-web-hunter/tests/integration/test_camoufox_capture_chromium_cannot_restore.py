@@ -28,12 +28,6 @@ _SCRIPT_COOKIES = """() => {
 }"""
 
 
-@pytest.fixture(autouse=True)
-def memory_store(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cookie_manager, "redis_client", None)
-    monkeypatch.setattr(cookie_manager, "_memory_store", {})
-
-
 @pytest.fixture
 async def chromium() -> AsyncIterator[Browser]:
     async with async_playwright() as playwright:

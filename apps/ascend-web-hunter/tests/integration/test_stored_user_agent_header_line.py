@@ -14,9 +14,8 @@ from typing import ClassVar
 
 import pytest
 
-from src.config.config import settings
-from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.strategies.curl_cffi_fetcher import fetch_with_curl_cffi
+from tests.reader.cloudflare.stored_session_records import store_record
 
 _DRAWN_AGENT = "Mozilla/5.0 (X11; Linux x86_64) Chrome/148.0.0.0 Drawn/1"
 _INJECTED_HEADER = "X-Injected"
@@ -53,18 +52,19 @@ def web_server() -> Iterator[str]:
 @pytest.fixture(autouse=True)
 def legacy_session(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("src.config.config.settings.ALLOWED_PRIVATE_HOSTS", ("localhost",))
-    monkeypatch.setattr(cookie_manager, "redis_client", None)
-    monkeypatch.setattr(cookie_manager, "_memory_store", {})
     cookie = {"name": "session", "value": "s", "domain": "localhost", "path": "/", "expires": -1}
-    cookie_manager._memory_store[f"localhost:{settings.SESSION_DEFAULT_PROFILE}"] = {
-        "auth": {
-            "storage_state": {"cookies": [cookie], "origins": []},
-            "user_agent": _BROKEN_AGENT,
-            "browser_family": "chromium",
-            "saved_at": time.time(),
-            "is_login": True,
-        }
-    }
+    store_record(
+        {
+            "auth": {
+                "storage_state": {"cookies": [cookie], "origins": []},
+                "user_agent": _BROKEN_AGENT,
+                "browser_family": "chromium",
+                "saved_at": time.time(),
+                "is_login": True,
+            }
+        },
+        "localhost",
+    )
     _HeaderRecorder.received.clear()
 
 

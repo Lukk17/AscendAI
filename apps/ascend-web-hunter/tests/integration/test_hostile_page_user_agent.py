@@ -15,11 +15,11 @@ from typing import Any, ClassVar
 
 import pytest
 
-from src.config.config import settings
 from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.fingerprint import get_default_fingerprint
 from src.reader.strategies.playwright_strategy import PlaywrightStrategy
 from src.validator.url_validator import url_validator
+from tests.reader.cloudflare.stored_session_records import stored_record
 
 _WALL_PATH = "/article"
 _CONTENT_PATH = "/article/cleared"
@@ -82,14 +82,10 @@ def web_server() -> Iterator[str]:
 def empty_session_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("src.config.config.settings.ALLOWED_PRIVATE_HOSTS", ("localhost",))
     monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
-    monkeypatch.setattr(cookie_manager, "redis_client", None)
-    monkeypatch.setattr(cookie_manager, "_memory_store", {})
 
 
 def _stored_waf_entry(url: str) -> dict[str, Any]:
-    record = cookie_manager._memory_store[
-        f"{cookie_manager.registrable_domain(url)}:{settings.SESSION_DEFAULT_PROFILE}"
-    ]
+    record = stored_record(cookie_manager.registrable_domain(url))
 
     return dict(record["waf"])
 

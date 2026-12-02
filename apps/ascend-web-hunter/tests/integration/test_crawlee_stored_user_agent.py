@@ -67,12 +67,6 @@ def allow_localhost(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
 
 
-@pytest.fixture(autouse=True)
-def memory_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cookie_manager, "redis_client", None)
-    monkeypatch.setattr(cookie_manager, "_memory_store", {})
-
-
 async def test_a_crawlee_read_with_a_stored_session_sends_the_stored_user_agent(web_server: str) -> None:
     # given
     url = f"{web_server}{_PAGE_PATH}"

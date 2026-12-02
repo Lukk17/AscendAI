@@ -8,17 +8,15 @@ import time
 from typing import Any
 
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, CookieManager
+from tests.reader.cloudflare.stored_session_records import change_stored_auth, store_record
 
 _URL = "https://example.com/article"
 
 
 def _fresh() -> CookieManager:
     CookieManager._instance = None
-    manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
 
-    return manager
+    return CookieManager()
 
 
 def _cookie(name: str) -> dict[str, Any]:
@@ -49,8 +47,7 @@ async def test_a_lapsed_login_still_has_auth_state() -> None:
     # given
     manager = _fresh()
     await manager.save_storage_state(_URL, {"cookies": [_cookie("li_at")], "origins": []}, "ua")
-    stored = manager._memory_store["example.com:default"]
-    stored["auth"]["saved_at"] = time.time() - 10_000_000
+    change_stored_auth("saved_at", time.time() - 10_000_000)
 
     # when / then
     assert await manager.has_auth_state(_URL) is True
@@ -99,8 +96,7 @@ async def test_auth_saved_at_reports_the_stored_timestamp() -> None:
     # given
     manager = _fresh()
     await manager.save_storage_state(_URL, {"cookies": [_cookie("li_at")], "origins": []}, "ua")
-    stored = manager._memory_store["example.com:default"]
-    stored["auth"]["saved_at"] = 1_000_000.0
+    change_stored_auth("saved_at", 1_000_000.0)
 
     # when / then
     assert await manager.get_auth_saved_at(_URL) == 1_000_000.0
@@ -117,7 +113,7 @@ async def test_auth_saved_at_is_none_when_nothing_is_stored() -> None:
 async def test_auth_saved_at_is_none_for_a_record_carrying_no_auth_entry() -> None:
     # given
     manager = _fresh()
-    manager._memory_store["example.com:default"] = {"waf": {"saved_at": 1_000_000.0}}
+    store_record({"waf": {"saved_at": 1_000_000.0}})
 
     # when / then
     assert await manager.get_auth_saved_at(_URL) is None
@@ -129,8 +125,7 @@ async def test_auth_saved_at_is_none_when_the_stored_value_is_not_a_number() -> 
     # given
     manager = _fresh()
     await manager.save_storage_state(_URL, {"cookies": [_cookie("li_at")], "origins": []}, "ua")
-    stored = manager._memory_store["example.com:default"]
-    stored["auth"]["saved_at"] = "not-a-timestamp"
+    change_stored_auth("saved_at", "not-a-timestamp")
 
     # when / then
     assert await manager.get_auth_saved_at(_URL) is None

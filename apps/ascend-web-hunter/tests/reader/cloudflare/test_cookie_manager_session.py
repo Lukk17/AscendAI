@@ -18,6 +18,7 @@ from src.reader.cloudflare.cookie_manager import (
 )
 from src.session.stored_cookies import StoredCookie, StoredCookies
 from src.session.tenant_sessions import stored_sessions_for
+from tests.reader.cloudflare.stored_session_records import change_stored_auth, store_record, stored_record
 from tests.stored_cookie_values import cookie_values
 
 # ---------------------------------------------------------------------------
@@ -27,10 +28,7 @@ from tests.stored_cookie_values import cookie_values
 
 def _fresh() -> CookieManager:
     CookieManager._instance = None
-    m = CookieManager()
-    m._memory_store = {}
-    m.redis_client = None
-    return m
+    return CookieManager()
 
 
 def _state(cookies: list[dict[str, Any]], origins: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -123,9 +121,7 @@ async def test_auth_ttl_expiry_hides_auth_cookies_but_waf_remains() -> None:
     await m.save_storage_state("https://linkedin.com", state, "UA")
 
     domain = m.registrable_domain("https://linkedin.com")
-    record = m._memory_store[f"{domain}:default"]
-    # Expire auth by backdating saved_at
-    record["auth"]["saved_at"] = time.time() - 99_999
+    change_stored_auth("saved_at", time.time() - 99_999, domain)
 
     # when
     with patch("src.config.config.settings.SESSION_AUTH_TTL_SECONDS", 1):
@@ -147,8 +143,9 @@ async def test_waf_ttl_expiry_hides_cf_clearance_but_auth_remains() -> None:
     await m.save_storage_state("https://example.com", state, "UA")
 
     domain = m.registrable_domain("https://example.com")
-    record = m._memory_store[f"{domain}:default"]
+    record = stored_record(domain)
     record["waf"]["saved_at"] = time.time() - 99_999
+    store_record(record, domain)
 
     # when
     with patch("src.config.config.settings.SESSION_WAF_TTL_SECONDS", 1):
@@ -218,16 +215,16 @@ async def test_slide_auth_ttl_updates_saved_at() -> None:
     await m.save_storage_state("https://example.com", state, "UA")
 
     domain = m.registrable_domain("https://example.com")
-    before = m._memory_store[f"{domain}:default"]["auth"]["saved_at"]
+    before = stored_record(domain)["auth"]["saved_at"]
 
     # Artificially age the entry
-    m._memory_store[f"{domain}:default"]["auth"]["saved_at"] = before - 3600
+    change_stored_auth("saved_at", before - 3600, domain)
 
     # when
     await m.slide_auth_ttl("https://example.com")
 
     # then
-    after = m._memory_store[f"{domain}:default"]["auth"]["saved_at"]
+    after = stored_record(domain)["auth"]["saved_at"]
     assert after > before - 3600
 
 
@@ -274,7 +271,7 @@ async def test_get_auth_ttl_remaining_reports_zero_once_the_only_hard_cookie_exp
     await m.save_storage_state("https://saucedemo.com", state, "UA", profile="e2e")
 
     domain = m.registrable_domain("https://saucedemo.com")
-    m._memory_store[f"{domain}:e2e"]["auth"]["saved_at"] = saved_at
+    change_stored_auth("saved_at", saved_at, domain, "e2e")
 
     # when
     ttl = await m.get_auth_ttl_remaining("https://saucedemo.com", "e2e")
@@ -293,7 +290,7 @@ async def test_get_storage_state_hides_auth_once_the_only_hard_cookie_expired() 
     await m.save_storage_state("https://saucedemo.com", state, "UA", profile="e2e")
 
     domain = m.registrable_domain("https://saucedemo.com")
-    m._memory_store[f"{domain}:e2e"]["auth"]["saved_at"] = saved_at
+    change_stored_auth("saved_at", saved_at, domain, "e2e")
 
     # when
     result = await m.get_storage_state("https://saucedemo.com", "e2e")
@@ -448,9 +445,10 @@ async def test_get_storage_state_returns_none_when_both_ttls_expired() -> None:
     await m.save_storage_state("https://example.com", state, "UA")
 
     domain = m.registrable_domain("https://example.com")
-    record = m._memory_store[f"{domain}:default"]
+    record = stored_record(domain)
     record["auth"]["saved_at"] = time.time() - 999_999
     record["waf"]["saved_at"] = time.time() - 999_999
+    store_record(record, domain)
 
     # when
     with (
@@ -513,9 +511,8 @@ async def test_a_replay_has_no_user_agent_when_no_auth_entry() -> None:
     """When the stored record has no auth or waf sub-entry, the replay carries no user agent."""
     # given
     m = _fresh()
-    # Save a record with neither auth nor waf (edge case: empty record)
     domain = m.registrable_domain("https://example.com")
-    m._memory_store[f"{domain}:default"] = {}  # no auth, no waf keys
+    store_record({}, domain)
 
     # when
     result = (await m.get_replay("https://example.com", family=BrowserFamily.CHROMIUM)).user_agent
@@ -560,13 +557,13 @@ async def test_slide_auth_ttl_no_op_when_no_auth_entry() -> None:
     # given
     m = _fresh()
     domain = m.registrable_domain("https://example.com")
-    m._memory_store[f"{domain}:default"] = {"waf": {"saved_at": time.time()}}  # no "auth"
+    store_record({"waf": {"saved_at": time.time()}}, domain)
 
     # when
     await m.slide_auth_ttl("https://example.com")  # must not raise
 
     # then
-    assert "auth" not in m._memory_store[f"{domain}:default"]
+    assert "auth" not in stored_record(domain)
 
 
 # ---------------------------------------------------------------------------

@@ -61,12 +61,6 @@ async def browser() -> AsyncIterator[Browser]:
         await launched.close()
 
 
-@pytest.fixture(autouse=True)
-def memory_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cookie_manager, "redis_client", None)
-    monkeypatch.setattr(cookie_manager, "_memory_store", {})
-
-
 async def _capture_of_falsy_keys(browser: Browser) -> dict[str, Any]:
     context = await browser.new_context()
     await context.route("**/*", _fulfil)

@@ -234,8 +234,6 @@ async def test_prefer_browser_does_not_treat_a_freshly_saved_empty_cookie_jar_as
 
     CookieManager._instance = None
     fresh_cookie_manager = CookieManager()
-    fresh_cookie_manager._memory_store = {}
-    fresh_cookie_manager.redis_client = None
     await fresh_cookie_manager.save_storage_state(
         "https://empty-jar.example.com", {"cookies": [], "origins": []}, "UA"
     )

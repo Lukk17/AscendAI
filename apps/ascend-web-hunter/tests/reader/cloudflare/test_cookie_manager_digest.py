@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, patch
 
 from playwright.async_api import Error as PlaywrightError
 
-from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare import cookie_manager as cookie_manager_module
 from src.reader.cloudflare.cookie_manager import (
@@ -19,6 +18,7 @@ from src.reader.cloudflare.cookie_manager import (
     storage_state_digest,
 )
 from src.session.replay_context import failed_restores, restore_replay
+from tests.reader.cloudflare.stored_session_records import change_stored_auth
 
 _URL = "https://app.example.com/dashboard"
 _COOKIE = {"name": "session", "value": "s", "domain": "app.example.com", "path": "/"}
@@ -27,11 +27,8 @@ _LOGIN = {"cookies": [_COOKIE], "origins": [{"origin": "https://app.example.com"
 
 def _fresh() -> CookieManager:
     CookieManager._instance = None
-    manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
 
-    return manager
+    return CookieManager()
 
 
 @contextmanager
@@ -149,7 +146,7 @@ async def test_a_replay_for_a_window_hands_back_the_digest_of_an_expired_stored_
     # given
     manager = _fresh()
     await _stored_login(manager)
-    manager._memory_store[f"example.com:{settings.SESSION_DEFAULT_PROFILE}"]["auth"]["saved_at"] = 0
+    change_stored_auth("saved_at", 0)
 
     # when
     replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM, with_auth_digest=True)

@@ -5,7 +5,6 @@ from typing import Any
 
 import pytest
 
-from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_NOVNC,
@@ -15,6 +14,7 @@ from src.reader.cloudflare.cookie_manager import (
     is_browser_user_agent,
     is_sendable_user_agent,
 )
+from tests.reader.cloudflare.stored_session_records import store_record, stored_record
 
 _URL = "https://www.example.com/page"
 _CHROMIUM_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/148.0.0.0 Safari/537.36"
@@ -38,11 +38,8 @@ _BROKEN_AGENTS: list[Any] = [
 
 def _fresh() -> CookieManager:
     CookieManager._instance = None
-    manager = CookieManager()
-    manager._memory_store = {}
-    manager.redis_client = None
 
-    return manager
+    return CookieManager()
 
 
 def _state() -> dict[str, Any]:
@@ -56,7 +53,7 @@ def _state() -> dict[str, Any]:
 
 
 def _record(manager: CookieManager) -> dict[str, Any]:
-    return manager._memory_store[f"{manager.registrable_domain(_URL)}:{settings.SESSION_DEFAULT_PROFILE}"]
+    return stored_record(manager.registrable_domain(_URL))
 
 
 def test_the_user_agent_limit_is_512_characters() -> None:
@@ -131,20 +128,23 @@ async def test_a_capture_with_a_sendable_agent_keeps_it() -> None:
 async def test_a_stored_agent_that_breaks_the_rule_is_never_replayed(agent: str) -> None:
     # given a record saved before the rule existed
     manager = _fresh()
-    manager._memory_store[f"{manager.registrable_domain(_URL)}:{settings.SESSION_DEFAULT_PROFILE}"] = {
-        "auth": {
-            "storage_state": {"cookies": _state()["cookies"][:1], "origins": []},
-            "user_agent": agent,
-            "browser_family": "chromium",
-            "saved_at": time.time(),
+    store_record(
+        {
+            "auth": {
+                "storage_state": {"cookies": _state()["cookies"][:1], "origins": []},
+                "user_agent": agent,
+                "browser_family": "chromium",
+                "saved_at": time.time(),
+            },
+            "waf": {
+                "storage_state": {"cookies": _state()["cookies"][1:], "origins": []},
+                "user_agent": agent,
+                "browser_family": "chromium",
+                "saved_at": time.time(),
+            },
         },
-        "waf": {
-            "storage_state": {"cookies": _state()["cookies"][1:], "origins": []},
-            "user_agent": agent,
-            "browser_family": "chromium",
-            "saved_at": time.time(),
-        },
-    }
+        manager.registrable_domain(_URL),
+    )
 
     # when
     replay = await manager.get_replay(_URL, None, family=BrowserFamily.CHROMIUM)
