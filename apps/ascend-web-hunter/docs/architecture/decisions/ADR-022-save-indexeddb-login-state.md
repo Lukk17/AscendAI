@@ -77,7 +77,11 @@ of `REDIS_URL`, and the promise covers the password and the user name of `REDIS_
 Amended a twenty-third time on 2026-12-02 after the review of commit `7b82e82`: in D10 the rule also refuses a
 `REDIS_URL` with an `@` after the host, such as `redis://:123/abc@redis:6379/0`, its one fixed message names both
 causes, the rule is `require_readable_redis_url`, and the startup banner shows an empty `REDIS_URL` as not configured,
-with sessions kept in memory.
+with sessions kept in memory (replaced by the twenty-fourth amendment).
+Amended a twenty-fourth time on 2026-12-02 after the security review of commit `e7eebf6`: in D10 the settings refuse an
+empty `REDIS_URL`, because the service needs Redis, and the rule also refuses a `%` in the host outside the zone of a
+bracketed IPv6 address, a port with no host, an `@` in the decoded path or fragment, a query key redis-py does not read,
+and a value from which redis-py cannot build a connection pool, and the banner line for an empty value is gone.
 
 ## Context
 
@@ -553,8 +557,9 @@ lost. A browser tier that stores its WAF clearance while a new NoVNC login lands
 back. After 3 changed reads a save of a new login writes the record built from its last read over the stored one with
 one warning, because a new login must not be lost. Any other save then merges only its WAF entry, again as a compare and
 set, and never writes the auth entry, with one warning. A save with no WAF cookie, or whose WAF merge also finds the
-record changed 3 times, writes nothing. The memory store serves only a service that has no Redis client at all,
-because `REDIS_URL` is empty. Since the twentieth amendment a `REDIS_URL` that is set but is no Redis URL refuses
+record changed 3 times, writes nothing. The memory store serves only a cookie manager built with no Redis client,
+which only the unit tests build: since the twenty-fourth amendment the settings refuse an empty `REDIS_URL`, so the
+service always has one. Since the twentieth amendment a `REDIS_URL` that is set but is no Redis URL refuses
 startup with `RuntimeError("REDIS_URL is not a Redis URL: <type>")`, raised without its cause, so a typing error in the
 address never moves sessions to memory and no log line or error shows its password or its user name. Since the
 twenty-first amendment the settings also refuse, when they load and so before `src/api/rest/download_endpoints.py` and
@@ -572,10 +577,21 @@ the first as the host `localhost` and the port 123, so a redis-py connection err
 the password. A real Redis URL never holds an `@` there. The `limits` package behind the rate limiter reads the raw
 value with redis-py: it names the whole address when it refuses a scheme, such as `unix://` with a `password` query
 that redis-py accepts, and redis-py names the part of the password it read as the port. Pydantic shows no input of a
-refused setting, and `redis_from_url` calls the same rule, as `REDIS_URL is not a Redis URL: ValueError`. An empty
-`REDIS_URL` stays accepted and keeps sessions in memory, and the startup banner shows it as `sessions kept in memory
-[Not configured]`, without a probe, as it shows a document route that is off. A password with `/` or another reserved
-character must be percent-encoded. The startup banner shows only the scheme, host and port of a `REDIS_URL` that is
+refused setting, and `redis_from_url` calls the same rule, as `REDIS_URL is not a Redis URL: ValueError`. Since the
+twenty-fourth amendment the rule refuses an empty `REDIS_URL` with its own fixed message, `REDIS_URL is required,
+ascend-web-hunter needs Redis`. Crawl jobs, downloads and the rate limit all need Redis, and `src/main.py` always builds
+a Redis client from `REDIS_URL`, so the service never started with an empty value, and no mode keeps the sessions of the
+service in memory. The same amendment closes three gaps. redis-py unquotes the host, so
+`redis://user%3Asecret%40redis.internal:6379/0` would reach a connection error, and the log lines of the crawl worker,
+the tier memory, the NoVNC flow registry and the read cache purge, as `user:secret@redis.internal:6379`, and
+`redis://:123/abc%40redis:6379/0` has no host and the port 123. The rule therefore refuses a host that holds a `%`,
+except the zone of a bracketed IPv6 address such as `[fe80::1%25eth0]`, a value with a port and no host, and an `@` in
+the percent-decoded path and fragment. The query stays out of that check, so `?password=p%40ss` is accepted. A query
+key other than the keys of `URL_QUERY_ARGUMENT_PARSERS` of the installed redis package, `username` and `password` is
+refused, and the rule builds a sync and an asyncio connection pool from the value without connecting and looks up an
+`encoding` parameter, so `?max_connections=-1`, `?cache=1`, `?encoding=bogus` and `?foo=bar` are refused when the
+settings load and not inside the rate limiter at import or at the first Redis command. A password with `/` or another
+reserved character must be percent-encoded. The startup banner shows only the scheme, host and port of a `REDIS_URL` that is
 set, read with `url_origin` of `ascend-python-common`, and shows the unreadable address text without a probe when that
 gives nothing, because a password with an unencoded `/`, such as `redis://:123/abc@redis:6379/0`, leaves the rest of
 the password in what the URL parser takes for the path. The settings already refuse such a value, so this is a second
@@ -927,8 +943,10 @@ all seven checks of that time to the library guard, and its tests for status and
   startup. A Redis reached through a Unix socket (`unix://`) is not supported. A `REDIS_URL` that does not start with
   the lowercase `redis://` or `rediss://`, or whose password holds an unencoded `/` or another reserved character that
   redis-py cannot read or that leaves an `@` after the host, stops it too, so such a password must be percent-encoded.
-  The startup banner shows the host and port of Redis, never its password or user name, and an empty `REDIS_URL` as not
-  configured, with sessions kept in memory.
+  The startup banner shows the host and port of Redis, never its password or user name.
+- The service needs Redis. An empty `REDIS_URL` stops it at startup, so no deployment keeps sessions in memory. A
+  `REDIS_URL` with a query key redis-py does not read stops it too, including keys redis-py would pass on as they are,
+  such as `ssl_cert_reqs` or `ssl_ca_certs` on a `rediss://` URL.
 
 ## Alternatives considered
 

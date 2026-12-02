@@ -7,6 +7,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+import redis
 import redis.asyncio
 
 from src.api.readiness import probe_redis
@@ -23,16 +24,9 @@ _PASSWORD_PART = "pa55"
 _REFUSAL = "REDIS_URL is not a Redis URL: ValueError"
 
 
-def _parsing_from_url(url: str, **kwargs: Any) -> Any:
-    return redis.asyncio.ConnectionPool.from_url(url, **kwargs)
-
-
 @pytest.fixture
 def broken_redis_url() -> Iterator[None]:
-    with (
-        patch.object(settings, "REDIS_URL", _BROKEN_URL),
-        patch.object(redis.asyncio.Redis, "from_url", new=_parsing_from_url),
-    ):
+    with patch.object(settings, "REDIS_URL", _BROKEN_URL):
         yield
 
 
@@ -188,11 +182,37 @@ def test_a_url_with_an_at_sign_after_the_network_location_is_refused_by_its_type
         "rediss://:pa55word@redis.internal:6380/0",
         "redis://:pw@host:6379/0",
         "rediss://user:pw@host:6380",
+        "redis://redis.internal:6379/0?password=p%40ss",
+        "redis://[fe80::1%25eth0]:6379/0",
     ],
 )
 def test_a_redis_or_rediss_url_makes_a_client(redis_url: str) -> None:
     # when
     client = redis_from_url(redis_url)
+    async_pool = redis.asyncio.ConnectionPool.from_url(redis_url)
+    sync_pool = redis.ConnectionPool.from_url(redis_url)
 
     # then
     assert isinstance(client, redis.asyncio.Redis)
+    assert isinstance(async_pool, redis.asyncio.ConnectionPool)
+    assert isinstance(sync_pool, redis.ConnectionPool)
+
+
+@pytest.mark.parametrize(
+    "redis_url",
+    ["redis://user%3Asecret%40redis.internal:6379/0", "redis://:123/abc%40redis:6379/0"],
+    ids=["encoded-colon-and-at-in-the-host", "encoded-at-in-the-path-and-no-host"],
+)
+def test_a_url_with_a_percent_encoded_separator_is_refused_by_its_type_name_only(
+    redis_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # when
+    with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as raised:
+        redis_from_url(redis_url)
+
+    # then
+    assert str(raised.value) == _REFUSAL
+    assert raised.value.__suppress_context__ is True
+    for fragment in ("secret", "user", "123/abc"):
+        assert fragment not in str(raised.value)
+        assert fragment not in caplog.text

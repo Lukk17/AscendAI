@@ -514,21 +514,6 @@ def test_banner_redis_line_reports_an_address_the_parser_refuses_as_unreadable(
     assert check == BannerCheck(label="Redis", target=UNREADABLE_ADDRESS, status=FAILED)
 
 
-def test_banner_redis_line_reports_an_empty_redis_url_as_sessions_in_memory_without_probing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # given
-    monkeypatch.setattr(settings, "REDIS_URL", "")
-
-    # when
-    with patch("src.config.startup_banner.socket.create_connection") as mock_connect:
-        check = _redis_check_sync()
-
-    # then
-    mock_connect.assert_not_called()
-    assert check == BannerCheck(label="Redis", target="sessions kept in memory", status=NOT_CONFIGURED)
-
-
 def test_banner_redis_check_strips_user_info_on_render() -> None:
     # given
     from ascend_python_common.startup_banner import format_check

@@ -31,6 +31,20 @@ _AT_AFTER_THE_NETWORK_LOCATION_IDS = (
     "slash-in-the-user-name",
 )
 _CREDENTIAL_FRAGMENTS = (":123", "123/", "/abc", "abc@", "us/er", ":pw")
+_MISSING = "REDIS_URL is required, ascend-web-hunter needs Redis"
+_ENCODED_SEPARATOR = (
+    "redis://user%3Asecret%40redis.internal:6379/0",
+    "redis://:123/abc%40redis:6379/0",
+)
+_ENCODED_SEPARATOR_IDS = ("encoded-colon-and-at-in-the-host", "encoded-at-in-the-path-and-no-host")
+_ENCODED_FRAGMENTS = ("secret", "user", "123/abc")
+_UNUSABLE_QUERY = (
+    "redis://redis.internal:6379/0?max_connections=-1",
+    "redis://redis.internal:6379/0?cache=1",
+    "redis://redis.internal:6379/0?encoding=bogus",
+    "redis://redis.internal:6379/0?foo=bar",
+)
+_UNUSABLE_QUERY_IDS = ("negative-pool-size", "cache", "unknown-encoding", "unknown-key")
 _INTERPRETER_VARIABLES = ("PATH", "SYSTEMROOT")
 
 
@@ -119,13 +133,21 @@ def test_a_redis_url_with_an_at_sign_after_the_network_location_refuses_the_sett
         f"rediss://:{_PASSWORD}@redis.internal:6380/0",
         "redis://:pw@host:6379/0",
         "rediss://user:pw@host:6380",
-        "",
+        "redis://redis.internal:6379/0?password=p%40ss",
+        "redis://[fe80::1%25eth0]:6379/0",
+        "redis://redis.internal:6379/0?socket_timeout=5&protocol=3&username=u&password=p",
     ],
-    ids=["redis", "rediss", "redis-password", "rediss-user-and-password", "empty-keeps-sessions-in-memory"],
+    ids=[
+        "redis",
+        "rediss",
+        "redis-password",
+        "rediss-user-and-password",
+        "encoded-at-in-the-query-password",
+        "ipv6-literal-with-a-zone",
+        "query-keys-redis-py-reads",
+    ],
 )
-def test_a_redis_or_rediss_url_and_an_empty_one_are_accepted(
-    redis_url: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_redis_or_rediss_url_is_accepted(redis_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     # given
     monkeypatch.setenv("REDIS_URL", redis_url)
 
@@ -197,3 +219,89 @@ def test_the_service_refuses_an_at_sign_after_the_network_location_before_buildi
     for fragment in _CREDENTIAL_FRAGMENTS:
         assert fragment not in answer.stderr
         assert fragment not in answer.stdout
+
+
+def test_an_empty_redis_url_refuses_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.setenv("REDIS_URL", "")
+
+    # when
+    with pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_MISSING}" in str(refused.value)
+
+
+def test_the_startup_check_refuses_an_empty_redis_url(tmp_path: Path) -> None:
+    # when
+    answer = _run_python(tmp_path, "-m", "src.config.startup_check", REDIS_URL="")
+
+    # then
+    assert answer.returncode == 1
+    assert f"REDIS_URL: Value error, {_MISSING}" in answer.stderr
+
+
+@pytest.mark.parametrize("redis_url", _ENCODED_SEPARATOR, ids=_ENCODED_SEPARATOR_IDS)
+def test_a_redis_url_with_a_percent_encoded_separator_refuses_the_settings_without_showing_it(
+    redis_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    monkeypatch.setenv("REDIS_URL", redis_url)
+
+    # when
+    with caplog.at_level(logging.DEBUG), pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused.value)
+    for fragment in _ENCODED_FRAGMENTS:
+        assert fragment not in str(refused.value)
+        assert fragment not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "redis_url",
+    ["redis://:6379/0", "redis://redis%2Einternal:6379/0", "redis://redis.internal:6379/0#a%40b"],
+    ids=["port-without-a-host", "percent-in-a-host-name", "encoded-at-in-the-fragment"],
+)
+def test_a_redis_url_with_a_port_and_no_host_or_a_percent_in_the_host_refuses_the_settings(
+    redis_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    monkeypatch.setenv("REDIS_URL", redis_url)
+
+    # when
+    with pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused.value)
+
+
+@pytest.mark.parametrize("redis_url", _UNUSABLE_QUERY, ids=_UNUSABLE_QUERY_IDS)
+def test_a_redis_url_whose_query_redis_py_or_the_rate_limiter_cannot_use_refuses_the_settings(
+    redis_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    monkeypatch.setenv("REDIS_URL", redis_url)
+
+    # when
+    with pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused.value)
+
+
+def test_the_service_refuses_a_query_the_rate_limiter_cannot_use_before_building_it(tmp_path: Path) -> None:
+    # when
+    answer = _run_python(
+        PROJECT_ROOT, "-c", "import src.main", HOME=str(tmp_path), REDIS_URL=_UNUSABLE_QUERY[0]
+    )
+
+    # then
+    assert answer.returncode == 1
+    assert "pydantic_core._pydantic_core.ValidationError" in answer.stderr
+    assert f"Value error, {_REFUSAL}" in answer.stderr
+    assert "must be a positive integer" not in answer.stderr

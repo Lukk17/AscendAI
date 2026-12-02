@@ -496,9 +496,17 @@ after the last of them. The later three add their own lines.
   as `localhost` port 123, so a connection error could show `123`, the first part of the password. The refusal now
   reads `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in
   the password`, for a wrong scheme and an unreadable value alike. Before, it read `REDIS_URL must use the scheme
-  redis or rediss` for a value whose scheme was right. An empty `REDIS_URL`, which keeps sessions in memory, shows in
-  the startup banner as `sessions kept in memory [Not configured]`. Before, it showed `<unreadable address> [FAILED]`,
-  which read as an error. ADR-022 D10 records it.
+  redis or rediss` for a value whose scheme was right. ADR-022 D10 records it.
+- An empty `REDIS_URL` stops the service when the settings load with `REDIS_URL is required, ascend-web-hunter needs
+  Redis`. Crawl jobs, downloads and the rate limit all need Redis, and the service never started with an empty value,
+  so no mode keeps sessions in memory. A `REDIS_URL` with a `%` in the host, such as
+  `redis://user%3Asecret%40redis.internal:6379/0`, with a port and no host, such as `redis://:123/abc%40redis:6379/0`,
+  or with a `%40` in the path or fragment, stops it too. Before, the banner showed the encoded user name and password,
+  and a redis-py connection error logged them decoded as `user:secret@redis.internal:6379`. Only the zone of a
+  bracketed IPv6 address, such as `[fe80::1%25eth0]`, may hold a `%`. A query key redis-py does not read, such as
+  `?foo=bar` or `?cache=1`, and a value redis-py cannot build a connection pool from, such as `?max_connections=-1`,
+  also stops it when the settings load. Before, they failed inside the rate limiter at import or at the first Redis
+  command. ADR-022 D10 records it.
 
 ## [0.0.15] - <release date>
 

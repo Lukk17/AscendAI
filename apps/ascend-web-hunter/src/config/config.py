@@ -964,8 +964,7 @@ class Settings(ServiceSettings):
     @field_validator("REDIS_URL")
     @classmethod
     def _validate_redis_url(cls, value: str) -> str:
-        if value:
-            require_readable_redis_url(value)
+        require_readable_redis_url(value)
         return value
 
     @field_validator("SESSION_DEFAULT_PROFILE")
