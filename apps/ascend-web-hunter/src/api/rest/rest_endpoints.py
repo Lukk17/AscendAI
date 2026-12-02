@@ -757,7 +757,8 @@ async def cancel_intervention(flow_id: str) -> Response:
     Nothing the window holds is saved. The flow ends with the outcome
     `cancelled`, which the session status shows as its `last_window`.
     Answers 204, or 404 with code `flow_not_found` when no open window has
-    this `flow_id`.
+    this `flow_id`, or 503 with code `storage_unavailable` when Redis fails
+    while closing a window of another container.
     """
     await novnc_flow_registry.cancel(flow_id)
 

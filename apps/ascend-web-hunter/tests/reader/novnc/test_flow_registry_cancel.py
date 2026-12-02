@@ -2,15 +2,18 @@
 
 import asyncio
 import json
+import logging
 import time
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import redis.asyncio as redis
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from src.api.exceptions import NoVNCFlowNotFoundError
 from src.config.config import settings
+from src.download.errors import StorageUnavailableError
 from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.novnc.flow_registry import (
     CANCELLED_OUTCOME,
@@ -399,3 +402,34 @@ async def test_an_unwritten_result_past_its_lifetime_reads_redis_again() -> None
     # then
     assert result is None
     assert _KEY not in registry._results_missing_from_redis
+
+
+@pytest.mark.parametrize("failing_call", ["set", "eval"])
+async def test_a_redis_failure_while_closing_another_copys_window_is_storage_unavailable_with_no_redis_text(
+    caplog: pytest.LogCaptureFixture, failing_call: str
+) -> None:
+    # given
+    fake = FakeRedis()
+    remote = _remote_flow()
+    await fake.set(f"novnc_flow:{_KEY}", json.dumps(remote.to_record()), px=60_000)
+    requester = _registry(fake)
+    lost = RedisConnectionError("lost the connection to redis://:hunter2@redis.internal:6379")
+
+    # when
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch.object(fake, failing_call, new=AsyncMock(side_effect=lost)),
+        pytest.raises(StorageUnavailableError) as raised,
+    ):
+        await requester.cancel(remote.flow_id)
+
+    # then
+    assert str(raised.value) == "The intervention window store could not be reached."
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+    assert await fake.get(f"novnc_flow:{_KEY}") is not None
+    assert await _registry(fake).last_result(_KEY) is None
+    assert "hunter2" not in caplog.text
+    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING] == [
+        f"NoVNCFlowRegistry: Redis close request failed for flow_id={remote.flow_id}: ConnectionError"
+    ]

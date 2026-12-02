@@ -1,10 +1,13 @@
 import json
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 from ascend_python_common.uri_guard import UnsafeUriError
 from fakeredis.aioredis import FakeRedis
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from src.config.config import settings
 from src.crawl.job_service import CrawlJobService
@@ -17,6 +20,7 @@ from src.crawl.keys import (
     seen_key,
 )
 from src.crawl.models import CrawlRequest, JobRecord
+from src.download.errors import StorageUnavailableError
 from src.reader.schema_extraction import canonical_schema
 from src.tenant import InvalidTenantError, resolve_tenant
 
@@ -422,3 +426,90 @@ async def test_a_seed_given_twice_is_queued_and_counted_once(
         "0\thttps://example.com/a",
         "0\thttps://example.com/b",
     ]
+
+
+_LOST = "lost the connection to redis://:hunter2@redis.internal:6379"
+
+
+def _lost(*_args: object, **_kwargs: object) -> Any:
+    raise RedisConnectionError(_LOST)
+
+
+async def _lost_scan(**_options: object) -> AsyncIterator[str]:
+    for key in _lost():
+        yield key
+
+
+async def _assert_storage_unavailable_with_no_redis_text(
+    operation: Callable[[], Awaitable[object]], caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG), pytest.raises(StorageUnavailableError) as raised:
+        await operation()
+    assert str(raised.value) == "The crawl job store could not be reached."
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+    assert "hunter2" not in caplog.text
+    assert [record.getMessage() for record in caplog.records if record.name == "src.crawl.job_service"] == [
+        "crawl jobs: the crawl job store failed: ConnectionError"
+    ]
+
+
+@pytest.mark.parametrize("failing_call", ["eval", "get", "scan_iter"])
+async def test_a_redis_failure_of_any_job_operation_is_storage_unavailable_with_no_redis_text(
+    service: CrawlJobService,
+    fake_redis: FakeRedis,
+    stub_guard: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failing_call: str,
+) -> None:
+    # given
+    submitted = await service.submit_job("acme", _request())
+    monkeypatch.setattr(
+        fake_redis, failing_call, _lost_scan if failing_call == "scan_iter" else AsyncMock(side_effect=_lost)
+    )
+    operations: dict[str, Callable[[], Awaitable[object]]] = {
+        "eval": lambda: service.submit_job("acme", _request()),
+        "get": lambda: service.get_job("acme", submitted.job_id),
+        "scan_iter": lambda: service.list_jobs("acme"),
+    }
+
+    # when / then
+    await _assert_storage_unavailable_with_no_redis_text(operations[failing_call], caplog)
+
+
+async def test_a_redis_failure_while_reading_a_listed_job_is_storage_unavailable_with_no_redis_text(
+    service: CrawlJobService,
+    fake_redis: FakeRedis,
+    stub_guard: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    await service.submit_job("acme", _request())
+    monkeypatch.setattr(fake_redis, "get", AsyncMock(side_effect=_lost))
+
+    # when / then
+    await _assert_storage_unavailable_with_no_redis_text(lambda: service.list_jobs("acme"), caplog)
+
+
+@pytest.mark.parametrize("failing_call", ["get", "eval"])
+async def test_a_redis_failure_while_cancelling_is_storage_unavailable_and_leaves_the_job_as_it_was(
+    service: CrawlJobService,
+    fake_redis: FakeRedis,
+    stub_guard: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failing_call: str,
+) -> None:
+    # given
+    submitted = await service.submit_job("acme", _request())
+    stored = await fake_redis.get(job_key("acme", submitted.job_id))
+
+    # when / then
+    with monkeypatch.context() as patched:
+        patched.setattr(fake_redis, failing_call, AsyncMock(side_effect=_lost))
+        await _assert_storage_unavailable_with_no_redis_text(
+            lambda: service.cancel_job("acme", submitted.job_id), caplog
+        )
+    assert await fake_redis.get(job_key("acme", submitted.job_id)) == stored

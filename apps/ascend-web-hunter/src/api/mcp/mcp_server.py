@@ -262,7 +262,9 @@ async def session_cancel_intervention(flow_id: str) -> dict[str, Any]:
 
     Nothing the window holds is saved, and the flow ends with the outcome
     'cancelled', which session_status shows as its `last_window`. Fails with
-    'flow_not_found' when no open window has this flow_id.
+    'flow_not_found' when no open window has this flow_id, and with
+    `storage_unavailable: ` when the window belongs to another container and
+    Redis could not be reached. Try again shortly.
     Args:
         flow_id: The flow_id of the window, as session_interventions lists it.
     """

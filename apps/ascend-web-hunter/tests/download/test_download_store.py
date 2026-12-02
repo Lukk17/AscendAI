@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -8,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 import redis.asyncio as redis
 from boto3.exceptions import S3UploadFailedError
+from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
 
 from src.config.config import settings
@@ -33,6 +35,7 @@ from tests.download.conftest import BrokenRedis, FakeClock, MemoryObjectStore
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from contextlib import AbstractAsyncContextManager
 
 _START = datetime(2026, 11, 11, 9, 0, 0, tzinfo=UTC)
 _BUCKET = settings.DOWNLOAD_S3_BUCKET
@@ -1409,3 +1412,49 @@ async def test_a_failed_keep_whose_copy_cannot_be_removed_keeps_its_bytes_counte
         await store.keep("acme", file_id, None)
     assert await store.client.hgetall(kept_sizes_key("acme")) == {file_id: "10"}
     assert f"the unfinished keep of {file_id} for tenant acme was not fully removed" in caplog.text
+
+
+_LOST = "lost the connection to redis://:hunter2@redis.internal:6379"
+
+
+@pytest.mark.parametrize(
+    ("what", "failing_call"),
+    [("download index", "zadd"), ("download file lock", "set"), ("object store", "upload_file")],
+)
+async def test_a_store_failure_is_storage_unavailable_with_no_cause_no_context_and_a_type_name_log_line(
+    store: DownloadStore,
+    objects: MemoryObjectStore,
+    body: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    what: str,
+    failing_call: str,
+) -> None:
+    # given
+    if failing_call == "upload_file":
+        objects.failing.add(failing_call)
+    else:
+        monkeypatch.setattr(store.client, failing_call, AsyncMock(side_effect=RedisConnectionError(_LOST)))
+    calls: dict[str, Callable[[], Awaitable[object]]] = {
+        "download index": lambda: store.store_new("acme", body, _meta(_id("a"), _START)),
+        "download file lock": lambda: _hold(store.file_lock("acme", _id("a"))),
+        "object store": lambda: store.store_new("acme", body, _meta(_id("a"), _START)),
+    }
+
+    # when
+    with caplog.at_level(logging.DEBUG), pytest.raises(StorageUnavailableError) as raised:
+        await calls[what]()
+
+    # then
+    assert str(raised.value) == f"The {what} could not be reached."
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+    assert "hunter2" not in caplog.text
+    assert [message for message in caplog.messages if message.startswith("download store: the ")][
+        -1
+    ].startswith(f"download store: the {what} failed: ")
+
+
+async def _hold(lock: "AbstractAsyncContextManager[object]") -> None:
+    async with lock:
+        pass

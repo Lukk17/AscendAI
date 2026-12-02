@@ -11,7 +11,9 @@ script that replaces it only while it still holds the bytes the taker read.
 
 A Redis error never fails the caller: the flow is kept in the process
 only, which is the behaviour of a single container, so a join then works
-only inside the same container until Redis answers again.
+only inside the same container until Redis answers again. The one
+exception is closing a flow of another container, which needs Redis and
+raises ``StorageUnavailableError`` when a Redis call fails.
 
 A flow is closed by its flow_id on any container. The owner cancels its
 monitor at once. Another container deletes the record and writes
@@ -35,6 +37,7 @@ from ascend_python_common.request_context import get_correlation_id
 
 from src.api.exceptions import NoVNCFlowBusyException, NoVNCFlowNotFoundError
 from src.config.config import settings
+from src.download.errors import StorageUnavailableError
 from src.observability.metrics import NOVNC_ACTIVE_FLOWS, NOVNC_FLOWS_RECLAIMED_TOTAL
 from src.observability.safe_address import address_without_query
 from src.reader.cloudflare.cookie_manager import CookieManager, cookie_manager
@@ -54,6 +57,8 @@ NOVNC_FLOW_CANCEL_KEY_PREFIX = "novnc_flow_cancel:"
 NOVNC_WINDOW_RESULT_KEY_PREFIX = "novnc_window_result:"
 
 CANCELLED_OUTCOME = "cancelled"
+
+INTERVENTION_WINDOW_STORE = "intervention window store"
 
 _FLOW_ID_HEX_LENGTH = 12
 
@@ -554,6 +559,7 @@ class NoVNCFlowRegistry:
 
         Raises:
             NoVNCFlowNotFoundError: when no open window carries *flow_id*.
+            StorageUnavailableError: when Redis fails while closing a flow of another container.
         """
         local = self._local.get(flow_id)
         if local is not None:
@@ -580,9 +586,25 @@ class NoVNCFlowRegistry:
         )
 
     async def _cancel_remote(self, flow: NoVNCFlow) -> None:
+        """Ask the owner of *flow* to close it and drop its record.
+
+        Raises:
+            StorageUnavailableError: when a Redis call fails, logging only the failure type.
+        """
         client = self._client()
-        await client.set(f"{NOVNC_FLOW_CANCEL_KEY_PREFIX}{flow.flow_id}", "1", px=_remaining_record_ms(flow))
-        await client.eval(_RELEASE_SCRIPT, 1, _redis_key(flow.key), flow.flow_id)
+        failure_type: str | None = None
+        try:
+            await client.set(
+                f"{NOVNC_FLOW_CANCEL_KEY_PREFIX}{flow.flow_id}", "1", px=_remaining_record_ms(flow)
+            )
+            await client.eval(_RELEASE_SCRIPT, 1, _redis_key(flow.key), flow.flow_id)
+        except Exception as exc:
+            failure_type = type(exc).__name__
+        if failure_type is not None:
+            logger.warning(
+                "NoVNCFlowRegistry: Redis close request failed for flow_id=%s: %s", flow.flow_id, failure_type
+            )
+            raise StorageUnavailableError(INTERVENTION_WINDOW_STORE)
         await self._record_result(flow, CANCELLED_OUTCOME)
         logger.info(
             "NoVNCFlowRegistry: asked the owner to close flow_id=%s slot=%s key=%s",

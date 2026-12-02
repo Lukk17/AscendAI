@@ -27,7 +27,14 @@ READ_CACHE_PURGE_CHANNEL = "read_cache_purge"
 
 _MESSAGE_WAIT_SECONDS = 1.0
 
-ClientFactory = Callable[[], Any | None]
+
+class PurgeClient(Protocol):
+    """The one call the subscriber needs from a Redis client: a new pub/sub connection."""
+
+    def pubsub(self) -> Any: ...
+
+
+ClientFactory = Callable[[], PurgeClient]
 
 
 class PurgeReader(Protocol):
@@ -96,12 +103,8 @@ async def run_subscriber(
     """Drop purged domains until *stop* is set, surviving reconnects."""
     first_connection = True
     while not stop.is_set():
-        client = get_client()
-        if client is None:
-            await _wait_reconnect(stop)
-            continue
         try:
-            pubsub = client.pubsub()
+            pubsub = get_client().pubsub()
         except Exception:
             logger.warning("read_cache_purge: subscribe failed, retrying")
             await _wait_reconnect(stop)

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-11-11. Amended 2026-11-16 by the owner decisions 93, 94.1, 94.2, 97, 98 and 99 (D2, D5, D6, D8, D9, D13). Amended 2026-11-17 by the owner decisions 104, 106 and 107.1 and the review fixes of that day (D2, D5, D7, D8, D9).
+Accepted, 2026-11-11. Amended 2026-11-16 by the owner decisions 93, 94.1, 94.2, 97, 98 and 99 (D2, D5, D6, D8, D9, D13). Amended 2026-11-17 by the owner decisions 104, 106 and 107.1 and the review fixes of that day (D2, D5, D7, D8, D9). Amended 2026-12-02 by the thirtieth amendment of ADR-022 (D13).
 
 ## Context
 
@@ -77,7 +77,7 @@ Every get, list, create and keep answers a freshly signed link for `GET` on `con
 
 ### D13, expected and unexpected refusals
 
-`download_failed` and `download_timeout` are expected upstream codes, logged as one WARNING line without a traceback. Owner decision 93 of 2026-11-16: `too_many_downloads` is expected too, because it reports load the caller can wait out. `scanner_unavailable` and `storage_unavailable` stay unexpected and are logged at ERROR with the traceback, because they report a broken dependency.
+`download_failed` and `download_timeout` are expected upstream codes, logged as one WARNING line without a traceback. Owner decision 93 of 2026-11-16: `too_many_downloads` is expected too, because it reports load the caller can wait out. `scanner_unavailable` and `storage_unavailable` stay unexpected and are logged at ERROR with the traceback, because they report a broken dependency. Since 2026-12-02 (ADR-022, thirtieth amendment) the `StorageUnavailableError` of the download store and of the budget counter carries neither a cause nor a context, so that traceback ends in the service and never holds the text of the Redis or object store error, which can carry the password or user name of `REDIS_URL`. The warning line logged before it names the failure type only.
 
 ### D17, one release for three changes
 

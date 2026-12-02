@@ -476,6 +476,11 @@ after the last of them. The later three add their own lines.
   text of such a failure without its queries. The read cache purge logs no traceback when its connection is lost. The
   `storage_unavailable` refusal of a session import or clear carries neither a cause nor a context. ADR-022 D10 records
   it.
+- A Redis failure on a crawl job route or tool, or while closing the NoVNC window of another container, answers 503
+  `storage_unavailable` on REST and `storage_unavailable: ` on MCP. Before, it answered 500 `internal` and the log held
+  a traceback with the Redis error text, which can carry the password of `REDIS_URL`. The `storage_unavailable` refusal
+  of the download budget counter and the download store carries neither a cause nor a context either, and logs one
+  warning that names the failure type only. ADR-022 D10 and ADR-019 record it.
 - A stored session text that is a JSON value other than an object, or nests too deep for the parser, reads as no
   session with one warning that names the type, instead of failing the read.
 - A solved CAPTCHA compares the origins its replay left out in the form the browser writes them, so an origin

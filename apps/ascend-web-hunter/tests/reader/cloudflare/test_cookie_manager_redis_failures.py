@@ -4,7 +4,7 @@ serves only what Redis holds. A slide never re-dates an expired auth entry."""
 import json
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -16,7 +16,7 @@ import pytest
 from src.api.exceptions import SessionStoreUnavailableError
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, CookieManager
+from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, CookieManager, _Read, _RedisFailedError
 
 _URL = "https://app.example.com/dashboard"
 _SITE = "example.com"
@@ -322,3 +322,35 @@ async def test_a_save_replaces_a_redis_record_that_is_no_json_object() -> None:
     raw = direct.get(_REDIS_KEY)
     assert isinstance(raw, str)
     assert json.loads(raw)["auth"]["storage_state"] == _state("l2")
+
+
+@pytest.mark.parametrize(
+    ("failing_call", "operation"),
+    [
+        ("get", "read_for_update"),
+        ("eval", "write_unchanged"),
+        ("eval", "replace_unchanged"),
+        ("set", "save_record"),
+    ],
+)
+async def test_a_failed_redis_call_names_only_its_type_and_carries_no_cause_or_context(
+    failing_call: str, operation: str
+) -> None:
+    # given
+    manager, _ = _with_redis()
+    read = _Read({}, "{}")
+    calls: dict[str, Callable[[], Awaitable[object]]] = {
+        "read_for_update": lambda: manager._read_for_update(_SITE, _PROFILE),
+        "write_unchanged": lambda: manager._write_unchanged(_SITE, _PROFILE, read, {}),
+        "replace_unchanged": lambda: manager._replace_unchanged(_SITE, _PROFILE, read, {}),
+        "save_record": lambda: manager._save_record(_SITE, _PROFILE, {}),
+    }
+
+    # when
+    with _redis_fails(manager, failing_call), pytest.raises(_RedisFailedError) as raised:
+        await calls[operation]()
+
+    # then
+    assert str(raised.value) == "ConnectionError"
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None

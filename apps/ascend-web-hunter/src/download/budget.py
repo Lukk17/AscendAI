@@ -73,6 +73,12 @@ class Allowance:
         return refusal(self.budget_bytes, self.used_bytes, self.retry_after_seconds)
 
 
+def _counter_unavailable(failure_type: str) -> StorageUnavailableError:
+    logger.warning("download budget: the %s failed: %s", BUDGET_COUNTER, failure_type)
+
+    return StorageUnavailableError(BUDGET_COUNTER)
+
+
 def month_of(moment: datetime) -> Month:
     """The calendar month of *moment* in ``DOWNLOAD_BUDGET_TIME_ZONE``."""
     local = moment.astimezone(ZoneInfo(settings.DOWNLOAD_BUDGET_TIME_ZONE))
@@ -122,12 +128,15 @@ class DownloadBudget:
         """Count a newly stored file against this month's budgets of the tenant and of all tenants."""
         month = month_of(self._clock())
         keys = (budget_key(tenant_id, month.label), total_budget_key(month.label))
+        failure_type: str | None = None
         try:
             await self._store.client.eval(
                 _RECORD_SCRIPT, len(keys), *keys, size_bytes, self._expires_at(month)
             )
         except (RedisError, OSError) as failure:
-            raise StorageUnavailableError(BUDGET_COUNTER) from failure
+            failure_type = type(failure).__name__
+        if failure_type is not None:
+            raise _counter_unavailable(failure_type)
 
     async def _every_record(self) -> AsyncIterator[DownloadMeta]:
         for tenant_id in await self._store.tenants():
@@ -135,10 +144,14 @@ class DownloadBudget:
                 yield meta
 
     async def _used(self, key: str, month: Month, records: AsyncIterator[DownloadMeta]) -> int:
+        failure_type: str | None = None
+        stored: bytes | str | None = None
         try:
             stored = await self._store.client.get(key)
         except (RedisError, OSError) as failure:
-            raise StorageUnavailableError(BUDGET_COUNTER) from failure
+            failure_type = type(failure).__name__
+        if failure_type is not None:
+            raise _counter_unavailable(failure_type)
         if stored is not None:
             return int(stored)
         rebuilt = 0
@@ -151,11 +164,14 @@ class DownloadBudget:
             key,
             rebuilt,
         )
+        current: bytes | str | None = None
         try:
             await self._store.client.set(key, rebuilt, nx=True, exat=self._expires_at(month))
             current = await self._store.client.get(key)
         except (RedisError, OSError) as failure:
-            raise StorageUnavailableError(BUDGET_COUNTER) from failure
+            failure_type = type(failure).__name__
+        if failure_type is not None:
+            raise _counter_unavailable(failure_type)
 
         return int(current or rebuilt)
 

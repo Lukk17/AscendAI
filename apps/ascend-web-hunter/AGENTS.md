@@ -106,7 +106,9 @@ docker build -t ascend-web-hunter:latest .
   with code `novnc_busy`, extension members `holder_url` and `holder_profile`, and a `Retry-After` header.
   Closing an intervention window whose `flow_id` is unknown or already finished answers `404` with code
   `flow_not_found`. A session import that Redis did not store, and a session clear that Redis did not delete,
-  answer `503` with code `storage_unavailable`. Unexpected failures answer `500` with code `internal` and a fixed
+  answer `503` with code `storage_unavailable`, and so does a crawl job route, or the close of an intervention
+  window another container owns, whose Redis call failed. Such an error carries no Redis error text, in the
+  answer, a log line or a traceback. Unexpected failures answer `500` with code `internal` and a fixed
   detail. MCP refusals are tool errors whose text starts with `<code>: ` (`validation: `, `unsafe_uri: `,
   `flow_not_found: `, `invalid_profile: `, `storage_unavailable: `, `internal: `). The MCP status objects
   (`human_intervention_required`, `novnc_busy`, `session_expired`) are successful tool results, not errors, and

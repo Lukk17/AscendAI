@@ -2,10 +2,11 @@ import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import redis.asyncio as redis
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from src.config.config import settings
 from src.download.budget import DownloadBudget, budget_key, month_of, total_budget_key
@@ -13,6 +14,9 @@ from src.download.download_store import DownloadStore
 from src.download.errors import DownloadBudgetExceededError, StorageUnavailableError
 from src.download.models import DownloadMeta, ScanRecord
 from tests.download.conftest import BrokenRedis, FakeClock, MemoryObjectStore
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 _NOW = datetime(2026, 11, 11, 9, 0, 0, tzinfo=UTC)
 _BUDGET = 1000
@@ -271,3 +275,39 @@ async def test_a_missing_total_counter_is_rebuilt_from_this_months_records_of_ev
 
     # then
     assert await store.client.get(total_budget_key("2026-11")) == "500"
+
+
+_LOST = "lost the connection to redis://:hunter2@redis.internal:6379"
+
+
+@pytest.mark.parametrize(
+    ("failing_call", "operation"),
+    [("get", "allowance"), ("set", "allowance"), ("eval", "record")],
+)
+async def test_a_redis_failure_of_the_budget_counter_is_storage_unavailable_with_no_redis_text(
+    budget: DownloadBudget,
+    store: DownloadStore,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failing_call: str,
+    operation: str,
+) -> None:
+    # given
+    async def lose(*_args: object, **_kwargs: object) -> None:
+        raise RedisConnectionError(_LOST)
+
+    monkeypatch.setattr(store.client, failing_call, lose)
+    calls: dict[str, Callable[[], Awaitable[object]]] = {
+        "allowance": lambda: budget.allowance("acme"),
+        "record": lambda: budget.record("acme", 1),
+    }
+
+    # when
+    with caplog.at_level(logging.DEBUG), pytest.raises(StorageUnavailableError) as raised:
+        await calls[operation]()
+
+    # then
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None
+    assert "hunter2" not in caplog.text
+    assert "download budget: the download budget counter failed: ConnectionError" in caplog.messages

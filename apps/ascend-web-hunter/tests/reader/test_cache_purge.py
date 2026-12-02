@@ -188,27 +188,6 @@ async def test_subscribe_failure_warns_and_retries(
 
 
 @pytest.mark.asyncio
-async def test_missing_client_waits_for_reconnect(stop: asyncio.Event) -> None:
-    # given
-    reader = seeded_reader({})
-    calls = {"count": 0}
-
-    def missing() -> None:
-        calls["count"] += 1
-        return
-
-    # when
-    with patch("src.reader.cache_purge.settings.READ_CACHE_PURGE_RECONNECT_SECONDS", 0.01):
-        task = asyncio.create_task(run_subscriber(reader, missing, stop))
-        await asyncio.sleep(0.05)
-        stop.set()
-        await task
-
-    # then
-    assert calls["count"] >= 1
-
-
-@pytest.mark.asyncio
 async def test_publish_error_warns_and_is_false(
     stop: asyncio.Event, caplog: pytest.LogCaptureFixture
 ) -> None:

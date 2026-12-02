@@ -1331,10 +1331,14 @@ class CookieManager:
         Raises:
             _RedisFailedError: when the Redis call fails.
         """
+        failure_type: str | None = None
+        raw: str | bytes | None = None
         try:
             raw = await self.redis_client.get(self._redis_key(domain, profile))
         except Exception as e:
-            raise _RedisFailedError(type(e).__name__) from e
+            failure_type = type(e).__name__
+        if failure_type is not None:
+            raise _RedisFailedError(failure_type)
         if not raw:
             return _Read(None)
         try:
@@ -1365,6 +1369,8 @@ class CookieManager:
             _RedisFailedError: when the Redis call fails.
         """
         serialized = json.dumps(record, allow_nan=False)
+        failure_type: str | None = None
+        written: object = None
         try:
             written = await self.redis_client.eval(
                 _SAVE_UNCHANGED_SCRIPT,
@@ -1375,7 +1381,9 @@ class CookieManager:
                 settings.SESSION_AUTH_TTL_SECONDS,
             )
         except Exception as e:
-            raise _RedisFailedError(type(e).__name__) from e
+            failure_type = type(e).__name__
+        if failure_type is not None:
+            raise _RedisFailedError(failure_type)
         if not written:
             return None
         REDIS_OPS_TOTAL.labels(op="set", result="success").inc()
@@ -1672,12 +1680,16 @@ class CookieManager:
             _RedisFailedError: when the Redis call fails.
         """
         serialized = json.dumps(record, allow_nan=False)
+        failure_type: str | None = None
+        replaced: object = None
         try:
             replaced = await self.redis_client.eval(
                 _REPLACE_UNCHANGED_SCRIPT, 1, self._redis_key(domain, profile), read.raw, serialized
             )
         except Exception as e:
-            raise _RedisFailedError(type(e).__name__) from e
+            failure_type = type(e).__name__
+        if failure_type is not None:
+            raise _RedisFailedError(failure_type)
         if not replaced:
             return False
         REDIS_OPS_TOTAL.labels(op="set", result="success").inc()
@@ -1755,6 +1767,7 @@ class CookieManager:
 
             return
         serialized = json.dumps(record, allow_nan=False)
+        failure_type: str | None = None
         try:
             await self.redis_client.set(
                 self._redis_key(domain, profile),
@@ -1762,7 +1775,9 @@ class CookieManager:
                 ex=settings.SESSION_AUTH_TTL_SECONDS,
             )
         except Exception as e:
-            raise _RedisFailedError(type(e).__name__) from e
+            failure_type = type(e).__name__
+        if failure_type is not None:
+            raise _RedisFailedError(failure_type)
         REDIS_OPS_TOTAL.labels(op="set", result="success").inc()
         logger.info("[CookieManager] Saved session to Redis for %s", domain)
 

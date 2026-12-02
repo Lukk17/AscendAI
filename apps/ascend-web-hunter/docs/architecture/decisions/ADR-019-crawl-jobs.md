@@ -21,6 +21,19 @@ failure while seeding from sitemaps is logged and ends the seeding. The
 per-domain delay `CRAWL_DEFAULT_DELAY_SECONDS` (1 second by default) and the per-domain cap
 stay in force for every job.
 
+## Amendment, 2026-12-02 (ADR-022, thirtieth amendment): a Redis failure answers 503
+
+A Redis call of a crawl job route or tool that fails, the submission, the
+status read, the listing or the cancel, answers 503 `storage_unavailable` with
+the detail `The crawl job store could not be reached.` on REST, and the tool
+error `storage_unavailable: ` with the same detail on MCP. One warning line
+names the failure type only. The error carries neither a cause nor a context,
+so no log line, answer or traceback holds the Redis error text, which can carry
+the password or user name of `REDIS_URL`. Before, such a failure answered 500
+`internal` and was logged with a traceback that held that text. A submission
+or a cancel whose answer was lost this way may still have run in Redis, so a
+caller lists or reads its jobs before it tries again.
+
 ## Context
 
 The service reads one URL per request through its tier ladder, with the SSRF

@@ -26,7 +26,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager, context
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NoReturn
 from urllib.parse import quote
 
 import redis.asyncio as redis
@@ -232,11 +232,24 @@ async def _release(lock: Lock) -> None:
 
 @contextmanager
 def _guarded(what: str) -> Iterator[None]:
+    failure_type: str | None = None
     try:
         yield
     except (ClientError, BotoCoreError, Boto3Error, RedisError, OSError) as failure:
-        logger.warning("download store: the %s failed: %s", what, type(failure).__name__)
-        raise StorageUnavailableError(what) from failure
+        failure_type = type(failure).__name__
+    if failure_type is None:
+        return
+    logger.warning("download store: the %s failed: %s", what, failure_type)
+    _raise_unchained(StorageUnavailableError(what))
+
+
+def _raise_unchained(error: StorageUnavailableError) -> NoReturn:
+    """Raise *error* with no cause and no context, even from the exit of a ``with`` block."""
+    try:
+        raise error
+    except StorageUnavailableError:
+        error.__context__ = None
+        raise
 
 
 class DownloadStore:

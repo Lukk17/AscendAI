@@ -107,6 +107,12 @@ always reads the Redis client of the cookie manager and has no branch for a miss
 failure in the tier memory, the NoVNC flow registry, the read cache purge, the crawl worker and the shutdown of the
 crawl Redis client names the exception type and never its text, and the import and the clear of a session raise
 `SessionStoreUnavailableError` after their `except` block, so it carries neither a cause nor a context.
+Amended a thirtieth time on 2026-12-02 after the follow-ups of commit `92f0ffc`: in D10 the download budget counter and
+the download store raise `StorageUnavailableError` with neither a cause nor a context and log only the exception type,
+the internal error of a failed cookie manager Redis call carries neither a cause nor a context either, a Redis failure
+on the crawl job routes and tools and while closing the NoVNC window of another container answers 503
+`storage_unavailable` on REST and `storage_unavailable: ` on MCP instead of 500 `internal` with a traceback that held the
+Redis error text, and the read cache purge takes a client factory that always returns a client.
 
 ## Context
 
@@ -590,7 +596,15 @@ neither a cause nor a context. `raise ... from None` had hidden the cause but ke
 Unicode normalization check of `urlsplit` refuses, or whose port is out of range or no number, the context text holds the
 whole password. Since the twenty-ninth amendment `import_login` and `clear_session` do the same with
 `SessionStoreUnavailableError`, so a 503 `storage_unavailable` of an import or a clear carries neither the Redis error
-nor the internal error that named its type. Pydantic keeps the error the validator raised in the `ctx` of `errors()`, so
+nor the internal error that named its type. Since the thirtieth amendment every other refusal built from a Redis
+failure does the same: the download budget counter, the download store, the crawl job store and the close of a NoVNC
+window of another container raise `StorageUnavailableError` with neither a cause nor a context and log one warning that
+names the exception type only, and the internal `_RedisFailedError` of the cookie manager is raised after its `except`
+block too. The download store notes the failure inside a context manager, whose exit runs while Python still handles the
+caught error, so it clears the context of its error before the error leaves. The crawl job routes and tools and the
+close of a window of another container had no catch, so a Redis failure there answered 500 `internal` and the shared
+library or `_raise_mapped_error` logged a traceback that held the Redis error text.
+Pydantic keeps the error the validator raised in the `ctx` of `errors()`, so
 nothing more is reachable there. Pydantic keeps the raw value as `input` of `errors()`, and every place the service
 turns a refusal into text, the text of the `ValidationError` under `hide_input_in_errors` and the startup check with
 `include_input=False`, leaves it out. Since the
@@ -1034,6 +1048,9 @@ all seven checks of that time to the library guard, and its tests for status and
 - While Redis fails, `POST /api/v2/web/session/import` and `POST /api/v2/web/session/clear` answer 503 `storage_unavailable`
   and the MCP tool `session_clear` fails with `storage_unavailable: `, and a NoVNC window with a new login polls on
   until its save succeeds or the window times out.
+- While Redis fails, every crawl job route and tool, and the close of a NoVNC window that another container owns, answers
+  503 `storage_unavailable` on REST and `storage_unavailable: ` on MCP. A close whose request reached Redis before a later
+  call failed still closes the window at the owner's next poll, although it answered 503.
 - A `REDIS_URL` that is set but is no Redis URL, or whose scheme is not `redis` or `rediss`, stops the service at
   startup. A Redis reached through a Unix socket (`unix://`) is not supported. A `REDIS_URL` that does not start with
   the lowercase `redis://` or `rediss://`, or whose password holds an unencoded `/` or another reserved character that
