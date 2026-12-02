@@ -413,6 +413,22 @@ after the last of them. The later three add their own lines.
   stored session. ADR-022 D10 records it.
 - `SESSION_AUTH_TTL_SECONDS` below 1 is refused at startup. Before, 0 was accepted and every save to Redis then
   failed. ADR-022 D10 records it.
+- A new login in a NoVNC window compares what it holds on other sites with what the replay of the old login gave it
+  item by item: it saves no cookie of another site, localStorage item, IndexedDB database or IndexedDB record that is
+  unchanged, and keeps only what changed. Before, it compared whole origins, so a session cookie of the old account's
+  login provider, an unchanged token next to one changed key, and an origin whose IndexedDB the window could not read
+  were saved into the new login. ADR-022 D10 records it.
+- Every save of a stored session, and the slide of its lifetime, is a compare and set in Redis and in memory. A save
+  that is not a new login and finds the record changed on all 3 attempts merges only its WAF clearance, or writes
+  nothing. Before, a save that carried nothing over wrote the record it read first, so a browser tier storing its WAF
+  clearance while a new NoVNC login landed could write the old login back. ADR-022 D10 records it.
+- A solved CAPTCHA keeps no origin the replay left out after the human changed account in the window, judged by the
+  own-site login entries of the stored login and their values. ADR-022 D10 records it.
+- The digest of a stored auth state is computed only for a NoVNC window, its saves and a restore that needs it, off
+  the event loop. Before, every replay of every tier and every save computed it on the event loop. ADR-022 D10
+  records it.
+- A record of what a NoVNC window replayed shows no cookie or storage value in its text form, and an IndexedDB
+  database with an empty name no longer counts as login storage. ADR-022 D10 records it.
 
 ## [0.0.15] - <release date>
 

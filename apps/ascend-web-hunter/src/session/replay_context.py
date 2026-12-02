@@ -20,8 +20,11 @@ IndexedDB only the first SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS, whole, those hol
 or a localStorage key of login state first, see `replay_origins`. Everything above works on that replayed
 state. Leaving an origin out changes no stored state. The save of a NoVNC window that does not replace the
 login, such as a solved CAPTCHA, keeps at most SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS of the origins its
-replay left out while the stored login is still the one it replayed, and a save of a new login keeps none
-of them and no origin of another site the window holds as it was replayed, see `WindowReplay`.
+replay left out while the stored login is still the one it replayed and the window still holds each
+own-site login entry of it unchanged. A save of a new login keeps none of them and no cookie of another
+site, localStorage item, IndexedDB database or IndexedDB record the window holds as it was replayed, see
+`WindowReplay`. The digest of a replayed state is computed off the event loop, and only for a state that
+holds IndexedDB or once a restore failed.
 """
 
 import asyncio
@@ -331,9 +334,13 @@ async def restore_replay[ResultT](
     """
     record = _record_of(url, profile, family)
     storage_state = replayed_storage_state(storage_state, url, profile)
-    digest = storage_state_digest(storage_state)
-    remembered = failed_restores.holds(record, digest) if _origins_with_indexed_db(storage_state) else None
-    if remembered is not None:
+    digest = (
+        await asyncio.to_thread(storage_state_digest, storage_state)
+        if _origins_with_indexed_db(storage_state)
+        else None
+    )
+    remembered = failed_restores.holds(record, digest) if digest is not None else None
+    if digest is not None and remembered is not None:
         return await _restored_as_remembered(restore, storage_state, record, digest, remembered, discard)
     try:
         return await _restored(restore, storage_state, discard)
@@ -341,6 +348,8 @@ async def restore_replay[ResultT](
         if not _is_indexed_db_failure(error):
             raise
         failure = error
+    if digest is None:
+        digest = await asyncio.to_thread(storage_state_digest, storage_state)
     failed_restores.remember(record, digest)
     origins = _origins_with_indexed_db(storage_state)
     on_the_data: set[object] = set()

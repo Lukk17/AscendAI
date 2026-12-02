@@ -44,8 +44,7 @@ from src.reader.cloudflare.cookie_manager import (
     WindowReplay,
     belongs_to_site,
     cookie_manager,
-    is_login_state_name,
-    site_storage_entries,
+    site_login_entries,
     window_replay_of,
 )
 from src.reader.fingerprint import get_default_fingerprint
@@ -348,23 +347,6 @@ class _FlowProgress:
     refused_navigations: list[str] = field(default_factory=list)
     pending_reads: dict[str, asyncio.Future[Any]] = field(default_factory=dict)
     window_replay: WindowReplay = field(default_factory=WindowReplay)
-
-
-def _site_cookie_entries(storage_state: dict[str, Any], site: str) -> set[SiteEntry]:
-    entries: set[SiteEntry] = set()
-    for cookie in storage_state.get("cookies", []):
-        name = str(cookie.get("name", ""))
-        domain = str(cookie.get("domain", "")).lstrip(".").lower()
-        if is_login_state_name(name) and belongs_to_site(domain, site):
-            entries.add(("cookie", f"{domain}{cookie.get('path', '/')}", name, str(cookie.get("value", ""))))
-
-    return entries
-
-
-def _site_login_entries(storage_state: dict[str, Any], site: str) -> frozenset[SiteEntry]:
-    """The cookies, localStorage entries and IndexedDB records the site set on its own
-    registrable domain, minus WAF clearance and known analytics or consent entries."""
-    return frozenset(_site_cookie_entries(storage_state, site) | site_storage_entries(storage_state, site))
 
 
 def _on_site_storage(storage_state: dict[str, Any], site: str) -> dict[str, list[dict[str, Any]]]:
@@ -704,7 +686,7 @@ async def _poll_login(
 
     A login has resolved once a login wall was seen on the target's site, the
     window is on a page of that site that is not a login wall, and the site's
-    own login state (see `_site_login_entries`) gained or changed an entry since
+    own login state (see `site_login_entries`) gained or changed an entry since
     that wall. Only then is the whole storage state read and saved, replacing any stored login. A
     whole read that fell back to no IndexedDB and holds no new login entry is saved without replacing
     the stored login, and the window polls on. After the first wall a login address still counts as a
@@ -716,7 +698,7 @@ async def _poll_login(
     page_content = await bounded_page_content(page)
     verdict = await _assess_page(page_content, responses, storage_state, flow, progress)
     on_site = belongs_to_site(current_url, progress.site)
-    entries = await asyncio.to_thread(_site_login_entries, storage_state, progress.site)
+    entries = await asyncio.to_thread(site_login_entries, storage_state, progress.site)
     address = address_without_query(current_url)
     at_login_address = _is_login_address(flow.url, current_url, page_content)
     counts_as_login_address = at_login_address and (
@@ -781,7 +763,7 @@ async def _gains_login_entry(
     storage_state: dict[str, Any], site: str, wall_entries: frozenset[SiteEntry]
 ) -> bool:
     """True when *storage_state* holds a login entry of *site* that *wall_entries* did not hold."""
-    entries = await asyncio.to_thread(_site_login_entries, storage_state, site)
+    entries = await asyncio.to_thread(site_login_entries, storage_state, site)
 
     return not entries <= wall_entries
 
@@ -989,7 +971,9 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
         "service_workers": "block",
         "accept_downloads": False,
     }
-    replay = await cookie_manager.get_replay(flow.url, flow.profile, family=BrowserFamily.CHROMIUM)
+    replay = await cookie_manager.get_replay(
+        flow.url, flow.profile, family=BrowserFamily.CHROMIUM, with_auth_digest=True
+    )
     if replay.user_agent:
         context_kwargs["user_agent"] = replay.user_agent
     opened.progress = progress = _FlowProgress(
@@ -1008,7 +992,7 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
         family=BrowserFamily.CHROMIUM,
         **context_kwargs,
     )
-    progress.window_replay = window_replay_of(replay, progress.site, restored[-1])
+    progress.window_replay = await asyncio.to_thread(window_replay_of, replay, progress.site, restored[-1])
     progress.refused_navigations = await install_browser_guard(
         context, shared_url_validator, family=BrowserFamily.CHROMIUM
     )

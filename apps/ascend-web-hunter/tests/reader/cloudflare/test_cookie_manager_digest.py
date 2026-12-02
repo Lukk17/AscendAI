@@ -1,0 +1,180 @@
+"""The digest of a stored auth state is computed only where a NoVNC window or its save needs it, off the event
+loop."""
+
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+from playwright.async_api import Error as PlaywrightError
+
+from src.reader.browser_guard import BrowserFamily
+from src.reader.cloudflare import cookie_manager as cookie_manager_module
+from src.reader.cloudflare.cookie_manager import (
+    PRODUCED_BY_NOVNC,
+    CookieManager,
+    WindowReplay,
+    storage_state_digest,
+)
+from src.session.replay_context import failed_restores, restore_replay
+
+_URL = "https://app.example.com/dashboard"
+_COOKIE = {"name": "session", "value": "s", "domain": "app.example.com", "path": "/"}
+_LOGIN = {"cookies": [_COOKIE], "origins": [{"origin": "https://app.example.com", "localStorage": []}]}
+
+
+def _fresh() -> CookieManager:
+    CookieManager._instance = None
+    manager = CookieManager()
+    manager._memory_store = {}
+    manager.redis_client = None
+
+    return manager
+
+
+@contextmanager
+def _digest_threads(target: str) -> Iterator[list[int]]:
+    threads: list[int] = []
+    real: Callable[..., str] = storage_state_digest
+
+    def recording(storage_state: Any) -> str:
+        threads.append(threading.get_ident())
+
+        return real(storage_state)
+
+    with patch(target, side_effect=recording):
+        yield threads
+
+
+async def _stored_login(manager: CookieManager) -> None:
+    await manager.save_storage_state(_URL, _LOGIN, "ua", None, PRODUCED_BY_NOVNC, replaces_login=True)
+
+
+async def test_a_replay_for_a_tier_computes_no_digest() -> None:
+    # given
+    manager = _fresh()
+    await _stored_login(manager)
+
+    # when
+    with _digest_threads("src.reader.cloudflare.cookie_manager.storage_state_digest") as threads:
+        replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert threads == []
+    assert replay.auth_digest is None
+
+
+async def test_a_replay_for_a_window_computes_the_digest_of_the_stored_auth_off_the_event_loop() -> None:
+    # given
+    manager = _fresh()
+    await _stored_login(manager)
+
+    # when
+    with _digest_threads("src.reader.cloudflare.cookie_manager.storage_state_digest") as threads:
+        replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM, with_auth_digest=True)
+
+    # then
+    assert replay.auth_digest == storage_state_digest(_LOGIN)
+    assert threads
+    assert threading.get_ident() not in threads
+
+
+async def test_a_save_without_a_window_replay_computes_no_digest() -> None:
+    # given
+    manager = _fresh()
+
+    # when
+    with _digest_threads("src.reader.cloudflare.cookie_manager.storage_state_digest") as threads:
+        handed_back = await manager.save_storage_state(_URL, _LOGIN, "ua", None, PRODUCED_BY_NOVNC)
+
+    # then
+    assert threads == []
+    assert handed_back == WindowReplay()
+
+
+async def test_a_save_of_a_window_hands_back_the_digest_it_stored_computed_off_the_event_loop() -> None:
+    # given
+    manager = _fresh()
+
+    # when
+    with _digest_threads("src.reader.cloudflare.cookie_manager.storage_state_digest") as threads:
+        handed_back = await manager.save_storage_state(
+            _URL, _LOGIN, "ua", None, PRODUCED_BY_NOVNC, replaces_login=True, window_replay=WindowReplay()
+        )
+
+    # then
+    assert handed_back == WindowReplay(auth_digest=storage_state_digest(_LOGIN))
+    assert threads
+    assert threading.get_ident() not in threads
+
+
+async def test_a_save_that_writes_nothing_hands_back_no_digest() -> None:
+    # given
+    manager = _fresh()
+
+    # when
+    with patch.object(cookie_manager_module, "stored_sessions_allowed", return_value=False):
+        handed_back = await manager.save_storage_state(
+            _URL, _LOGIN, "ua", None, PRODUCED_BY_NOVNC, window_replay=WindowReplay(auth_digest="opened")
+        )
+
+    # then
+    assert handed_back == WindowReplay()
+
+
+async def test_a_restore_of_a_state_without_indexed_db_computes_no_digest() -> None:
+    # given
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with _digest_threads("src.session.replay_context.storage_state_digest") as threads:
+        await restore_replay(restore, _LOGIN, _URL, None, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert threads == []
+    restore.assert_awaited_once()
+
+
+async def test_a_restore_of_a_state_with_indexed_db_computes_its_digest_off_the_event_loop() -> None:
+    # given
+    failed_restores.clear()
+    state = {
+        "cookies": [_COOKIE],
+        "origins": [
+            {
+                "origin": "https://app.example.com",
+                "localStorage": [],
+                "indexedDB": [{"name": "app", "version": 1, "stores": []}],
+            }
+        ],
+    }
+    restore = AsyncMock(return_value="context")
+
+    # when
+    with _digest_threads("src.session.replay_context.storage_state_digest") as threads:
+        await restore_replay(restore, state, _URL, None, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert threads
+    assert threading.get_ident() not in threads
+
+
+async def test_a_failed_restore_without_indexed_db_remembers_its_digest_computed_off_the_event_loop() -> None:
+    # given
+    failed_restores.clear()
+    failure = PlaywrightError("Error setting storage state:\nError: Unable to restore IndexedDB: unknown")
+    restore = AsyncMock(side_effect=[failure, "context"])
+
+    # when
+    with _digest_threads("src.session.replay_context.storage_state_digest") as threads:
+        context = await restore_replay(restore, _LOGIN, _URL, None, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert context == "context"
+    assert threads
+    assert threading.get_ident() not in threads
+    remembered = failed_restores.holds(
+        ("example.com", "default", BrowserFamily.CHROMIUM), storage_state_digest(_LOGIN)
+    )
+    assert remembered == frozenset()

@@ -408,7 +408,7 @@ Every replay SHALL restore each origin of the session's own site, and of the ori
 
 ### Requirement: A solved CAPTCHA keeps the origins its replay left out
 
-A NoVNC save that does not replace the login SHALL keep the origins of other sites the replay of its window left out and the window lacks, as stored, the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` in stored order. It SHALL keep none when the stored login changed after the window opened, other than by a save of that window. A merge in Redis that finds the record changed on every attempt or fails SHALL save the record built from its last read.
+A NoVNC save that does not replace the login SHALL keep the origins of other sites the replay of its window left out and the window lacks, as stored, the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` in stored order. It SHALL keep none when the stored login changed after the window opened, other than by a save of that window, or when the window lacks an own-site login entry of the stored login with its value.
 
 #### Scenario: A solved CAPTCHA after a capped replay
 
@@ -434,11 +434,16 @@ A NoVNC save that does not replace the login SHALL keep the origins of other sit
 #### Scenario: A merge that never finds the record unchanged
 
 - **WHEN** the stored record changes during each of the 3 attempts to merge a solved CAPTCHA, and the second change is the import of another login
-- **THEN** the saved session holds that other login and no origin the replay of the window left out
+- **THEN** the stored record keeps that other login and no origin the replay of the window left out
+
+#### Scenario: The human changes account inside a CAPTCHA window
+
+- **WHEN** the session cookie of the site changes value in the window before the human solves the CAPTCHA
+- **THEN** the saved session holds the origins of the window and no origin the replay left out
 
 ### Requirement: A new NoVNC login keeps nothing of the old login
 
-A NoVNC save that replaces the login SHALL keep no origin the replay of its window left out, and no origin of another site the window holds with the localStorage, compared in key order, and the IndexedDB the replay gave it. It SHALL keep each origin of another site the new login created or changed.
+A NoVNC save that replaces the login SHALL keep no origin the replay of its window left out, and of other sites no cookie, localStorage item, IndexedDB database or IndexedDB record the window holds as the replay gave it, compared item by item, databases, stores and records sorted first. An origin left with nothing SHALL be dropped. An origin without an `indexedDB` key SHALL count as IndexedDB not read, never as changed.
 
 #### Scenario: A new NoVNC login after a capped replay
 
@@ -449,6 +454,35 @@ A NoVNC save that replaces the login SHALL keep no origin the replay of its wind
 
 - **WHEN** the replay gave the window the localStorage of two login providers of the old login, and the human logs in to a new account that changes the localStorage of one of them
 - **THEN** the saved login holds the changed provider origin and not the untouched one
+
+#### Scenario: The IndexedDB of the window cannot be read
+
+- **WHEN** the replay gave the window a login provider origin with localStorage and IndexedDB, the whole read of the new login falls back to no IndexedDB, and that localStorage is unchanged
+- **THEN** the saved login holds no origin of that provider
+
+#### Scenario: A session cookie of the old login provider
+
+- **WHEN** the replay gave the window a cookie of a login provider site and the window holds it unchanged when the new login is saved
+- **THEN** the saved login holds no such cookie and keeps every cookie of the site itself
+
+#### Scenario: Only what the new login changed
+
+- **WHEN** a provider origin the replay restored changes one of its two localStorage items and gains one IndexedDB record in a restored database
+- **THEN** the saved login holds of that origin only the changed item and the new record
+
+### Requirement: Every save of a stored session is a compare and set
+
+Every save of a stored session, the slide of its lifetime included, SHALL write only while the store still holds the record it was built from, reading and building again up to 3 times. After 3 changed reads a save of a new login SHALL write the record built from its last read, and any other save SHALL merge only its WAF entry the same way and SHALL never write the auth entry.
+
+#### Scenario: A WAF save racing a new NoVNC login
+
+- **WHEN** a browser tier stores its WAF clearance while a new NoVNC login lands
+- **THEN** the stored record holds the new login and that WAF clearance, never the old login
+
+#### Scenario: A slide racing a new login
+
+- **WHEN** the lifetime of a login is slid while a new login lands
+- **THEN** the stored record holds the new login
 
 ### Requirement: An IndexedDB record nests at most 200 levels
 

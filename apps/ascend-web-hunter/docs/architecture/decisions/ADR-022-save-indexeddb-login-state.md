@@ -44,7 +44,13 @@ it, a save that does not replace the login carries over only the origins that re
 `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, and only while the stored login is still the one replayed, a save that gives
 up its compare and set writes the record built from its last read, a save of a new login leaves out each origin of
 another site the window holds as the replay gave it, the ranking counts IndexedDB only when a database holds login
-state, the merge writes nothing for another tenant, and `SESSION_AUTH_TTL_SECONDS` is at least 1.
+state, the merge writes nothing for another tenant, and `SESSION_AUTH_TTL_SECONDS` is at least 1. Amended a
+seventeenth time the same day after the security review of commit `fba98cc` (owner decisions 163 and 165): in D10 a
+save of a new login compares each cookie of another site, localStorage item, IndexedDB database and IndexedDB record on
+its own and treats an origin without an `indexedDB` key as one whose IndexedDB was not read, every save is a compare
+and set that never writes an old auth entry when it gives up, a solved CAPTCHA carries over only while the window still
+holds each own-site login entry of the stored login unchanged, the digest is computed only for a NoVNC window, its saves
+and a restore that needs it, off the event loop, and a database with an empty name is no login storage.
 
 ## Context
 
@@ -405,38 +411,64 @@ within one site. The import still refuses no state for its size, as the accepted
 A NoVNC window replays the capped state too, and the state of the window holds no origin the replay left out. When the
 window opens, `window_replay_of` records what the replay gave it as a `WindowReplay`: the `storage_state_digest` of the
 stored auth state the replay read, the same digest `FailedRestores` takes, the origins of other sites `replay_origins`
-left out, and each origin of another site the window was made with. The last of them comes from the state of the last
-context the window made, so a replay that fell back to no IndexedDB is recorded as it ran. Both saves of the window
-hand the record to `save_storage_state`, which returns it with the digest of the auth state it stored. A login poll
-that saves without replacing the login and polls on hands that record to its next save, so the window's own save does
-not count as a change of the stored login.
+left out, and what the window was made with on other sites. That last part is each cookie by name, domain, path and
+value, each localStorage item by origin, name and value, each IndexedDB database by origin and name, and each IndexedDB
+record by origin, database, store and the JSON of the record. It comes from the state of the last context the window
+made, so a replay that fell back to no IndexedDB is recorded as it ran. The fields that hold content are left out of
+the text form of the record, so no log or error shows a value. Both saves of the window hand the record to
+`save_storage_state`, which returns it with the digest of the auth state it stored. A login poll that saves without
+replacing the login and polls on hands that record to its next save, so the window's own save does not count as a
+change of the stored login. Only the window asks `get_replay` for the digest, through `with_auth_digest`, and the
+digest, the window record and the digest a save returns are computed through `asyncio.to_thread`, so a replay of a
+browser tier and a save without a window compute no digest at all and a large state does not hold the event loop.
+`restore_replay` computes its digest the same way, and only for a state that holds IndexedDB or once a restore failed,
+the only two places it reads it.
 
 A login in that window replaces the stored login through `replaces_login`, so the new login does not carry the origins
 left out over (owner decision 163), because carrying the old data over could mix a login provider token of an old
-account into the new login. For the same reason the save leaves out each origin of another site the window holds with
-the same localStorage, compared in key order, and the same IndexedDB as the replay gave it, such as the frame of the
-login provider of the old account that the human did not touch. An origin of another site the new login created or
-changed is kept. An import has no window and keeps every origin it is given.
+account into the new login. For the same reason the save compares what the window holds on other sites with what the
+replay gave it, item by item. It leaves out each cookie of another site with the same name, domain, path and value,
+such as the session cookie of the login provider of the old account. Of each origin of another site it keeps only the
+localStorage items whose name or value changed, and of its IndexedDB only the databases the replay did not restore and,
+of the others, only the records that changed. It sorts the databases by name, their stores by name and their records by
+the JSON of their key before it compares them, so a database whose stores or records only changed order is left out.
+An origin left with nothing is dropped. An origin without an `indexedDB` key had its IndexedDB not read, because the
+whole read of the window fell back to cookies and localStorage, so none of its IndexedDB counts as changed and its
+unchanged localStorage is still left out. Playwright's `storage_state()` without `indexed_db=True` was measured on
+2026-12-02 with Patchright's Chromium on the host in `tests/integration/test_storage_state_without_indexed_db.py` to
+give such an origin no `indexedDB` key, while the same read with `indexed_db=True` gives it its database. The cookies,
+localStorage and IndexedDB of the session's own site are kept as the window holds them. An import has no window and
+keeps everything it is given.
 
 A save that does not replace the login, such as a solved CAPTCHA while the site's own login is still there, keeps the
 origins left out (owner decision 165). When such a save replaces a valid stored auth entry whose state still has the
-digest the window recorded, `save_storage_state` adds after the origins of the window each origin the window recorded as
-left out and does not hold, as the stored entry holds it at the save, the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`
-of them in stored order, so the origins carried over do not grow with every save of one login. When the stored state
-changed after the window opened, other than by a save of that window, for example through a removal of IndexedDB a
-browser could not restore or through another login, the save carries nothing over, because it cannot tell which origins
-belong to the login the window replayed. A save without a recorded window, such as the WAF clearance a browser tier
-stores, carries nothing over. An origin the window holds comes from the window, and the origins of the session's own
-site come from the window only. In Redis this save is a compare and set like the removal above: a Lua script writes the
-merged record only while the key still holds the text it was built from, here with `SET ... EX` and a new lifetime,
-because a save starts a new lifetime as every save does. It reads again up to `SAVE_UNCHANGED_ATTEMPTS`, 3, times, so a
-save of another copy that lands in between is merged, not lost, and each read builds the record again. After 3 changed
-reads, or when Redis fails, it saves the record built from its last read over the stored one with one warning, because a
-solved CAPTCHA must not be lost and a record built from an earlier read could write an old login over a newer one. Like
-every other read and write of a stored session, the merge writes nothing while `stored_sessions_allowed` refuses. A save
-that carries nothing over writes as before. One log line names the number of origins kept, never a key or a value.
-`SESSION_AUTH_TTL_SECONDS` is at least 1 and refused at startup below it, because every save in Redis sets it as the
-lifetime of the key and Redis refuses a lifetime of 0.
+digest the window recorded, and the state of the window still holds every own-site login entry of that entry with its
+value, `save_storage_state` adds after the origins of the window each origin the window recorded as left out and does
+not hold, as the stored entry holds it at the save, the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` of them in stored
+order, so the origins carried over do not grow with every save of one login. An own-site login entry is a cookie, a
+localStorage item or an IndexedDB record the site set on its own registrable domain, as `site_login_entries` reads it.
+When the human changed account inside a CAPTCHA window, one of them changed value, and the save carries nothing over,
+because the origins left out belong to the old account. When the stored state changed after the window opened, other
+than by a save of that window, for example through a removal of IndexedDB a browser could not restore or through
+another login, the save carries nothing over, because it cannot tell which origins belong to the login the window
+replayed. A save without a recorded window, such as the WAF clearance a browser tier stores, carries nothing over. An
+origin the window holds comes from the window, and the origins of the session's own site come from the window only.
+
+Every save is a compare and set like the removal above, in Redis and in the memory store alike. In Redis a Lua script
+writes the record only while the key still holds the text it was built from, with `SET ... EX` and a new lifetime,
+because a save starts a new lifetime as every save does. In the memory store the record is written only while the store
+still holds the record it was built from. Each attempt reads the record again and builds it again off the event loop,
+up to `SAVE_UNCHANGED_ATTEMPTS`, 3, times, so a save that lands in between is merged, not lost. A browser tier that
+stores its WAF clearance while a new NoVNC login lands therefore never writes the old login back. After 3 changed
+reads a save of a new login writes the record built from its last read over the stored one with one warning, because a
+new login must not be lost. Any other save then merges only its WAF entry, again as a compare and set, and never writes
+the auth entry, with one warning. A save with no WAF cookie, or whose WAF merge also finds the record changed 3 times,
+writes nothing. When a Redis call fails, the save goes on in the memory store, the store `_load_record` reads when Redis
+fails. Sliding the lifetime of a login after a read is the same compare and set, so it never writes an old login back
+either, and a record that changes 3 times keeps its lifetime. Like every other read and write of a stored session, a
+save writes nothing while `stored_sessions_allowed` refuses. One log line names the number of origins kept, never a key
+or a value. `SESSION_AUTH_TTL_SECONDS` is at least 1 and refused at startup below it, because every save in Redis sets
+it as the lifetime of the key and Redis refuses a lifetime of 0.
 
 `5-crawlee_adaptive` restores the replay with `set_storage_state` in a context Crawlee made. Measured on 2026-12-02 with
 Chromium 148.0.7778.96 on the host in `tests/integration/test_set_storage_state_replaces_state.py`: after a second
@@ -722,11 +754,14 @@ all seven checks of that time to the library guard, and its tests for status and
 - A NoVNC save of a new login after a capped replay stores no origin the replay left out, so the stored session loses
   them (owner decision 163). A solved CAPTCHA keeps at most `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` of them (owner
   decision 165), and none when the stored login changed while the window was open.
-- A NoVNC save of a new login stores no origin of another site it holds as the replay of the old login gave it, also
-  when the new account needed that origin unchanged.
-- A save that carries origins over and finds the stored session changed on each of its 3 reads, or cannot reach Redis,
-  saves the record built from its last read over the stored one, so the save of another copy in that moment is lost,
-  as every save was before.
+- A NoVNC save of a new login stores no cookie of another site, localStorage item, IndexedDB database or IndexedDB
+  record it holds as the replay of the old login gave it, also when the new account needed it unchanged. When the
+  IndexedDB of the window could not be read, the new login stores no IndexedDB of other sites at all.
+- A solved CAPTCHA after the human changed account in the window keeps no origin the replay left out.
+- A save of a new login that finds the stored session changed on each of its 3 reads saves the record built from its
+  last read over the stored one, so the save of another copy in that moment is lost. Any other save that gives up
+  keeps only its WAF clearance, or nothing, so a solved CAPTCHA can be lost under heavy contention.
+- A save whose Redis call fails is kept in the memory of that copy only, so another copy does not see it.
 - With more origins of other sites than `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`, an origin that holds only analytics or
   consent keys, or only the databases the Firebase SDK keeps without a login, is left out before one that holds login
   state.

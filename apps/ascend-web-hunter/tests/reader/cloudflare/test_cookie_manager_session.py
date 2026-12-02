@@ -2,8 +2,9 @@
 
 import time
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
+import fakeredis.aioredis
 import pytest
 
 from src.reader.browser_guard import BrowserFamily
@@ -419,18 +420,7 @@ async def test_get_storage_state_returns_none_for_a_freshly_saved_empty_cookie_j
 async def test_redis_save_and_load_roundtrip() -> Any:
     # given
     m = _fresh()
-    mock_redis = AsyncMock()
-    saved: dict[str, str] = {}
-
-    async def set_side(key: str, value: str, *, ex: int) -> None:
-        saved[key] = value
-
-    async def get_side(key: str) -> str | None:
-        return saved.get(key)
-
-    mock_redis.set = AsyncMock(side_effect=set_side)
-    mock_redis.get = AsyncMock(side_effect=get_side)
-    m.redis_client = mock_redis
+    m.redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
 
     state = _state([_cookie("li_at")])
     await m.save_storage_state("https://linkedin.com", state, "UA")

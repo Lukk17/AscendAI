@@ -465,7 +465,7 @@ async def test_a_solved_captcha_keeps_the_origins_of_other_sites_the_replay_left
     context.storage_state = AsyncMock(return_value={"cookies": [cookie], "origins": [replayed]})
     cap = patch("src.reader.cloudflare.cookie_manager.settings.SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS", 1)
     with cap:
-        replay = await cookie_manager.get_replay(url, family=BrowserFamily.CHROMIUM)
+        replay = await cookie_manager.get_replay(url, family=BrowserFamily.CHROMIUM, with_auth_digest=True)
         window = window_replay_of(replay, "example.com", {"cookies": [cookie], "origins": [replayed]})
 
     # when

@@ -161,15 +161,16 @@ async def test_save_via_redis_success() -> None:
     # given
     manager = _fresh_manager()
     mock_redis = AsyncMock()
-    mock_redis.set = AsyncMock()
+    mock_redis.get = AsyncMock(return_value=None)
+    mock_redis.eval = AsyncMock(return_value=1)
     manager.redis_client = mock_redis
 
     # when
     await manager.save_session_data("https://example.com", {"k": "v"}, "UA")
 
     # then
-    mock_redis.set.assert_awaited_once()
-    assert mock_redis.set.await_args.kwargs["ex"] == settings.SESSION_AUTH_TTL_SECONDS
+    mock_redis.eval.assert_awaited_once()
+    assert mock_redis.eval.await_args.args[-1] == settings.SESSION_AUTH_TTL_SECONDS
 
 
 @pytest.mark.asyncio
@@ -177,7 +178,8 @@ async def test_save_via_redis_error_falls_back_to_memory() -> None:
     # given
     manager = _fresh_manager()
     mock_redis = AsyncMock()
-    mock_redis.set = AsyncMock(side_effect=RuntimeError("down"))
+    mock_redis.get = AsyncMock(return_value=None)
+    mock_redis.eval = AsyncMock(side_effect=RuntimeError("down"))
     manager.redis_client = mock_redis
 
     # when

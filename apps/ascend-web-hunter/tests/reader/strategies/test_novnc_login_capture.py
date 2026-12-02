@@ -3,6 +3,7 @@ succeeded, under the right site and profile, and a later read replays it."""
 
 import asyncio
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,6 +18,7 @@ from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_LOGIN_SEED,
     PRODUCED_BY_NOVNC,
     cookie_manager,
+    window_replay_of,
 )
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for, novnc_flow_registry
 from src.reader.novnc.window_layout import rect_for_slot
@@ -1481,3 +1483,56 @@ async def test_a_new_login_window_saves_no_origin_of_another_site_it_kept_as_the
     # then
     assert await _stored_origins(url, "work") == [_provider(1, "b")]
     assert await _stored_cookies(url, "work") == {"session": "NEW", "session-username": "second_user"}
+
+
+async def test_a_new_login_window_saves_no_other_site_cookie_it_kept_as_the_old_login_replayed_it() -> None:
+    # given
+    url = "https://www.shop-site.com/"
+    old_provider = _cookie("SID", "old-account", ".provider.net")
+    await cookie_manager.save_storage_state(
+        url,
+        {"cookies": [_cookie("session", "OLD"), old_provider], "origins": []},
+        "UA/stored",
+        "work",
+        PRODUCED_BY_NOVNC,
+        replaces_login=True,
+    )
+    scripted = _ScriptedBrowser(
+        [
+            _Step(url, _LOGIN_FORM, [_cookie("session", "OLD"), old_provider]),
+            _Step(
+                "https://www.shop-site.com/inventory.html",
+                _ARTICLE,
+                [_cookie("session", "NEW"), old_provider],
+            ),
+        ]
+    )
+
+    # when
+    await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=2.0)
+
+    # then
+    stored = await cookie_manager.get_storage_state(url, "work")
+    assert stored is not None
+    assert [(cookie["name"], cookie["value"]) for cookie in stored["cookies"]] == [("session", "NEW")]
+
+
+async def test_a_window_builds_the_record_of_its_replay_off_the_event_loop() -> None:
+    # given
+    url = "https://www.shop-site.com/"
+    await _store_login(url, "work")
+    scripted = _ScriptedBrowser([_Step(url, _ARTICLE, [])])
+    threads: list[int] = []
+
+    def recording(*args: Any) -> Any:
+        threads.append(threading.get_ident())
+
+        return window_replay_of(*args)
+
+    # when
+    with patch("src.reader.strategies.novnc_strategy.window_replay_of", new=recording):
+        await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=0.05)
+
+    # then
+    assert threads
+    assert threading.get_ident() not in threads

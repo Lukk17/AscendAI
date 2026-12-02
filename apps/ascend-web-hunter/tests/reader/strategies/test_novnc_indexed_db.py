@@ -11,10 +11,10 @@ from patchright.async_api import Error as PatchrightError
 
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
+from src.reader.cloudflare import cookie_manager as cookie_manager_module
 from src.reader.cloudflare.cookie_manager import NON_LOGIN_INDEXED_DB_NAMES, WindowReplay
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for
 from src.reader.novnc.window_layout import rect_for_slot
-from src.reader.strategies import novnc_strategy
 from src.reader.strategies.novnc_strategy import (
     _LIVE_STORAGE_MAX_ORIGINS_PER_POLL,
     _RESOLVED_OUTCOME,
@@ -482,7 +482,7 @@ async def test_a_cookie_login_resolves_when_the_whole_read_falls_back_to_no_inde
 async def test_the_login_entries_of_a_poll_are_built_off_the_event_loop() -> None:
     # given
     threads: list[int] = []
-    real = novnc_strategy._site_login_entries
+    real = cookie_manager_module.site_login_entries
 
     def recording(storage_state: dict[str, Any], site: str) -> frozenset[Any]:
         threads.append(threading.get_ident())
@@ -493,7 +493,7 @@ async def test_the_login_entries_of_a_poll_are_built_off_the_event_loop() -> Non
     context = _context(page, AsyncMock(return_value=_signed_out_state()))
 
     # when
-    with patch.object(novnc_strategy, "_site_login_entries", new=recording):
+    with patch("src.reader.strategies.novnc_strategy.site_login_entries", new=recording):
         await _poll_once(page, _responses(), context, _flow(_SIGNIN_URL, "login"), _FlowProgress(_SITE))
 
     # then
