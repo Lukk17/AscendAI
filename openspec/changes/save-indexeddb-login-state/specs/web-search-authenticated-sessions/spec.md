@@ -652,7 +652,17 @@ The settings SHALL refuse, as they load and before the rate limiter is built, wi
 
 #### Scenario: A query key redis-py does not read
 
-- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?foo=bar`
+- **WHEN** `REDIS_URL` is `redis://redis.internal:6379/0?foo=bar` or `redis://redis.internal:6379/0?ssl_cert_reqs=required`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+
+#### Scenario: A rediss URL with ssl_cert_reqs
+
+- **WHEN** `REDIS_URL` is `rediss://redis.internal:6380/0?ssl_cert_reqs=required` or `rediss://redis.internal:6380/0?ssl_ca_certs=/etc/ssl/ca.pem`
+- **THEN** the settings load and redis-py builds a sync and an asyncio connection pool from it
+
+#### Scenario: A query key only one redis-py package takes
+
+- **WHEN** `REDIS_URL` is `rediss://redis.internal:6380/0?ssl_validate_ocsp=false`, which only the sync `SSLConnection` takes
 - **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
 
 #### Scenario: A Unix socket address with a password

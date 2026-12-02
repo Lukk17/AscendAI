@@ -45,8 +45,6 @@ advisory_cache = AdvisoryProbeCache()
 
 
 async def probe_redis() -> ProbeResult:
-    if not settings.REDIS_URL:
-        return ProbeResult(status="skipped")
     try:
         client = redis_from_url(settings.REDIS_URL)
     except RuntimeError as exc:

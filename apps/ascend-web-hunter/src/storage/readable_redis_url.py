@@ -1,7 +1,9 @@
 """The REDIS_URL values both redis-py and the rate limiter read as Redis over TCP."""
 
 import codecs
+import inspect
 import re
+from collections.abc import Iterable
 from typing import Final
 from urllib.parse import SplitResult, parse_qsl, unquote, urlsplit
 
@@ -16,7 +18,8 @@ UNREADABLE_REDIS_URL_REFUSAL: Final[str] = (
     "percent-encode reserved characters in the password"
 )
 MISSING_REDIS_URL_REFUSAL: Final[str] = "REDIS_URL is required, ascend-web-hunter needs Redis"
-READABLE_QUERY_KEYS: Final[frozenset[str]] = frozenset(URL_QUERY_ARGUMENT_PARSERS) | {"username", "password"}
+PARSED_QUERY_KEYS: Final[frozenset[str]] = frozenset(URL_QUERY_ARGUMENT_PARSERS)
+_NAMED_PARAMETER_KINDS: Final = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
 _USER_INFO_SEPARATOR: Final[str] = "@"
 _PERCENT: Final[str] = "%"
 _IPV6_LITERAL_START: Final[str] = "["
@@ -39,13 +42,29 @@ def require_readable_redis_url(url: str) -> None:
         query_keys = {key for key, _ in parse_qsl(parts.query, keep_blank_values=True)}
         names_the_host_of_its_port = bool(parts.hostname) or parts.port is None
         options = parse_url(url)
-        redis.ConnectionPool.from_url(url)
-        redis.asyncio.ConnectionPool.from_url(url)
+        sync_pool = redis.ConnectionPool.from_url(url)
+        async_pool = redis.asyncio.ConnectionPool.from_url(url)
         codecs.lookup(str(options.get("encoding", _DEFAULT_ENCODING)))
+        readable_keys = PARSED_QUERY_KEYS | (
+            _keyword_parameters(sync_pool.connection_class) & _keyword_parameters(async_pool.connection_class)
+        )
     except Exception:
         raise ValueError(UNREADABLE_REDIS_URL_REFUSAL) from None
-    if not names_the_host_of_its_port or not query_keys <= READABLE_QUERY_KEYS or _hides_a_separator(parts):
+    if not names_the_host_of_its_port or not query_keys <= readable_keys or _hides_a_separator(parts):
         raise ValueError(UNREADABLE_REDIS_URL_REFUSAL)
+
+
+def _keyword_parameters(connection_class: type) -> frozenset[str]:
+    """The keyword arguments *connection_class* takes, following ``**kwargs`` up its bases."""
+    signatures = [inspect.signature(owner).parameters.values() for owner in connection_class.__mro__]
+    passes_keywords_on = [_takes_any_keyword(parameters) for parameters in signatures]
+    reached = signatures[: passes_keywords_on.index(False) + 1]
+
+    return frozenset(p.name for parameters in reached for p in parameters if p.kind in _NAMED_PARAMETER_KINDS)
+
+
+def _takes_any_keyword(parameters: Iterable[inspect.Parameter]) -> bool:
+    return any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters)
 
 
 def _hides_a_separator(parts: SplitResult) -> bool:

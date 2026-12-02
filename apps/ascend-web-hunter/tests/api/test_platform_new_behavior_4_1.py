@@ -182,7 +182,7 @@ async def test_ready_not_ready_body_on_503(client: AsyncClient) -> None:
         ),
         patch(
             "src.api.readiness.probe_redis",
-            new=AsyncMock(return_value=ProbeResult(status="skipped")),
+            new=AsyncMock(return_value=ProbeResult(status="ok")),
         ),
         patch(
             "src.api.readiness.probe_searxng_breaker",

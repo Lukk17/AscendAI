@@ -43,8 +43,19 @@ _UNUSABLE_QUERY = (
     "redis://redis.internal:6379/0?cache=1",
     "redis://redis.internal:6379/0?encoding=bogus",
     "redis://redis.internal:6379/0?foo=bar",
+    "redis://redis.internal:6379/0?ssl_cert_reqs=required",
+    "rediss://redis.internal:6380/0?ssl_validate_ocsp=false",
+    "redis://redis.internal:6379/0?encoder_class=x",
 )
-_UNUSABLE_QUERY_IDS = ("negative-pool-size", "cache", "unknown-encoding", "unknown-key")
+_UNUSABLE_QUERY_IDS = (
+    "negative-pool-size",
+    "cache",
+    "unknown-encoding",
+    "unknown-key",
+    "tls-key-on-a-plain-url",
+    "key-only-the-sync-package-takes",
+    "key-only-the-asyncio-package-takes",
+)
 _INTERPRETER_VARIABLES = ("PATH", "SYSTEMROOT")
 
 
@@ -136,6 +147,9 @@ def test_a_redis_url_with_an_at_sign_after_the_network_location_refuses_the_sett
         "redis://redis.internal:6379/0?password=p%40ss",
         "redis://[fe80::1%25eth0]:6379/0",
         "redis://redis.internal:6379/0?socket_timeout=5&protocol=3&username=u&password=p",
+        "rediss://h:6380/0?ssl_cert_reqs=required",
+        "rediss://h:6380/0?ssl_ca_certs=/etc/ssl/ca.pem",
+        "rediss://h:6380/0?ssl_certfile=/etc/ssl/c.pem&ssl_keyfile=/etc/ssl/k.pem&ssl_min_version=TLSv1_2",
     ],
     ids=[
         "redis",
@@ -145,6 +159,9 @@ def test_a_redis_url_with_an_at_sign_after_the_network_location_refuses_the_sett
         "encoded-at-in-the-query-password",
         "ipv6-literal-with-a-zone",
         "query-keys-redis-py-reads",
+        "rediss-certificate-check",
+        "rediss-certificate-authority",
+        "rediss-client-certificate-and-minimum-version",
     ],
 )
 def test_a_redis_or_rediss_url_is_accepted(redis_url: str, monkeypatch: pytest.MonkeyPatch) -> None:

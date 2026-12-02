@@ -59,7 +59,7 @@ host bridge network or a shared Docker network depending on deployment configura
 The `GET /health` endpoint returns `{"status": "ok", "service": "ascend-web-hunter", "version": "..."}` as long as the
 process is alive, and the compose healthcheck probes that path.
 `GET /ready` is the separate readiness probe. It runs three checks through the shared library, Redis, SearXNG and the
-SearXNG circuit breaker, and answers 200 with `status` `ready` only when every check reports `ok` or `skipped`,
+SearXNG circuit breaker, and answers 200 with `status` `ready` only when every check reports `ok`,
 otherwise 503 with `status` `not-ready` and the failing check named. While `ASCEND_MODULES` holds `web-download`
 the body also has an `advisory` section: `object_store`, whether both download buckets answer `HeadBucket`, and in
 `clamav` scan mode `download_scanner`, whether clamd answers `PING`. Both are information only and never change

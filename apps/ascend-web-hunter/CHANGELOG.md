@@ -507,6 +507,11 @@ after the last of them. The later three add their own lines.
   `?foo=bar` or `?cache=1`, and a value redis-py cannot build a connection pool from, such as `?max_connections=-1`,
   also stops it when the settings load. Before, they failed inside the rate limiter at import or at the first Redis
   command. ADR-022 D10 records it.
+- A query key of `REDIS_URL` counts as read when redis-py parses it or when the connection class redis-py uses for the
+  scheme takes it as a keyword argument in both its sync and its asyncio package, read from the installed classes. So
+  the TLS keys of a `rediss://` URL, such as `?ssl_cert_reqs=required` or `?ssl_ca_certs=/etc/ssl/ca.pem`, keep
+  working, while the same keys on a `redis://` URL and a key only one package takes, such as `ssl_validate_ocsp`, stop
+  the service when the settings load. ADR-022 D10 records it.
 
 ## [0.0.15] - <release date>
 

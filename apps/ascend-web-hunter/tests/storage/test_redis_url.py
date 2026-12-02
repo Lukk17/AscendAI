@@ -184,6 +184,8 @@ def test_a_url_with_an_at_sign_after_the_network_location_is_refused_by_its_type
         "rediss://user:pw@host:6380",
         "redis://redis.internal:6379/0?password=p%40ss",
         "redis://[fe80::1%25eth0]:6379/0",
+        "rediss://h:6380/0?ssl_cert_reqs=required",
+        "rediss://h:6380/0?ssl_ca_certs=/etc/ssl/ca.pem",
     ],
 )
 def test_a_redis_or_rediss_url_makes_a_client(redis_url: str) -> None:

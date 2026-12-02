@@ -4,6 +4,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+import redis.asyncio
 
 from src.reader.recipe_store import (
     apply_selectors,
@@ -133,28 +134,13 @@ async def test_lookup_error_is_none_and_logged(
 
 
 @pytest.mark.asyncio
-async def test_no_client_skips_redis() -> None:
-    # when
-    with (
-        patch("src.reader.recipe_store._RecipeClientHolder.client", None),
-        patch("src.reader.recipe_store.settings.REDIS_URL", ""),
-    ):
-        assert await lookup("example.com", "digest1") is None
-        assert (
-            await store("example.com", "digest1", {"name": "h1"}, _HTML, expected=_NAME_ONLY, schema=_SCHEMA)
-            is False
-        )
-        await delete("example.com", "digest1")
-
-
-@pytest.mark.asyncio
 async def test_recipe_redis_builds_real_client_when_configured() -> None:
     # when
     with patch("src.reader.recipe_store._RecipeClientHolder.client", None):
         client = recipe_redis()
 
     # then
-    assert client is not None
+    assert isinstance(client, redis.asyncio.Redis)
     await client.aclose()
 
 

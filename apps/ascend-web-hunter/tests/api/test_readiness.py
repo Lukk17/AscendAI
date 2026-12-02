@@ -111,18 +111,6 @@ async def test_ready_not_ready_when_breaker_is_half_open(client: AsyncClient) ->
 
 
 @pytest.mark.asyncio
-async def test_probe_redis_skipped_when_url_empty() -> None:
-    # given
-    from src.api.readiness import probe_redis
-
-    # when
-    with patch("src.api.readiness.settings.REDIS_URL", ""):
-        result = await probe_redis()
-    # then
-    assert result.status == "skipped"
-
-
-@pytest.mark.asyncio
 async def test_probe_redis_ok_path() -> None:
     # given
     from src.api.readiness import probe_redis

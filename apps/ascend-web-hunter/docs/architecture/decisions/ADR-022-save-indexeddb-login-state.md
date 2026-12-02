@@ -82,6 +82,11 @@ Amended a twenty-fourth time on 2026-12-02 after the security review of commit `
 empty `REDIS_URL`, because the service needs Redis, and the rule also refuses a `%` in the host outside the zone of a
 bracketed IPv6 address, a port with no host, an `@` in the decoded path or fragment, a query key redis-py does not read,
 and a value from which redis-py cannot build a connection pool, and the banner line for an empty value is gone.
+Amended a twenty-fifth time on 2026-12-02 after the review of commit `4d2ff2e`: in D10 a query key of `REDIS_URL` is
+accepted when redis-py parses it or when the connection class redis-py uses for the scheme takes it as a keyword
+argument in both the sync and the asyncio package, read from the installed classes, so the TLS keys of a `rediss://`
+URL such as `ssl_cert_reqs` and `ssl_ca_certs` work again, and the readiness probe and the extraction recipes lose their
+branches for an empty `REDIS_URL`, which the settings refuse.
 
 ## Context
 
@@ -586,11 +591,20 @@ service in memory. The same amendment closes three gaps. redis-py unquotes the h
 the tier memory, the NoVNC flow registry and the read cache purge, as `user:secret@redis.internal:6379`, and
 `redis://:123/abc%40redis:6379/0` has no host and the port 123. The rule therefore refuses a host that holds a `%`,
 except the zone of a bracketed IPv6 address such as `[fe80::1%25eth0]`, a value with a port and no host, and an `@` in
-the percent-decoded path and fragment. The query stays out of that check, so `?password=p%40ss` is accepted. A query
-key other than the keys of `URL_QUERY_ARGUMENT_PARSERS` of the installed redis package, `username` and `password` is
-refused, and the rule builds a sync and an asyncio connection pool from the value without connecting and looks up an
-`encoding` parameter, so `?max_connections=-1`, `?cache=1`, `?encoding=bogus` and `?foo=bar` are refused when the
-settings load and not inside the rate limiter at import or at the first Redis command. A password with `/` or another
+the percent-decoded path and fragment. The query stays out of that check, so `?password=p%40ss` is accepted. Since the
+twenty-fifth amendment a query key is accepted when redis-py parses it, as a key of `URL_QUERY_ARGUMENT_PARSERS` of the
+installed redis package, or when the connection class of the pool redis-py builds for the scheme, `SSLConnection` for
+`rediss://` and `Connection` for `redis://`, takes it as a keyword argument in both the sync and the asyncio package.
+The rule reads those keyword arguments with `inspect.signature` along the method resolution order of each class, as
+far as `**kwargs` passes them on, and never from a written list. redis-py hands a key it does not parse to the
+connection class as it is, so the TLS keys of a `rediss://` URL, such as `ssl_cert_reqs`, `ssl_ca_certs`,
+`ssl_certfile`, `ssl_keyfile`, `ssl_check_hostname` and `ssl_min_version`, are accepted, as a managed Redis may need
+them. The same key on a `redis://` URL is refused, because the plain connection classes take no TLS key, and so is a
+key only one package takes, such as `ssl_validate_ocsp` of the sync `SSLConnection`, because the service uses both.
+The twenty-fourth amendment had accepted only the parsed keys, `username` and `password`, which refused the TLS keys.
+Every other key is refused, and the rule builds a sync and an asyncio connection pool from the value without connecting
+and looks up an `encoding` parameter, so `?max_connections=-1`, `?cache=1`, `?encoding=bogus` and `?foo=bar` are
+refused when the settings load and not inside the rate limiter at import or at the first Redis command. A password with `/` or another
 reserved character must be percent-encoded. The startup banner shows only the scheme, host and port of a `REDIS_URL` that is
 set, read with `url_origin` of `ascend-python-common`, and shows the unreadable address text without a probe when that
 gives nothing, because a password with an unencoded `/`, such as `redis://:123/abc@redis:6379/0`, leaves the rest of
@@ -945,8 +959,9 @@ all seven checks of that time to the library guard, and its tests for status and
   redis-py cannot read or that leaves an `@` after the host, stops it too, so such a password must be percent-encoded.
   The startup banner shows the host and port of Redis, never its password or user name.
 - The service needs Redis. An empty `REDIS_URL` stops it at startup, so no deployment keeps sessions in memory. A
-  `REDIS_URL` with a query key redis-py does not read stops it too, including keys redis-py would pass on as they are,
-  such as `ssl_cert_reqs` or `ssl_ca_certs` on a `rediss://` URL.
+  `REDIS_URL` with a query key that redis-py neither parses nor hands to the connection class of its scheme in both
+  its sync and its asyncio package stops it too. The TLS keys of a `rediss://` URL, such as `ssl_cert_reqs` or
+  `ssl_ca_certs`, are accepted, and the same keys on a `redis://` URL are refused.
 
 ## Alternatives considered
 

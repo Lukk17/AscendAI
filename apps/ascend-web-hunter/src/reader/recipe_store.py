@@ -41,12 +41,10 @@ class _RecipeClientHolder:
     client: redis.Redis | None = None
 
 
-def recipe_redis() -> redis.Redis | None:
-    """Shared recipe client, or None when no Redis URL is configured."""
+def recipe_redis() -> redis.Redis:
+    """Shared recipe client."""
     if _RecipeClientHolder.client is not None:
         return _RecipeClientHolder.client
-    if not settings.REDIS_URL:
-        return None
     _RecipeClientHolder.client = redis_from_url(settings.REDIS_URL)
 
     return _RecipeClientHolder.client
@@ -55,8 +53,6 @@ def recipe_redis() -> redis.Redis | None:
 async def lookup(domain: str, digest: str) -> dict[str, str] | None:
     """Stored selectors for one domain and schema, or None on a miss or bad record."""
     client = recipe_redis()
-    if client is None:
-        return None
     try:
         raw = await client.get(recipe_key(domain, digest))
     except Exception:
@@ -127,8 +123,6 @@ async def store(
 
         return False
     client = recipe_redis()
-    if client is None:
-        return False
     try:
         await client.set(
             recipe_key(domain, digest),
@@ -146,8 +140,6 @@ async def store(
 async def delete(domain: str, digest: str) -> None:
     """Drop one recipe, so the next read runs the model again."""
     client = recipe_redis()
-    if client is None:
-        return
     try:
         await client.delete(recipe_key(domain, digest))
     except Exception:
