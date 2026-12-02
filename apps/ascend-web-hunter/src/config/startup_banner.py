@@ -4,8 +4,9 @@ import socket
 import urllib.error
 import urllib.request
 from collections.abc import Sequence
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
+from ascend_python_common.settings import url_origin
 from ascend_python_common.startup_banner import (
     CONFIGURED,
     CONNECTED,
@@ -25,7 +26,7 @@ from src.config.blocklist_loader import blocklist_loader
 from src.config.config import settings
 from src.crawl import result_store
 from src.download import download_store as download_store_module
-from src.observability.safe_address import address_without_query
+from src.observability.safe_address import UNREADABLE_ADDRESS
 
 logger = logging.getLogger(__name__)
 
@@ -83,13 +84,21 @@ def _document_route_checks_sync() -> tuple[BannerCheck, ...]:
     )
 
 
-def _redis_check_sync() -> BannerCheck:
-    parsed = urlparse(settings.REDIS_URL)
-    host = parsed.hostname or "localhost"
-    port = parsed.port or 6379
-    target = address_without_query(settings.REDIS_URL)
+def _redis_origin() -> str:
     try:
-        with socket.create_connection((host, port), timeout=settings.STARTUP_PROBE_TIMEOUT_SECONDS):
+        return url_origin(settings.REDIS_URL)
+    except ValueError:
+        return ""
+
+
+def _redis_check_sync() -> BannerCheck:
+    target = _redis_origin()
+    if not target:
+        return BannerCheck(label="Redis", target=UNREADABLE_ADDRESS, status=FAILED)
+    try:
+        parsed = urlsplit(settings.REDIS_URL)
+        address = (parsed.hostname or "localhost", parsed.port or 6379)
+        with socket.create_connection(address, timeout=settings.STARTUP_PROBE_TIMEOUT_SECONDS):
             return BannerCheck(label="Redis", target=target, status=CONNECTED)
     except Exception as exc:
         logger.debug("TCP probe failed for %s: %s", target, type(exc).__name__)

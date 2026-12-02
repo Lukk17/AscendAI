@@ -470,7 +470,8 @@ after the last of them. The later three add their own lines.
   before the login and the login left alone, such as a device id, is dropped too. ADR-022 D10 records it.
 - A `REDIS_URL` that is set but is no Redis URL stops the service at startup with `REDIS_URL is not a Redis URL:`
   and the type of the parse failure. Before, the session store fell back to memory and the log line could show the
-  address with its password. No Redis client of the service shows the text of `REDIS_URL` in a log line or an error.
+  address with its password. No Redis client of the service shows the password or the user name of `REDIS_URL` in a
+  log line or an error.
 - A stored session text that is a JSON value other than an object, or nests too deep for the parser, reads as no
   session with one warning that names the type, instead of failing the read.
 - A solved CAPTCHA compares the origins its replay left out in the form the browser writes them, so an origin
@@ -481,6 +482,15 @@ after the last of them. The later three add their own lines.
   Python's URL parser refuses, stops the service when the settings load with `REDIS_URL must use the scheme redis or rediss`. Before,
   the rate limiter refused the scheme with an error that showed the whole address with its password. `redis_from_url`
   refuses the same schemes. A Redis reached through a Unix socket is not supported. ADR-022 D10 records it.
+- A `REDIS_URL` that does not start with the lowercase `redis://` or `rediss://`, such as `REDIS://redis:6379/0` or
+  one with a leading space, or that redis-py cannot read, such as a password with an unencoded `/` like
+  `redis://:pa55/word@redis:6379/0`, stops the service when the settings load with the same message. Before, the
+  settings let it through and the rate limiter refused it later, and for the unencoded `/` only the import order kept
+  the rate limiter from showing the part of the password redis-py read as the port. A password with `/` or another reserved character must be percent-encoded.
+  The startup banner shows only the scheme, host and port of `REDIS_URL`. Before, a password with an unencoded `/` that
+  redis-py still reads, such as `redis://:123/abc@redis:6379/0`, showed its rest in the banner line. The promise
+  covers the password and the user name of `REDIS_URL`: the banner shows its host and port by design. ADR-022 D10
+  records it.
 
 ## [0.0.15] - <release date>
 

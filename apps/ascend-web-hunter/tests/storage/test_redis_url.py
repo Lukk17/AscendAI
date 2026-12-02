@@ -141,8 +141,14 @@ async def test_the_redis_readiness_probe_logs_only_the_type_of_a_failed_ping(
 
 @pytest.mark.parametrize(
     "redis_url",
-    ["unix:///run/redis.sock?password=pa55word", "admin:pa55word@redis.internal:6379/0"],
-    ids=["unix-socket", "no-scheme"],
+    [
+        "unix:///run/redis.sock?password=pa55word",
+        "admin:pa55word@redis.internal:6379/0",
+        "REDIS://:pa55word@redis.internal:6379/0",
+        " redis://:pa55word@redis.internal:6379/0",
+        "redis://:pa55/x9@redis.internal:6379/0",
+    ],
+    ids=["unix-socket", "no-scheme", "uppercase-scheme", "leading-space", "unencoded-slash-in-the-password"],
 )
 def test_a_url_without_the_redis_or_rediss_scheme_is_refused_by_its_type_name_only(
     redis_url: str, caplog: pytest.LogCaptureFixture

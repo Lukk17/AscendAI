@@ -618,13 +618,25 @@ A NoVNC save that replaces the login SHALL also keep no cookie, localStorage ite
 
 ### Requirement: A REDIS_URL that is no Redis URL stops the service
 
-When `REDIS_URL` is set but is no Redis URL, the service SHALL refuse to start with an error that names only the type of the parse failure. When its scheme is not `redis` or `rediss`, the settings SHALL refuse it as they load, before the rate limiter is built, naming only the allowed schemes. The service SHALL NOT keep sessions in memory. No log line and no error of the settings, the rate limiter or any Redis client SHALL show any part of `REDIS_URL`.
+When `REDIS_URL` is set and does not start with `redis://` or `rediss://`, or redis-py cannot read it, the settings SHALL refuse it as they load, before the rate limiter is built, with a fixed message, and a Redis client made from it SHALL name only the type of the failure. The service SHALL NOT keep sessions in memory. No log line, banner line or error SHALL show the password or the user name of `REDIS_URL`. The banner SHALL show only its scheme, host and port.
 
 #### Scenario: A password with a slash
 
 - **WHEN** `REDIS_URL` is `redis://:pa55/word@redis.internal:6379/0`
-- **THEN** the service stops at startup with `REDIS_URL is not a Redis URL: ValueError`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL must use the scheme redis or rediss`
 - **AND** no log line and no error holds `pa55`
+
+#### Scenario: An uppercase scheme
+
+- **WHEN** `REDIS_URL` is `REDIS://:pa55word@redis.internal:6379/0`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL must use the scheme redis or rediss`
+- **AND** no log line and no error holds `pa55`
+
+#### Scenario: A password with a slash that redis-py reads
+
+- **WHEN** `REDIS_URL` is `redis://:123/abc@redis:6379/0`
+- **THEN** the Redis line of the startup banner shows the unreadable address text
+- **AND** no banner line and no log line holds `abc`
 
 #### Scenario: A Unix socket address with a password
 

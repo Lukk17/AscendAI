@@ -70,6 +70,10 @@ form, and no log line of a NoVNC window, the browser pool or the browser guard s
 Amended a twenty-first time on 2026-12-02 after the security review of commit `d320bb8`: in D10 a `REDIS_URL` whose
 scheme is not `redis` or `rediss` refuses the settings before the rate limiter is built, with a message that names no
 part of it, and `redis_from_url` refuses the same schemes.
+Amended a twenty-second time on 2026-12-02 after the security review of commit `57b8dd0`: in D10 the settings and
+`redis_from_url` refuse a `REDIS_URL` that does not start with `redis://` or `rediss://` or that redis-py cannot read,
+such as an uppercase scheme or a password with an unencoded `/`, the startup banner shows only the scheme, host and port
+of `REDIS_URL`, and the promise covers the password and the user name of `REDIS_URL`, not its host.
 
 ## Context
 
@@ -548,14 +552,23 @@ set, and never writes the auth entry, with one warning. A save with no WAF cooki
 record changed 3 times, writes nothing. The memory store serves only a service that has no Redis client at all,
 because `REDIS_URL` is empty. Since the twentieth amendment a `REDIS_URL` that is set but is no Redis URL refuses
 startup with `RuntimeError("REDIS_URL is not a Redis URL: <type>")`, raised without its cause, so a typing error in the
-address never moves sessions to memory and no log line or error shows the text, which can hold the password. Since the
+address never moves sessions to memory and no log line or error shows its password or its user name. Since the
 twenty-first amendment the settings also refuse, when they load and so before `src/api/rest/download_endpoints.py` and
-`src/main.py` hand `REDIS_URL` to the rate limiter, a `REDIS_URL` that is set and that Python's URL parser refuses or
-whose scheme is not `redis` or `rediss`, with the fixed message `REDIS_URL must use the scheme redis or rediss`. The
-`limits` package behind the rate limiter names the whole address when it refuses a scheme, such as `unix://` with a
-`password` query that redis-py accepts, and Python's URL parser names the host part when it refuses one. Pydantic
-shows no input of a refused setting, and `redis_from_url` refuses the same schemes through the same `require_redis_scheme` in
-`src/storage/redis_scheme.py`, as `REDIS_URL is not a Redis URL: ValueError`. An empty `REDIS_URL` stays accepted.
+`src/main.py` hand `REDIS_URL` to the rate limiter, a `REDIS_URL` that is set and that the rule refuses, with the fixed
+message `REDIS_URL must use the scheme redis or rediss`. Since the twenty-second amendment that rule,
+`require_redis_scheme` in `src/storage/redis_scheme.py`, refuses a value that does not start with the literal
+`redis://` or `rediss://`, so an uppercase scheme or a leading space is refused when the settings load and not first by
+the rate limiter, and a value that redis-py's `parse_url` or Python's URL parser refuses, such as a password with an
+unencoded `/` whose first part the parser reads as the port. The `limits` package behind the rate limiter reads the raw
+value with redis-py: it names the whole address when it refuses a scheme, such as `unix://` with a `password` query
+that redis-py accepts, and redis-py names the part of the password it read as the port. Pydantic shows no input of a
+refused setting, and `redis_from_url` calls the same rule, as `REDIS_URL is not a Redis URL: ValueError`. An empty
+`REDIS_URL` stays accepted. A password with `/` or another reserved character must be percent-encoded. The startup
+banner shows only the scheme, host and port of `REDIS_URL`, read with `url_origin` of `ascend-python-common`, and shows
+the unreadable address text without a probe when that gives nothing, because a password with an unencoded `/` that
+redis-py still reads, such as `redis://:123/abc@redis:6379/0`, leaves the rest of the password in what the URL parser
+takes for the path. The promise covers the password and the user name of `REDIS_URL`, not its host: the banner shows
+the host and port by design, and a redis-py connection error carries them.
 Every other Redis client of the service, the crawl jobs, the downloads, the crawl worker, the extraction recipes and the
 readiness probe, is made through the same `redis_from_url` in `src/storage/redis_url.py`. With a Redis client, a Redis call that fails during a read
 makes the read answer that no session is stored, as when Redis holds no key, and a Redis call that fails during a save,
@@ -899,7 +912,10 @@ all seven checks of that time to the library guard, and its tests for status and
   and the MCP tool `session_clear` fails with `storage_unavailable: `, and a NoVNC window with a new login polls on
   until its save succeeds or the window times out.
 - A `REDIS_URL` that is set but is no Redis URL, or whose scheme is not `redis` or `rediss`, stops the service at
-  startup. A Redis reached through a Unix socket (`unix://`) is not supported.
+  startup. A Redis reached through a Unix socket (`unix://`) is not supported. A `REDIS_URL` that does not start with
+  the lowercase `redis://` or `rediss://`, or whose password holds an unencoded `/` or another reserved character that
+  redis-py cannot read, stops it too, so such a password must be percent-encoded. The startup banner shows the host and
+  port of Redis, never its password or user name.
 
 ## Alternatives considered
 

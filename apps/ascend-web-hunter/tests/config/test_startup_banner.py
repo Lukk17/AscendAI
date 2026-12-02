@@ -33,6 +33,7 @@ from src.config.startup_banner import (
 from src.crawl import result_store as result_store_module
 from src.crawl.result_store import ExpiryRuleStatus, retention_days
 from src.main import REST_ROUTERS
+from src.observability.safe_address import UNREADABLE_ADDRESS
 
 
 class _Resp200:
@@ -267,7 +268,7 @@ def test_failed_redis_probe_logs_neither_the_password_nor_the_error_text(
     # then
     assert result.status == FAILED
     messages = [record.getMessage() for record in caplog.records]
-    assert messages == ["TCP probe failed for redis://127.0.0.1:6379/0: OSError"]
+    assert messages == ["TCP probe failed for redis://127.0.0.1:6379: OSError"]
 
 
 def test_blocklist_entry_reports_rule_count_when_loaded() -> None:
@@ -460,8 +461,57 @@ def test_banner_redis_line_shows_no_query(
         check = _redis_check_sync()
 
     # then
-    assert check.target == "redis://127.0.0.1:6379/0"
+    assert check.target == "redis://127.0.0.1:6379"
     assert "password=x" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "redis_url",
+    [
+        "redis://:123/abc@redis:6379/0",
+        "redis://:/abc@host:6379/0",
+        "redis://us/er:pw@host",
+        "redis://:Ab3/x@host",
+    ],
+    ids=[
+        "slash-in-the-password",
+        "password-starts-with-a-slash",
+        "slash-in-the-user-name",
+        "password-read-as-port",
+    ],
+)
+def test_banner_redis_line_shows_no_part_of_a_password_or_user_name_with_an_unencoded_slash(
+    redis_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    monkeypatch.setattr(settings, "REDIS_URL", redis_url)
+
+    # when
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch.object(urllib.request, "urlopen", return_value=_Resp200()),
+        patch("src.config.startup_banner.socket.create_connection", side_effect=OSError(redis_url)),
+    ):
+        text = "\n".join(build_service_banner(REST_ROUTERS))
+
+    # then
+    for fragment in ("abc", "Ab3", "pw", "x@"):
+        assert fragment not in text
+        assert fragment not in caplog.text
+    assert f"{UNREADABLE_ADDRESS} [{FAILED}]" in text
+
+
+def test_banner_redis_line_reports_an_address_the_parser_refuses_as_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    monkeypatch.setattr(settings, "REDIS_URL", "redis://:supersecret@[::1:6379/0")
+
+    # when
+    check = _redis_check_sync()
+
+    # then
+    assert check == BannerCheck(label="Redis", target=UNREADABLE_ADDRESS, status=FAILED)
 
 
 def test_banner_redis_check_strips_user_info_on_render() -> None:

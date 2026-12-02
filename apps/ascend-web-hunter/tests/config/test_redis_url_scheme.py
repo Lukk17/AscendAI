@@ -48,8 +48,19 @@ def _run_python(
         f"admin:{_PASSWORD}@redis.internal:6379/0",
         f"redis://:{_PASSWORD}@[::1:6379/0",
         f"redis://:{_PASSWORD}@redis\uff03internal:6379/0",
+        f"REDIS://:{_PASSWORD}@redis.internal:6379/0",
+        f" redis://:{_PASSWORD}@redis.internal:6379/0",
+        f"redis://:{_PASSWORD[:3]}/{_PASSWORD[3:]}@redis.internal:6379/0",
     ],
-    ids=["unix-socket", "no-scheme", "unparsable", "netloc-refused-by-the-parser"],
+    ids=[
+        "unix-socket",
+        "no-scheme",
+        "unparsable",
+        "netloc-refused-by-the-parser",
+        "uppercase-scheme",
+        "leading-space",
+        "unencoded-slash-in-the-password",
+    ],
 )
 def test_a_redis_url_without_the_redis_or_rediss_scheme_refuses_the_settings_without_showing_it(
     redis_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -64,8 +75,8 @@ def test_a_redis_url_without_the_redis_or_rediss_scheme_refuses_the_settings_wit
     # then
     assert "REDIS_URL" in str(refused.value)
     assert _SCHEME_REFUSAL in str(refused.value)
-    assert _PASSWORD not in str(refused.value)
-    assert _PASSWORD not in caplog.text
+    assert _PASSWORD[:3] not in str(refused.value)
+    assert _PASSWORD[:3] not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -108,3 +119,22 @@ def test_the_service_refuses_a_unix_socket_url_before_building_the_rate_limiter(
     assert "unknown storage scheme" not in answer.stderr
     assert _PASSWORD not in answer.stderr
     assert _PASSWORD not in answer.stdout
+
+
+@pytest.mark.parametrize(
+    "redis_url",
+    ["redis://:pa55/word@redis.internal:6379/0", "REDIS://:pa55word@redis.internal:6379/0"],
+    ids=["unencoded-slash-in-the-password", "uppercase-scheme"],
+)
+def test_the_service_refuses_a_url_redis_py_cannot_read_at_settings_load_without_showing_it(
+    redis_url: str, tmp_path: Path
+) -> None:
+    # when
+    answer = _run_python(PROJECT_ROOT, "-c", "import src.main", HOME=str(tmp_path), REDIS_URL=redis_url)
+
+    # then
+    assert answer.returncode == 1
+    assert "pydantic_core._pydantic_core.ValidationError" in answer.stderr
+    assert f"Value error, {_SCHEME_REFUSAL}" in answer.stderr
+    assert "pa55" not in answer.stderr
+    assert "pa55" not in answer.stdout
