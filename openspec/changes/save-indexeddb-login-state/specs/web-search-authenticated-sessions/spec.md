@@ -577,6 +577,70 @@ With a Redis client, a session SHALL be read and written in Redis only. A Redis 
 - **WHEN** a save of login L2 failed during a Redis outage, Redis still holds login L1, and Redis is back
 - **THEN** the read serves L1
 
+### Requirement: An import or a clear that Redis could not complete is refused
+
+With a Redis client, a session import that Redis did not store and a clear that Redis did not delete SHALL answer 503 with the code `storage_unavailable` on REST, and the MCP tool `session_clear` SHALL fail with `storage_unavailable: `. A failed import SHALL purge no read cache. A NoVNC save of a new login that stored nothing SHALL be tried again at the next login poll.
+
+#### Scenario: An import during a Redis outage
+
+- **WHEN** Redis fails while `POST /api/v2/web/session/import` stores a login
+- **THEN** the response is 503 `application/problem+json` with `code` `storage_unavailable`
+- **AND** no read cache is purged
+
+#### Scenario: A clear during a Redis outage
+
+- **WHEN** Redis fails while `POST /api/v2/web/session/clear` or the MCP tool `session_clear` deletes a session
+- **THEN** REST answers 503 with `code` `storage_unavailable` and the MCP tool fails with a text that starts with `storage_unavailable: `
+
+#### Scenario: A new NoVNC login during a short Redis outage
+
+- **WHEN** a human logs in inside a NoVNC window, the first save fails on Redis, and Redis is back at the next login poll
+- **THEN** the next login poll saves the login and the flow ends resolved
+
+### Requirement: A new NoVNC login drops what the site held at the login wall
+
+A NoVNC save that replaces the login SHALL also keep no cookie, localStorage item or IndexedDB record of the site itself that the window held with the same identity and value at its last poll that still showed the login wall. One the login set or changed after that poll SHALL be kept.
+
+#### Scenario: A token the old login rotated in the window
+
+- **WHEN** the old login rotates its own-site refresh token while the login wall is shown, and the human then logs in to another account
+- **THEN** the saved login holds no such token
+
+#### Scenario: A key the page rewrote before the login
+
+- **WHEN** the page rewrites its `last_user` localStorage key while the login wall is shown, and the login leaves it as it was
+- **THEN** the saved login holds no `last_user` key
+
+#### Scenario: The session cookie the login sets
+
+- **WHEN** the login sets a session cookie, or gives one a new value, after the last poll that showed the login wall
+- **THEN** the saved login holds that session cookie
+
+### Requirement: A REDIS_URL that is no Redis URL stops the service
+
+When `REDIS_URL` is set but is no Redis URL, the service SHALL refuse to start with an error that names only the type of the parse failure, and SHALL NOT keep sessions in memory. No log line and no error of any Redis client of the service SHALL show any part of `REDIS_URL`.
+
+#### Scenario: A password with a slash
+
+- **WHEN** `REDIS_URL` is `redis://:pa55/word@redis.internal:6379/0`
+- **THEN** the service stops at startup with `REDIS_URL is not a Redis URL: ValueError`
+- **AND** no log line and no error holds `pa55`
+
+### Requirement: A stored session text that is no JSON object reads as no session
+
+A stored session text that is not JSON, holds a number that is not finite, is a JSON value that is not an object, or nests too deep for the parser SHALL read as no stored session with one warning, and the next save SHALL replace it. For a value that is not an object, and for a text nested too deep, the warning SHALL name only the type.
+
+#### Scenario: A JSON list is stored
+
+- **WHEN** Redis holds `[]` under the key of a session
+- **THEN** a read has no stored session and one warning names `list`
+- **AND** the next save stores its record over it
+
+#### Scenario: A text nested too deep is stored
+
+- **WHEN** Redis holds a text nested deeper than the parser can read under the key of a session
+- **THEN** a read has no stored session and one warning names `RecursionError`
+
 ### Requirement: A slide never makes an expired login valid again
 
 The slide of the auth TTL SHALL write nothing when the stored auth entry no longer authenticates.

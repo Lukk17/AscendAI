@@ -60,7 +60,13 @@ same day after the security review of commit `2648de6` (owner decisions 163 and 
 only a service with no Redis client, and with one a Redis failure writes nothing and reads as no stored session, a
 window compares the stored auth state with its basis whatever its validity and stays lost once its login changed, the
 window record is read from the browser after the guard and compares origins in the form a browser serializes them,
-and the window's own removal of IndexedDB moves its basis.
+and the window's own removal of IndexedDB moves its basis. Amended a twentieth time on 2026-12-02 after the security
+review of commit `0a06a45` (owner decisions 163 and 165): in D10 an import or a clear that Redis could not store or
+delete answers 503 `storage_unavailable`, a window whose save of a new login stored nothing polls on and saves again, a
+save of a new login also drops each own-site entry the window held with the same value at its last poll that still
+showed the login wall, a `REDIS_URL` that is no Redis URL refuses startup and no log line or error shows its text, a
+stored text that is no JSON object or nests too deep reads as no record, a left-out origin is compared in its browser
+form, and no log line of a NoVNC window, the browser pool or the browser guard shows the text of a browser error.
 
 ## Context
 
@@ -453,6 +459,20 @@ read of the window fell back to cookies and localStorage, and keeps having no `i
 `tests/integration/test_storage_state_without_indexed_db.py` to give such an origin no `indexedDB` key, while the same
 read with `indexed_db=True` gives it its database. An import has no window and keeps everything it is given.
 
+The value rule on the site itself misses a part the old login wrote while the window was open, before the human logged
+in. A rotated refresh token of the old account, or a `last_user` key the page rewrote at load, has a new value, so the
+value rule keeps it, and the new login would carry it. Since the twentieth amendment the window also remembers the
+own-site cookies, localStorage items and IndexedDB records it held, each by identity and value, at its last poll that
+still showed the login wall. `at_login_wall` in `src/reader/cloudflare/cookie_manager.py` records them on every such
+poll, and each poll replaces the record of the poll before. A save of a new login drops each own-site part whose
+identity and value were present at that wall poll, besides each part the replay gave unchanged. A part the login set or
+changed after that poll is kept, such as the session cookie the login sets. The rule costs every own-site part that the
+site wrote before the login and the login left alone, such as a device id, and a sign-in in steps, where the site sets
+its session cookie at the password step and a later poll still shows a wall for a second factor, drops that cookie
+when it is unchanged at that later poll. An IndexedDB record whose encoded value the poll reads only as a placeholder
+never matches a wall entry and is kept. Other sites keep the identity rule alone, because a part the wall poll
+saw there may be the login provider's new state of the new account.
+
 The drop relies on Chromium handing back each part under the identity and with the value it was restored with. That
 was measured on 2026-12-02 with Patchright 1.60.0 and Chromium 148.0.7778.96 on the host in
 `tests/integration/test_window_replay_round_trip.py`: a state with a domain cookie of another site, a host-only cookie
@@ -473,7 +493,10 @@ nineteenth amendment the window reads `storage_state(indexed_db=True)` of its co
 before its first navigation, through `_whole_storage_state`, and builds its cookies, items and records from that read,
 and the window record and the save of a new login both compare an origin as `browser_origin` in
 `src/session/cookie_shape.py` gives it: scheme and host in lower case, the host in ASCII, and no default port. When that
-read falls back to no IndexedDB, the records also come from the state sent to the browser. `left_out` still comes from
+read falls back to no IndexedDB, the records also come from the state sent to the browser.
+`test_a_record_a_window_holds_only_through_the_state_it_was_sent_comes_back_identical` in
+`tests/integration/test_window_replay_round_trip.py` checks that path for one record: the record the window takes from
+the sent state has the identity and value of the same record read back from the browser. `left_out` still comes from
 the replay.
 
 A save that does not replace the login, such as a solved CAPTCHA while the site's own login is still there, keeps the
@@ -481,7 +504,9 @@ origins left out (owner decision 165). When such a save replaces a valid stored 
 digest the window recorded, and the state of the window still holds every own-site login entry of that entry with its
 value, `save_storage_state` adds after the origins of the window each origin the window recorded as left out and does
 not hold, as the stored entry holds it at the save, the first `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` of them in stored
-order, so the origins carried over do not grow with every save of one login. An own-site login entry is a cookie, a
+order, so the origins carried over do not grow with every save of one login. The origins the window holds, the origins
+it recorded as left out and the origins of the stored entry are all compared as `browser_origin` gives them, so an
+origin imported as `https://IdP.example:443` that the window holds as `https://idp.example` is not added twice. An own-site login entry is a cookie, a
 localStorage item or an IndexedDB record the site set on its own registrable domain, as `site_login_entries` reads it.
 When the human changed account inside a CAPTCHA window, one of them changed value, and the save carries nothing over,
 because the origins left out belong to the old account. When the stored state changed after the window opened, other
@@ -497,7 +522,7 @@ entry, and hands the window back marked lost, so no later save of that window th
 entry. Comparing cookie and storage names alone let such a save write the capture of the window over a login that
 landed while the window was open, for example an import of another account under the same cookie names. Comparing the
 digest of a valid stored login only, as the eighteenth amendment did, let it write the capture back as the stored login
-after `POST /api/v2/session/clear`, after the login expired and left Redis, or after a browser tier stored a record of
+after `POST /api/v2/web/session/clear`, after the login expired and left Redis, or after a browser tier stored a record of
 WAF clearance only, because each of those leaves no valid stored login to compare. The lost mark closes the same gap for
 a second save after the first one kept a newer login that was then cleared. A save that stores nothing for the window
 hands the window back unchanged, and a save of a new login that stores nothing hands it back lost, because the browser
@@ -517,20 +542,35 @@ lost. A browser tier that stores its WAF clearance while a new NoVNC login lands
 back. After 3 changed reads a save of a new login writes the record built from its last read over the stored one with
 one warning, because a new login must not be lost. Any other save then merges only its WAF entry, again as a compare and
 set, and never writes the auth entry, with one warning. A save with no WAF cookie, or whose WAF merge also finds the
-record changed 3 times, writes nothing. The memory store serves only a service that has no Redis client at all, because
-`REDIS_URL` is empty or no client could be made from it. With a Redis client, a Redis call that fails during a read
+record changed 3 times, writes nothing. The memory store serves only a service that has no Redis client at all,
+because `REDIS_URL` is empty. Since the twentieth amendment a `REDIS_URL` that is set but is no Redis URL refuses
+startup with `RuntimeError("REDIS_URL is not a Redis URL: <type>")`, raised without its cause, so a typing error in the
+address never moves sessions to memory and no log line or error shows the text, which can hold the password. Every
+other Redis client of the service, the crawl jobs, the downloads, the crawl worker, the extraction recipes and the
+readiness probe, is made through the same `redis_from_url` in `src/storage/redis_url.py`. With a Redis client, a Redis call that fails during a read
 makes the read answer that no session is stored, as when Redis holds no key, and a Redis call that fails during a save,
 a write over, a slide, a removal of IndexedDB or a clear writes nothing more, in Redis or in memory, and logs one error
 line that names the site, the profile and the exception type only, never the exception text, which can hold the Redis
 address. The eighteenth amendment kept a save in the memory store during a Redis outage and reconciled the two stores by
 `saved_at` on the next read. Such a memory copy could later replace a newer login in Redis, or a newer login could be
-lost, so it is gone. A Redis text that is no JSON, or holds a number that is not finite, reads as no record with one
-warning, and the next save replaces it. Sliding the lifetime of a login after a read is the same compare and set, so it
+lost, so it is gone. A NoVNC save, a browser tier save and a slide stay best effort. `POST /api/v2/web/session/import`
+calls `import_login`, which raises `SessionStoreUnavailableError` when Redis stored nothing, and a clear raises the
+same error when Redis deleted nothing, so both answer 503 `storage_unavailable` on REST, and the MCP tool
+`session_clear` fails with `storage_unavailable: `. Before, both answered success, and a caller believed a login stored
+or an old login gone. The import purges the read cache only after the store took the login. A save of a new login in
+a NoVNC window that stored nothing hands the window back lost, as above, and the login poll then logs one warning and
+polls on, so the next poll saves the login again instead of ending the flow with a login the store does not hold. A
+Redis text that is no JSON, or holds a number that is not finite, reads as no record with one warning, and the next save
+replaces it. Since the twentieth amendment so does a JSON value that is not an object and a text nested too deep for the
+parser, whose warning names only the type, and the next save replaces it too. Sliding the lifetime of a login after a read is the same compare and set, so it
 never writes an old login back either, and a record that changes 3 times keeps its lifetime. A slide of an auth entry
 that no longer authenticates writes nothing, so an expired login is never made valid again by a new date. Like every
 other read and write of a stored session, a save writes nothing while `stored_sessions_allowed` refuses. One log line
 names the number of origins kept, never a key or a value. `SESSION_AUTH_TTL_SECONDS` is at least 1 and refused at
 startup below it, because every save in Redis sets it as the lifetime of the key and Redis refuses a lifetime of 0.
+No log line of a NoVNC window, of the browser pool or of the browser guard writes the text of a browser error, because a
+Playwright error repeats the address it failed on, query included. Each writes the error type only, and the failed first
+navigation of a window writes its address without the query.
 
 `5-crawlee_adaptive` restores the replay with `set_storage_state` in a context Crawlee made. Measured on 2026-12-02 with
 Chromium 148.0.7778.96 on the host in `tests/integration/test_set_storage_state_replaces_state.py`: after a second
@@ -842,6 +882,13 @@ all seven checks of that time to the library guard, and its tests for status and
   state.
 - A store whose layout is long and whose records hold few values can spend its key budget and lose its later records,
   at the import and at every save.
+- A save of a new login drops each own-site part the window held with the same value at its last poll that still showed
+  the login wall, so a device id the site set before the login is dropped, and in a sign-in in steps a session cookie
+  set at the password step and unchanged at a later wall poll for a second factor is dropped too.
+- While Redis fails, `POST /api/v2/web/session/import` and `POST /api/v2/web/session/clear` answer 503 `storage_unavailable`
+  and the MCP tool `session_clear` fails with `storage_unavailable: `, and a NoVNC window with a new login polls on
+  until its save succeeds or the window times out.
+- A `REDIS_URL` that is set but is no Redis URL stops the service at startup.
 
 ## Alternatives considered
 

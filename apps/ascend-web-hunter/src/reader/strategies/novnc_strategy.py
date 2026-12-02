@@ -42,6 +42,7 @@ from src.reader.cloudflare.cookie_manager import (
     CookieManager,
     SiteEntry,
     WindowReplay,
+    at_login_wall,
     belongs_to_site,
     cookie_manager,
     site_login_entries,
@@ -689,7 +690,10 @@ async def _poll_login(
     own login state (see `site_login_entries`) gained or changed an entry since
     that wall. Only then is the whole storage state read and saved, replacing any stored login. A
     whole read that fell back to no IndexedDB and holds no new login entry is saved without replacing
-    the stored login, and the window polls on. After the first wall a login address still counts as a
+    the stored login, and the window polls on. So does a save of a new login that stored nothing, which
+    the next poll tries again. Every poll that shows the login wall hands its state to `at_login_wall`,
+    so the save of a new login leaves out the site's own entries that wall showed unchanged. After the
+    first wall a login address still counts as a
     wall only when its origin and path are one the window already saw as a wall. A window opened on a
     valid stored login whose first rendered page of the site is content, not a
     login wall, settles as already authenticated.
@@ -716,6 +720,9 @@ async def _poll_login(
             progress.login_addresses.add(address)
         if on_site:
             progress.login_wall_entries = entries
+        progress.window_replay = await asyncio.to_thread(
+            at_login_wall, progress.window_replay, storage_state, progress.site
+        )
 
         return None
     if not on_site:
@@ -744,6 +751,14 @@ async def _poll_login(
         logger.warning(
             "NoVNC Strategy: the login of flow_id=%s slot=%s was seen only in IndexedDB the window could not "
             "save, kept the stored login and polling on",
+            flow.flow_id,
+            flow.window.slot,
+        )
+
+        return None
+    if progress.window_replay.lost:
+        logger.warning(
+            "NoVNC Strategy: the login of flow_id=%s slot=%s could not be saved, polling on to save it again",
             flow.flow_id,
             flow.window.slot,
         )
@@ -803,7 +818,7 @@ async def _poll_once(
             "NoVNC Strategy: Transient error syncing session cookies for flow_id=%s slot=%s: %s",
             flow.flow_id,
             flow.window.slot,
-            e,
+            type(e).__name__,
         )
 
         return None, True
@@ -835,7 +850,7 @@ async def _close_browser(browser: Any, flow: NoVNCFlow) -> None:
             "NoVNC Strategy: browser close failed for flow_id=%s slot=%s: %s",
             flow.flow_id,
             flow.window.slot,
-            e,
+            type(e).__name__,
         )
 
 
@@ -1019,10 +1034,11 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
         )
     except Exception as e:
         logger.warning(
-            "NoVNC Strategy: Initial navigation failed for flow_id=%s slot=%s: %s",
+            "NoVNC Strategy: Initial navigation failed for %s flow_id=%s slot=%s: %s",
+            address_without_query(flow.url),
             flow.flow_id,
             flow.window.slot,
-            e,
+            type(e).__name__,
         )
 
     outcome = await _poll_until_settled(browser, page, responses, context, flow, progress, deadline)

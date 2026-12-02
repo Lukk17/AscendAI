@@ -37,14 +37,14 @@ class BrowserPool:
                 try:
                     await self._browser.close()
                 except Exception as e:
-                    logger.warning(f"BrowserPool: error closing browser on shutdown: {e}")
+                    logger.warning("BrowserPool: error closing browser on shutdown: %s", type(e).__name__)
                 self._browser = None
 
             if self._playwright is not None:
                 try:
                     await self._playwright.stop()
                 except Exception as e:
-                    logger.warning(f"BrowserPool: error stopping playwright on shutdown: {e}")
+                    logger.warning("BrowserPool: error stopping playwright on shutdown: %s", type(e).__name__)
                 self._playwright = None
 
     async def get_browser(self) -> Browser:
@@ -68,7 +68,9 @@ class BrowserPool:
             try:
                 await self._playwright.stop()
             except Exception as e:
-                logger.warning(f"BrowserPool: error stopping prior playwright on relaunch: {e}")
+                logger.warning(
+                    "BrowserPool: error stopping prior playwright on relaunch: %s", type(e).__name__
+                )
             self._playwright = None
 
         self._playwright = await async_playwright().start()

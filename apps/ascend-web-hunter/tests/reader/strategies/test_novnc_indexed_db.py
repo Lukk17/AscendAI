@@ -142,7 +142,7 @@ async def test_a_resolved_captcha_saves_the_state_read_with_indexed_db() -> None
     storage_state = AsyncMock(return_value=full_state)
     page = _page(_HOME_URL, _ARTICLE)
     context = _context(page, storage_state, cookies=[clearance])
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch(_SAVE, new=save):
@@ -165,7 +165,7 @@ async def test_a_login_seen_only_in_indexed_db_resolves_and_saves_it() -> None:
     context = _context(page, storage_state)
     flow = _flow(_SIGNIN_URL, "login")
     progress = _FlowProgress(site=_SITE)
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch(_SAVE, new=save):
@@ -189,7 +189,7 @@ async def test_an_indexed_db_the_browser_cannot_serialize_falls_back_to_cookies_
     page = _page(_HOME_URL, _ARTICLE)
     clearance = {"name": "cf_clearance", "value": "c", "domain": ".www.shop-site.com", "path": "/"}
     context = _context(page, storage_state, cookies=[clearance])
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch(_SAVE, new=save):
@@ -277,7 +277,7 @@ async def test_a_login_written_only_to_indexed_db_on_the_same_address_resolves()
     # given
     frame = _frame(_HOME_URL, _live_read(), _live_read(_firebase_database()))
     storage_state = AsyncMock(side_effect=[_signed_out_state(), _signed_in_state()])
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     outcomes = await _wall_then_content(frame, storage_state, save)
@@ -293,7 +293,7 @@ async def test_an_unchanged_live_indexed_db_on_the_same_address_does_not_resolve
     # given
     frame = _frame(_HOME_URL, _live_read(_firebase_database()), _live_read(_firebase_database()))
     storage_state = AsyncMock(return_value=_signed_in_state())
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     outcomes = await _wall_then_content(frame, storage_state, save)
@@ -311,7 +311,7 @@ async def test_an_encoded_value_reads_alike_from_the_whole_state_and_a_live_fram
     ]
     live = _app_database({"keyEncoded": True, "valueEncoded": True})
     frame = _frame(_HOME_URL, None, _live_read(live))
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     outcomes = await _wall_then_content(frame, AsyncMock(return_value=whole), save)
@@ -331,7 +331,7 @@ async def test_a_database_left_out_of_a_live_read_for_its_size_keeps_its_last_wh
     context = _context(page, AsyncMock(return_value=whole))
     flow = _flow(_HOME_URL, "login")
     progress = _FlowProgress(site=_SITE)
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch(_SAVE, new=save):
@@ -352,7 +352,7 @@ async def test_a_database_left_out_of_a_live_read_and_never_read_whole_is_not_ju
     # given
     truncated = {"name": "app-cache", "truncated": True}
     frame = _frame(_HOME_URL, _live_read(), _live_read(truncated))
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     outcomes = await _wall_then_content(frame, AsyncMock(return_value=_signed_out_state()), save)
@@ -366,7 +366,7 @@ async def test_a_frame_read_without_indexed_db_keeps_the_indexed_db_last_read() 
     # given
     without_indexed_db = {"origin": _ORIGIN, "localStorage": []}
     frame = _frame(_HOME_URL, without_indexed_db, without_indexed_db)
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     outcomes = await _wall_then_content(frame, AsyncMock(return_value=_signed_in_state()), save)
@@ -440,7 +440,7 @@ async def test_an_indexed_db_login_the_whole_read_cannot_capture_keeps_the_store
     unreadable = PatchrightError("Unable to serialize IndexedDB: DataCloneError")
     frame = _frame(_HOME_URL, _live_read(), _live_read(_firebase_database()))
     storage_state = AsyncMock(side_effect=[_signed_out_state(), unreadable, _signed_out_state()])
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     outcomes = await _wall_then_content(frame, storage_state, save)
@@ -463,7 +463,7 @@ async def test_a_cookie_login_resolves_when_the_whole_read_falls_back_to_no_inde
     context.cookies = AsyncMock(side_effect=[[], [login_cookie]])
     flow = _flow(_HOME_URL, "login")
     progress = _FlowProgress(site=_SITE)
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch(_SAVE, new=save):

@@ -27,7 +27,6 @@ from src.fetch.pinned_fetch import browser_url
 from src.reader.browser_guard import web_hunter_fetch_policy
 from src.reader.cache_purge import publish_purge
 from src.reader.cloudflare.cookie_manager import (
-    PRODUCED_BY_IMPORT,
     USER_AGENT_MAX_CHARS,
     cookie_manager,
     holds_login_state,
@@ -658,7 +657,9 @@ async def clear_session(request: SessionClearRequest) -> dict[str, Any]:
     Delete the stored session for a URL + profile, including any cached read
     results for that domain.
 
-    Idempotent: always returns 200, whether or not a session existed.
+    Idempotent: returns 200 whether or not a session existed. Returns 503
+    with code `storage_unavailable` when the session store could not be
+    reached, which deletes nothing and purges no cache.
     """
     url_str = browser_url(str(request.url))
     existed = await session_manager.clear(url_str, request.profile)
@@ -684,7 +685,9 @@ async def import_session(request: SessionImportRequest) -> dict[str, Any]:
     cookie, or one localStorage entry or IndexedDB record the site set on its
     own origin, must belong to the domain. Drops other-domain cookies and
     origins, saves with the import provenance, and purges the domain read
-    cache like a clear.
+    cache like a clear. Returns 503 with code `storage_unavailable` when the
+    session store could not be reached, which stores nothing and purges no
+    cache.
     """
     url_str = str(request.url)
     parsed_host = urlparse(url_str).hostname or ""
@@ -710,14 +713,7 @@ async def import_session(request: SessionImportRequest) -> dict[str, Any]:
         )
 
     user_agent = request.user_agent or random.choice(web_reader.user_agents)
-    await cookie_manager.save_storage_state(
-        url_str,
-        filtered_state,
-        user_agent,
-        effective_profile,
-        produced_by=PRODUCED_BY_IMPORT,
-        replaces_login=True,
-    )
+    await cookie_manager.import_login(url_str, filtered_state, user_agent, effective_profile)
     web_reader.clear_cache_for_domain(domain)
     await publish_purge(domain)
 

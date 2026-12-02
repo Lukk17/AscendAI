@@ -459,6 +459,24 @@ after the last of them. The later three add their own lines.
 - The slide of a login's lifetime writes nothing for an auth entry that has expired. Before, it gave an expired
   login a new date and made it valid again. ADR-022 D10 records it.
 - A record of what a NoVNC window replayed no longer shows the origins its replay left out in its text form.
+- `POST /api/v2/web/session/import` answers 503 `storage_unavailable` when Redis did not store the login, and purges no
+  read cache. `POST /api/v2/web/session/clear` answers 503 `storage_unavailable`, and the MCP tool `session_clear` fails
+  with `storage_unavailable: `, when Redis did not delete the session. Before, both answered success while Redis
+  stored or deleted nothing. A NoVNC window whose save of a new login stored nothing polls on and saves again at the
+  next poll, instead of ending the flow with a login the store does not hold. ADR-022 D10 records it.
+- A NoVNC save of a new login also drops each own-site cookie, localStorage item and IndexedDB record the window held
+  with the same value at its last poll that still showed the login wall. Before, a token the old login rotated in the
+  window, or a `last_user` key the page rewrote before the login, was saved into the new login. A part the site set
+  before the login and the login left alone, such as a device id, is dropped too. ADR-022 D10 records it.
+- A `REDIS_URL` that is set but is no Redis URL stops the service at startup with `REDIS_URL is not a Redis URL:`
+  and the type of the parse failure. Before, the session store fell back to memory and the log line could show the
+  address with its password. No Redis client of the service shows the text of `REDIS_URL` in a log line or an error.
+- A stored session text that is a JSON value other than an object, or nests too deep for the parser, reads as no
+  session with one warning that names the type, instead of failing the read.
+- A solved CAPTCHA compares the origins its replay left out in the form the browser writes them, so an origin
+  imported as `https://IdP.example:443` is not added a second time.
+- No log line of a NoVNC window, the browser pool or the browser guard shows the text of a browser error, which can
+  repeat the address with its query. The failed first navigation of a window logs its address without the query.
 
 ## [0.0.15] - <release date>
 

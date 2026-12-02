@@ -3,7 +3,6 @@ import logging
 from functools import partial
 from typing import TYPE_CHECKING
 
-import redis.asyncio as redis
 import uvicorn
 from ascend_python_common.app import ServiceDefinition, create_service_app
 from ascend_python_common.errors import McpRefusalMiddleware
@@ -31,8 +30,10 @@ from src.reader.document_router import close_document_router
 from src.reader.novnc.flow_registry import novnc_flow_registry
 from src.reader.web_reader import clear_all_caches, purge_domain_everywhere
 from src.runtime.browser_pool import browser_pool
+from src.storage.redis_url import redis_from_url
 
 if TYPE_CHECKING:
+    import redis.asyncio as redis
     from ascend_python_common.readiness import ProbeCallable, ProbeResult
     from fastapi import FastAPI
 
@@ -96,7 +97,7 @@ class _ServiceLifespan:
         self._downloads = DownloadModule()
 
     def _build_crawl_worker(self) -> Worker:
-        self._crawl_redis = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+        self._crawl_redis = redis_from_url(settings.REDIS_URL)
         return Worker(self._crawl_redis)
 
     async def _start_result_expiry(self, worker: Worker) -> None:

@@ -570,11 +570,11 @@ async def test_slide_auth_ttl_no_op_when_no_auth_entry() -> None:
 
 
 # ---------------------------------------------------------------------------
-# In-memory fallback observable log
+# No in-memory fallback while Redis is configured
 # ---------------------------------------------------------------------------
 
 
-def test_redis_configured_but_unreachable_logs_fallback(caplog: pytest.LogCaptureFixture) -> None:
+def test_a_redis_url_that_cannot_be_used_logs_no_in_memory_fallback(caplog: pytest.LogCaptureFixture) -> None:
     # given
     CookieManager._instance = None
 
@@ -582,16 +582,16 @@ def test_redis_configured_but_unreachable_logs_fallback(caplog: pytest.LogCaptur
     with (
         patch("src.reader.cloudflare.cookie_manager.settings.REDIS_URL", "redis://localhost:6379"),
         patch(
-            "src.reader.cloudflare.cookie_manager.redis.from_url",
-            side_effect=RuntimeError("connection refused"),
+            "src.reader.cloudflare.cookie_manager.redis_from_url",
+            side_effect=RuntimeError("REDIS_URL is not a Redis URL: ValueError"),
         ),
         caplog.at_level("INFO"),
+        pytest.raises(RuntimeError),
     ):
-        m = CookieManager()
+        CookieManager()
 
     # then
-    assert m.redis_client is None
-    assert any("in-memory fallback" in r.message or "unreachable" in r.message for r in caplog.records)
+    assert "in-memory fallback" not in caplog.text
 
 
 # ---------------------------------------------------------------------------

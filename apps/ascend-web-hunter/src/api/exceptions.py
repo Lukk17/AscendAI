@@ -84,6 +84,14 @@ class NoCookiesForDomainError(ValueError):
     pass
 
 
+class SessionStoreUnavailableError(Exception):
+    """Raised when the session store failed, so a session import stored nothing or a clear deleted nothing."""
+
+    def __init__(self) -> None:
+        self.message = "The session store could not be reached."
+        super().__init__(self.message)
+
+
 class TierDisabledError(ValueError):
     """Raised when a caller selects a tier the operator switched off.
 

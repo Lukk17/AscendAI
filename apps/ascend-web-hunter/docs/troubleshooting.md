@@ -67,8 +67,10 @@ interface the container can see.
 For a native run outside Docker, point `REDIS_URL` at `127.0.0.1` rather than `localhost`. Where `localhost`
 resolves to the IPv6 address first, as measured on a Windows host, the asyncio Redis client times out against a
 Redis that listens on IPv4 only. Every read of a stored session then answers that none is stored, and every save,
-slide and clear writes nothing and logs one `[CookieManager] Could not ... Redis failed` error line. `127.0.0.1`
-behaves the same on Windows, Linux and macOS, which is why it is the default.
+slide and clear writes nothing and logs one `[CookieManager] Could not ... Redis failed` error line. A session import
+or clear then answers 503 `storage_unavailable`. A `REDIS_URL` that is set but is no Redis URL, such as a password with
+a `/` that is not percent-encoded as `%2F`, stops the service at startup with `REDIS_URL is not a Redis URL:` and the
+type of the parse failure. `127.0.0.1` behaves the same on Windows, Linux and macOS, which is why it is the default.
 
 `docker compose exec` is identical in both shells.
 
@@ -98,7 +100,8 @@ longer to solve, the task exits without saving the session.
 - Verify the user actually navigated away from the challenge page; the monitor exits early once `page.url`
   changes off the challenge URL.
 - Confirm Redis is reachable. While Redis fails, the capture is not saved anywhere, and the log holds one
-  `[CookieManager] Could not save the session of ...` error line with the site, the profile and the error type.
+  `[CookieManager] Could not save the session of ...` error line with the site, the profile and the error type. A
+  new login keeps its window open and is saved again at the next poll, until the save succeeds or the window times out.
 - Inspect `human_intervention_total` and `redis_ops_total{op="set"}` in `/metrics` to see whether the
   428 actually fired and whether the cookie was persisted.
 

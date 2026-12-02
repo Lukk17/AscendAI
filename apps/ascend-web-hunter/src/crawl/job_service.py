@@ -27,6 +27,7 @@ from src.fetch.pinned_fetch import browser_url
 from src.reader.browser_guard import web_hunter_fetch_policy
 from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.schema_extraction import check_schema_size
+from src.storage.redis_url import redis_from_url
 
 
 class CrawlJobService:
@@ -36,7 +37,7 @@ class CrawlJobService:
     @property
     def client(self) -> redis.Redis:
         if self._client is None:
-            self._client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+            self._client = redis_from_url(settings.REDIS_URL)
         return self._client
 
     @property

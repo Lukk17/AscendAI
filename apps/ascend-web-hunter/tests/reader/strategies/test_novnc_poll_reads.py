@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.config.config import settings
+from src.reader.cloudflare.cookie_manager import WindowReplay
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for, novnc_flow_registry
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies.main_frame_response import MainFrameResponses
@@ -159,7 +160,7 @@ async def test_a_resolved_captcha_reads_the_whole_state_once_and_saves_it() -> N
     page = _page(_ACCOUNT_URL, _ARTICLE)
     context = _context([page], cookies=[_clearance_cookie()], full_states=[full_state])
     flow = _flow(_ACCOUNT_URL, "captcha")
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch(_SAVE, new=save):
@@ -201,7 +202,7 @@ async def test_a_local_storage_change_in_a_live_site_frame_resolves_the_login(in
     )
     flow = _flow(_ACCOUNT_URL, "login")
     progress = _FlowProgress(site=_SITE)
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch(_SAVE, new=save):
@@ -228,7 +229,7 @@ async def test_a_token_written_just_before_a_redirect_resolves_at_the_first_poll
     )
     flow = _flow(f"{_ORIGIN_A}/signin", "login")
     progress = _FlowProgress(site=_SITE)
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch(_SAVE, new=save):
@@ -390,7 +391,7 @@ async def test_a_captcha_window_that_lands_on_a_file_resolves_and_saves_the_stat
     page = _page(_ACCOUNT_URL, _PDF_VIEWER)
     context = _context([page], cookies=[_clearance_cookie()], full_states=[full_state])
     responses = _recorded_responses((200, {"content-type": "application/pdf"}))
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch(_SAVE, new=save):
@@ -423,7 +424,7 @@ async def test_a_captcha_window_with_an_empty_page_that_is_no_served_file_stays_
     # given
     page = _page(_ACCOUNT_URL, _PDF_VIEWER)
     context = _context([page], cookies=[_clearance_cookie()])
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch(_SAVE, new=save):
@@ -446,7 +447,7 @@ async def test_a_logged_in_window_that_lands_on_a_file_settles_as_already_authen
     page = _page(_ACCOUNT_URL, _PDF_VIEWER)
     context = _context([page])
     responses = _recorded_responses((200, {"content-type": "application/pdf"}))
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch(_SAVE, new=save):

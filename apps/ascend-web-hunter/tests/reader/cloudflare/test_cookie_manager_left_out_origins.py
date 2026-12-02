@@ -209,6 +209,23 @@ async def test_a_captcha_save_without_a_window_replay_carries_nothing() -> None:
     assert _stored_origins(manager._memory_store[_MEMORY_KEY]) == window["origins"]
 
 
+async def test_a_captcha_save_carries_no_left_out_origin_the_window_holds_in_its_browser_form() -> None:
+    # given
+    manager = _fresh()
+    login = _stored_login(other_sites=_CAP)
+    login["origins"].append(_origin("https://IdP.example:443"))
+    await _save(manager, login, replaces_login=True)
+    held = _window_state(
+        _other_site(0, "window"), _other_site(1, "window"), _origin("https://idp.example", "window")
+    )
+
+    # when
+    await _captcha_save(manager, held)
+
+    # then
+    assert _stored_origins(manager._memory_store[_MEMORY_KEY]) == held["origins"]
+
+
 async def test_a_captcha_save_after_a_forget_of_the_replayed_indexed_db_keeps_the_stored_login() -> None:
     # given
     manager = _fresh()

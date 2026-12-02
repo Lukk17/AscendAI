@@ -299,8 +299,9 @@ async def session_status(url: SessionUrl, profile: Profile | None = None) -> dic
 async def session_clear(url: SessionUrl, profile: Profile | None = None) -> dict[str, Any]:
     """
     Delete the stored session for a site, including any cached read results
-    for that domain. Idempotent: always succeeds, whether or not a session
-    existed.
+    for that domain. Idempotent: succeeds whether or not a session existed.
+    Fails with `storage_unavailable: ` when the session store could not be
+    reached, which deletes nothing and purges no cache.
     Args:
         url: The site URL whose session should be cleared.
         profile: Optional profile label (e.g. 'work', 'personal').

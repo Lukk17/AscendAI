@@ -11,6 +11,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from patchright.async_api import Error as PatchrightError
 
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily, install_browser_guard
@@ -18,6 +19,7 @@ from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_IMPORT,
     PRODUCED_BY_LOGIN_SEED,
     PRODUCED_BY_NOVNC,
+    WindowReplay,
     cookie_manager,
     window_replay_of,
 )
@@ -333,7 +335,7 @@ async def test_a_completed_login_is_saved_once_under_its_site_and_profile() -> N
 
     # then
     assert save.await_count == 1
-    assert await _stored_cookies(url, "work") == {"csrf": "c1", "session": "s1"}
+    assert await _stored_cookies(url, "work") == {"session": "s1"}
     assert await _stored_cookies(url, "default") == {}
     record = await cookie_manager._load_record(cookie_manager.registrable_domain(url), "work")
     assert record is not None
@@ -368,7 +370,7 @@ async def test_a_login_page_left_without_a_new_cookie_saves_nothing() -> None:
             _Step("https://www.shop-site.com/help", _ARTICLE, [_cookie("csrf", "c1")]),
         ]
     )
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch("src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state", new=save):
@@ -388,7 +390,7 @@ async def test_a_page_without_any_login_page_saves_nothing() -> None:
             _Step("https://www.shop-site.com/about", _ARTICLE, [_cookie("_ga", "2")]),
         ]
     )
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch("src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state", new=save):
@@ -431,7 +433,7 @@ async def test_a_login_path_the_site_sent_the_window_to_counts_as_a_login_page()
     await _run_monitor(_make_flow(url, "login", "default"), scripted, timeout_seconds=2.0)
 
     # then
-    assert await _stored_cookies(url, "default") == {"csrf": "c1", "session": "s7"}
+    assert await _stored_cookies(url, "default") == {"session": "s7"}
 
 
 async def test_a_finished_login_that_ends_on_a_login_path_with_a_return_address_resolves() -> None:
@@ -488,7 +490,7 @@ async def test_a_window_that_stays_on_the_login_address_does_not_resolve_on_a_ne
             _Step(reloaded, _WEB_COMPONENT_LOGIN, [_cookie("csrf", "c1"), _cookie("session", "anon2")]),
         ]
     )
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch("src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state", new=save):
@@ -549,7 +551,7 @@ async def test_a_new_cookie_while_a_shadow_root_password_input_shows_does_not_re
             ),
         ]
     )
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch("src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state", new=save):
@@ -599,7 +601,7 @@ async def test_a_closed_page_during_the_password_probe_ends_the_window_as_browse
         ]
     )
     flow = _make_flow(url, "login", "default")
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch("src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state", new=save):
@@ -772,7 +774,7 @@ async def test_leaving_the_login_page_for_another_site_saves_nothing() -> None:
             ),
         ]
     )
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch("src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state", new=save):
@@ -792,7 +794,7 @@ async def test_a_site_cookie_on_another_site_page_is_not_a_login() -> None:
             _Step("https://www.news-site.org/", _ARTICLE, [_cookie("session", "s1")]),
         ]
     )
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch("src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state", new=save):
@@ -811,7 +813,7 @@ async def test_a_login_wall_seen_only_on_another_site_saves_nothing() -> None:
             _Step("https://www.shop-site.com/home", _ARTICLE, [_cookie("session", "s1")]),
         ]
     )
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch("src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state", new=save):
@@ -881,7 +883,7 @@ async def test_a_local_storage_only_login_is_saved_with_its_origin() -> None:
             ),
         ]
     )
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch("src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state", new=save):
@@ -910,7 +912,7 @@ async def test_a_changed_local_storage_entry_after_the_login_page_is_a_login() -
             ),
         ]
     )
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
 
     # when
     with patch("src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state", new=save):
@@ -928,7 +930,7 @@ async def test_an_establish_on_a_site_already_logged_in_ends_at_once_and_keeps_t
     scripted = _ScriptedBrowser(
         [_Step(url, _ARTICLE, [_cookie("session", "LOGGED-IN"), _cookie("cart", "1")])]
     )
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
     already_before = _monitor_outcomes("already_authenticated")
 
     # when
@@ -1220,7 +1222,7 @@ async def test_a_close_asked_by_another_copy_ends_the_window_as_cancelled_and_sa
     client = novnc_flow_registry._client()
     assert client is not None
     await client.set(f"novnc_flow_cancel:{flow.flow_id}", "1", px=60_000)
-    save = AsyncMock()
+    save = AsyncMock(return_value=WindowReplay())
     cancelled_before = _monitor_outcomes("cancelled")
 
     # when
@@ -1331,7 +1333,7 @@ async def test_a_finished_login_whose_page_keeps_only_an_invisible_password_inpu
     await _run_monitor(_make_flow(url, "login", "default"), scripted, timeout_seconds=2.0)
 
     # then
-    assert await _stored_cookies(url, "default") == {"csrf": "c1", "session": "s14"}
+    assert await _stored_cookies(url, "default") == {"session": "s14"}
     assert scripted.probed_selectors == ["input[type=password]:visible", "input[type=password]:visible"]
 
 
@@ -1655,3 +1657,132 @@ def _recording(calls: list[str], name: str, call: Any) -> Any:
         return await call(*args, **kwargs)
 
     return recorded
+
+
+async def test_a_new_login_window_drops_an_own_site_token_the_site_rotated_before_the_login() -> None:
+    # given
+    url = "https://www.shop-site.com/"
+    await cookie_manager.save_storage_state(
+        url,
+        {"cookies": [_cookie("session", "OLD"), _cookie("refresh", "old")], "origins": []},
+        "UA/stored",
+        "work",
+        PRODUCED_BY_IMPORT,
+        replaces_login=True,
+    )
+    rotated = _cookie("refresh", "rotated-by-the-old-session")
+    scripted = _ScriptedBrowser(
+        [
+            _Step(url, _LOGIN_FORM, [_cookie("session", "OLD"), rotated]),
+            _Step("https://www.shop-site.com/inventory.html", _ARTICLE, [_cookie("session", "NEW"), rotated]),
+        ]
+    )
+
+    # when
+    await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=2.0)
+
+    # then
+    assert await _stored_cookies(url, "work") == {"session": "NEW"}
+
+
+async def test_a_new_login_window_drops_a_last_user_key_the_site_rewrote_before_the_login() -> None:
+    # given
+    url = "https://www.shop-site.com/"
+    await _store_login(url, "work", "OLD")
+    last_user = _local_storage("https://www.shop-site.com", "last_user", "old-account")
+    scripted = _ScriptedBrowser(
+        [
+            _Step(url, _LOGIN_FORM, [_cookie("session", "OLD")], [last_user]),
+            _Step(
+                "https://www.shop-site.com/inventory.html", _ARTICLE, [_cookie("session", "NEW")], [last_user]
+            ),
+        ]
+    )
+
+    # when
+    await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=2.0)
+
+    # then
+    assert await _stored_cookies(url, "work") == {"session": "NEW"}
+    assert await _stored_origins(url, "work") == []
+
+
+async def test_a_new_login_window_keeps_the_session_cookie_its_login_set() -> None:
+    # given
+    url = "https://www.shop-site.com/"
+    scripted = _ScriptedBrowser(
+        [
+            _Step(url, _LOGIN_FORM, [_cookie("session", "anonymous")]),
+            _Step("https://www.shop-site.com/inventory.html", _ARTICLE, [_cookie("session", "s1")]),
+        ]
+    )
+
+    # when
+    await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=2.0)
+
+    # then
+    assert await _stored_cookies(url, "work") == {"session": "s1"}
+
+
+async def test_a_new_login_the_store_could_not_save_is_saved_again_by_the_next_poll(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    url = "https://www.shop-site.com/"
+    scripted = _ScriptedBrowser(
+        [
+            _Step(url, _LOGIN_FORM, []),
+            _Step("https://www.shop-site.com/inventory.html", _ARTICLE, [_cookie("session", "s1")]),
+        ]
+    )
+    client = cookie_manager.redis_client
+    assert client is not None
+    real_eval = client.eval
+    writes: list[str] = []
+
+    async def failing_once(*args: Any) -> Any:
+        writes.append("failed" if not writes else "written")
+        if len(writes) == 1:
+            raise ConnectionError("the session store is down")
+
+        return await real_eval(*args)
+
+    flow = _make_flow(url, "login", "work")
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger="src.reader.strategies.novnc_strategy"),
+        patch.object(client, "eval", new=failing_once),
+    ):
+        await _run_monitor(flow, scripted, timeout_seconds=2.0)
+
+    # then
+    assert writes == ["failed", "written"]
+    assert await _stored_cookies(url, "work") == {"session": "s1"}
+    retries = [record for record in caplog.records if "could not be saved" in record.getMessage()]
+    assert len(retries) == 1
+    result = await novnc_flow_registry.last_result(flow.key)
+    assert result is not None
+    assert result.outcome == "resolved"
+
+
+async def test_a_failed_first_navigation_logs_its_error_type_and_the_address_without_its_query(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    url = "https://www.shop-site.com/welcome?invite=SECRET"
+    scripted = _ScriptedBrowser([_Step(url, _ARTICLE, [])])
+    scripted.page.goto.side_effect = PatchrightError(f"Page.goto: net::ERR_ABORTED at {url}")
+
+    # when
+    with caplog.at_level(logging.WARNING, logger="src.reader.strategies.novnc_strategy"):
+        await _run_monitor(_make_flow(url, "login", "work"), scripted, timeout_seconds=0.05)
+
+    # then
+    failures = [
+        record.getMessage() for record in caplog.records if "Initial navigation failed" in record.getMessage()
+    ]
+    assert len(failures) == 1
+    assert "https://www.shop-site.com/welcome" in failures[0]
+    assert failures[0].endswith(": Error")
+    assert "SECRET" not in caplog.text

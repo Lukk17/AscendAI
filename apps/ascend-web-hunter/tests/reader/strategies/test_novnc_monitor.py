@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.config.config import settings
-from src.reader.cloudflare.cookie_manager import cookie_manager
+from src.reader.cloudflare.cookie_manager import WindowReplay, cookie_manager
 from src.reader.novnc.flow_registry import NoVNCFlow, flow_key_for, novnc_flow_registry
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies.main_frame_response import MainFrameResponses
@@ -797,7 +797,7 @@ async def test_poll_helpers_resolve_a_cleared_captcha_and_a_completed_login() ->
     with (
         patch(
             "src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state",
-            new=AsyncMock(),
+            new=AsyncMock(return_value=WindowReplay()),
         ),
         patch(
             "src.reader.strategies.novnc_strategy.ChallengeDetector.is_login_redirect_url",
@@ -927,6 +927,35 @@ async def test_poll_log_lines_carry_flow_id_and_slot(caplog: pytest.LogCaptureFi
     for line in transient + verdicts:
         assert "flow_id=a1b2c3d4e5f6" in line
         assert "slot=2" in line
+
+
+@pytest.mark.asyncio
+async def test_a_failed_poll_and_a_failed_close_log_only_their_error_types(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    factory, browser, context, _page = _build_playwright_factory()
+    failure = "failed at https://log-poll.com/page?token=SECRET"
+    context.cookies = AsyncMock(side_effect=[RuntimeError(failure), [], []])
+    browser.close = AsyncMock(side_effect=RuntimeError(failure))
+    flow = _make_flow("http://log-poll.com", "captcha", slot=2)
+    clock = NoVNCFakeClock(flow.lease_started)
+
+    # when
+    with (
+        caplog.at_level("DEBUG"),
+        patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=factory),
+        patch("src.reader.strategies.novnc_strategy.settings.NOVNC_TIMEOUT_SECONDS", 0.2),
+        patch("src.reader.strategies.novnc_strategy.settings.NOVNC_COOKIE_SYNC_POLL_SECONDS", 0.01),
+        clock.installed(),
+    ):
+        await _monitor_for_cookies(flow)
+
+    # then
+    lines = [r.getMessage() for r in caplog.records]
+    assert any("Transient error" in line and line.endswith(": RuntimeError") for line in lines)
+    assert any("browser close failed" in line and line.endswith(": RuntimeError") for line in lines)
+    assert "SECRET" not in caplog.text
 
 
 @pytest.mark.asyncio

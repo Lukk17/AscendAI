@@ -131,7 +131,7 @@ async def test_probe_redis_ok_path() -> None:
     mock_client.ping = AsyncMock(return_value=True)
     mock_client.aclose = AsyncMock()
     # when
-    with patch("src.api.readiness.redis.from_url", return_value=mock_client):
+    with patch("src.api.readiness.redis_from_url", return_value=mock_client):
         result = await probe_redis()
     # then
     assert result.status == "ok"
@@ -146,7 +146,7 @@ async def test_probe_redis_error_path_returns_redacted_status() -> None:
     mock_client.ping = AsyncMock(side_effect=RuntimeError("redis://user:pw@host/0 down"))
     mock_client.aclose = AsyncMock(side_effect=RuntimeError("close failed"))
     # when
-    with patch("src.api.readiness.redis.from_url", return_value=mock_client):
+    with patch("src.api.readiness.redis_from_url", return_value=mock_client):
         result = await probe_redis()
     # then
     assert result == ProbeResult(status="error")

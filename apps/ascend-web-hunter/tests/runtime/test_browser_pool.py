@@ -2,6 +2,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from playwright.async_api import Error as PlaywrightError
 
 from src.runtime.browser_pool import BrowserPool
 
@@ -142,6 +143,60 @@ async def test_stop_tolerates_browser_close_error() -> None:
 
     # when / then
     await pool.stop()  # must not raise
+
+
+_FAILURE_TEXT = "Browser.close: failed at https://example.com/page?token=secret"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_stop_logs_only_the_error_types(caplog: pytest.LogCaptureFixture) -> None:
+    # given
+    browser = MagicMock()
+    browser.is_connected = MagicMock(return_value=True)
+    browser.close = AsyncMock(side_effect=PlaywrightError(_FAILURE_TEXT))
+    factory, pw = _make_playwright_factory(browser)
+    pw.stop = AsyncMock(side_effect=PlaywrightError(_FAILURE_TEXT))
+    pool = BrowserPool()
+    with patch("src.runtime.browser_pool.async_playwright", return_value=factory):
+        await pool.start()
+
+    # when
+    with caplog.at_level("WARNING", logger="src.runtime.browser_pool"):
+        await pool.stop()
+
+    # then
+    assert [record.getMessage() for record in caplog.records if record.levelname == "WARNING"] == [
+        "BrowserPool: error closing browser on shutdown: Error",
+        "BrowserPool: error stopping playwright on shutdown: Error",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_stop_of_the_prior_driver_on_relaunch_logs_only_its_error_type(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    gone = MagicMock()
+    gone.is_connected = MagicMock(return_value=False)
+    first_factory, first_pw = _make_playwright_factory(gone)
+    first_pw.stop = AsyncMock(side_effect=PlaywrightError(_FAILURE_TEXT))
+    live = MagicMock()
+    live.is_connected = MagicMock(return_value=True)
+    second_factory, _ = _make_playwright_factory(live)
+    pool = BrowserPool()
+    with patch("src.runtime.browser_pool.async_playwright", return_value=first_factory):
+        await pool.start()
+
+    # when
+    with (
+        caplog.at_level("WARNING", logger="src.runtime.browser_pool"),
+        patch("src.runtime.browser_pool.async_playwright", return_value=second_factory),
+    ):
+        await pool.get_browser()
+
+    # then
+    assert "BrowserPool: error stopping prior playwright on relaunch: Error" in caplog.text
+    assert "secret" not in caplog.text
 
 
 @pytest.mark.asyncio

@@ -15,6 +15,7 @@ from src.api.exceptions import (
     NoVNCFlowBusyException,
     NoVNCFlowNotFoundError,
     ScreenshotUnavailableError,
+    SessionStoreUnavailableError,
     TierDisabledError,
 )
 from src.config.blocklist_loader import BlocklistRefreshThrottledError, BlocklistValidationError
@@ -170,6 +171,7 @@ def build_error_registry() -> ErrorRegistry:
     registry.register(TierDisabledError, TIER_DISABLED, str)
     registry.register(InvalidProfileError, INVALID_PROFILE, str)
     registry.register(NoCookiesForDomainError, NO_COOKIES_FOR_DOMAIN, str)
+    registry.register(SessionStoreUnavailableError, STORAGE_UNAVAILABLE, str, expected=True)
     registry.register(ExtractionNotConfiguredError, EXTRACTION_NOT_CONFIGURED, str)
     registry.register(ScreenshotUnavailableError, SCREENSHOT_UNAVAILABLE, str)
     registry.register(FormatCombinationError, BAD_FORMAT_COMBINATION, str)

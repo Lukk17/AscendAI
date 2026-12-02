@@ -455,6 +455,24 @@ async def test_a_failed_abort_on_a_live_page_does_not_hand_the_route_back() -> N
     route.fallback.assert_not_awaited()
 
 
+async def test_a_failed_abort_logs_its_error_type_and_no_query(caplog: pytest.LogCaptureFixture) -> None:
+    # given
+    route = _make_route("https://example.com/page?token=secret")
+    failure = PlaywrightError("Route.abort: failed for https://example.com/page?token=secret")
+    route.continue_ = AsyncMock(side_effect=failure)
+    route.abort = AsyncMock(side_effect=failure)
+    handler = await _installed_handler()
+
+    # when
+    with _checked(_passing_check()), caplog.at_level("DEBUG", logger="src.reader.browser_guard"):
+        await handler(route)
+
+    # then
+    skipped = [record.getMessage() for record in caplog.records if "abort of" in record.getMessage()]
+    assert skipped == ["browser_guard: abort of https://example.com/page skipped: Error"]
+    assert "secret" not in caplog.text
+
+
 async def test_a_failure_while_handling_a_route_is_a_warning_without_a_query(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

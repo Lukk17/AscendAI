@@ -25,6 +25,7 @@ from lxml import html as lxml_html
 
 from src.config.config import settings
 from src.reader.schema_extraction import sanitize_selectors
+from src.storage.redis_url import redis_from_url
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def recipe_redis() -> redis.Redis | None:
         return _RecipeClientHolder.client
     if not settings.REDIS_URL:
         return None
-    _RecipeClientHolder.client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    _RecipeClientHolder.client = redis_from_url(settings.REDIS_URL)
 
     return _RecipeClientHolder.client
 

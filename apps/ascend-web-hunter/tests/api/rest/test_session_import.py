@@ -82,7 +82,7 @@ async def test_import_success_returns_d3_body_and_stores_filtered(client: AsyncC
     # when
     with (
         patch(
-            "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+            "src.api.rest.rest_endpoints.cookie_manager.import_login",
             new=AsyncMock(),
         ) as mock_save,
         patch(
@@ -104,10 +104,8 @@ async def test_import_success_returns_d3_body_and_stores_filtered(client: AsyncC
         "dropped_cookies": 1,
     }
     mock_save.assert_awaited_once()
-    _, kwargs = mock_save.call_args
-    assert kwargs["produced_by"] == PRODUCED_BY_IMPORT
-    assert kwargs["produced_by"] == "import"
-    saved_state = mock_save.call_args.args[1]
+    url, saved_state, user_agent, profile = mock_save.call_args.args
+    assert (url, user_agent, profile) == (_URL, _IMPORT_AGENT, "e2e")
     saved_names = {c["name"] for c in saved_state["cookies"]}
     assert saved_names == {"sessionid", "cf_clearance"}
     mock_purge.assert_called_once_with("example.net")
@@ -122,7 +120,7 @@ async def test_import_success_defaults_profile(client: AsyncClient) -> None:
     # when
     with (
         patch(
-            "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+            "src.api.rest.rest_endpoints.cookie_manager.import_login",
             new=AsyncMock(),
         ) as mock_save,
         patch(
@@ -135,8 +133,7 @@ async def test_import_success_defaults_profile(client: AsyncClient) -> None:
     # then
     assert resp.status_code == 200
     assert resp.json()["profile"] == "default"
-    _, kwargs = mock_save.call_args
-    assert kwargs["produced_by"] == PRODUCED_BY_IMPORT
+    assert mock_save.call_args.args[3] == "default"
 
 
 @pytest.mark.asyncio
@@ -144,7 +141,7 @@ async def test_import_empty_profile_uses_the_default_profile(client: AsyncClient
     # when
     with (
         patch(
-            "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+            "src.api.rest.rest_endpoints.cookie_manager.import_login",
             new=AsyncMock(),
         ) as mock_save,
         patch(
@@ -182,7 +179,7 @@ async def test_import_accepts_1000_cookies_for_domain(client: AsyncClient) -> No
     # when
     with (
         patch(
-            "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+            "src.api.rest.rest_endpoints.cookie_manager.import_login",
             new=AsyncMock(),
         ) as mock_save,
         patch(
@@ -206,7 +203,7 @@ async def test_import_bad_url_answers_validation(client: AsyncClient) -> None:
     # when
     with (
         patch(
-            "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+            "src.api.rest.rest_endpoints.cookie_manager.import_login",
             new=AsyncMock(),
         ) as mock_save,
         patch(
@@ -236,7 +233,7 @@ async def test_import_unknown_field_answers_validation(client: AsyncClient) -> N
     # when
     with (
         patch(
-            "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+            "src.api.rest.rest_endpoints.cookie_manager.import_login",
             new=AsyncMock(),
         ) as mock_save,
         patch(
@@ -262,7 +259,7 @@ async def test_import_unknown_storage_field_answers_validation(client: AsyncClie
     # when
     with (
         patch(
-            "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+            "src.api.rest.rest_endpoints.cookie_manager.import_login",
             new=AsyncMock(),
         ) as mock_save,
         patch(
@@ -296,7 +293,7 @@ async def test_import_host_without_registrable_domain_answers_unsafe_uri(
     # when
     with (
         patch(
-            "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+            "src.api.rest.rest_endpoints.cookie_manager.import_login",
             new=AsyncMock(),
         ) as mock_save,
         patch(
@@ -325,7 +322,7 @@ async def test_import_bad_profile_answers_invalid_profile(client: AsyncClient, p
     # when
     with (
         patch(
-            "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+            "src.api.rest.rest_endpoints.cookie_manager.import_login",
             new=AsyncMock(),
         ) as mock_save,
         patch(
@@ -354,7 +351,7 @@ async def test_import_without_a_profile_answers_invalid_profile_for_a_bad_defaul
 
     # when
     with patch(
-        "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+        "src.api.rest.rest_endpoints.cookie_manager.import_login",
         new=AsyncMock(),
     ) as mock_save:
         resp = await client.post("/api/v2/web/session/import", json=payload)
@@ -369,7 +366,7 @@ async def test_import_without_a_profile_answers_invalid_profile_for_a_bad_defaul
 async def test_import_url_with_user_info_answers_validation(client: AsyncClient) -> None:
     # when
     with patch(
-        "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+        "src.api.rest.rest_endpoints.cookie_manager.import_login",
         new=AsyncMock(),
     ) as mock_save:
         resp = await client.post(
@@ -407,7 +404,7 @@ async def test_import_no_cookie_for_domain_answers_no_cookies_for_domain(
     # when
     with (
         patch(
-            "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+            "src.api.rest.rest_endpoints.cookie_manager.import_login",
             new=AsyncMock(),
         ) as mock_save,
         patch(
@@ -430,7 +427,7 @@ async def test_import_success_publishes_domain_purge_once(client: AsyncClient) -
     # when
     with (
         patch(
-            "src.api.rest.rest_endpoints.cookie_manager.save_storage_state",
+            "src.api.rest.rest_endpoints.cookie_manager.import_login",
             new=AsyncMock(),
         ),
         patch(
@@ -503,7 +500,7 @@ async def test_import_same_site_outside_playwright_values_answers_validation(
     payload = _payload(storage_state={"cookies": [_cookie_with_same_site(same_site)], "origins": []})
 
     # when
-    with patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save:
+    with patch("src.api.rest.rest_endpoints.cookie_manager.import_login", new=AsyncMock()) as mock_save:
         resp = await client.post("/api/v2/web/session/import", json=payload)
 
     # then
@@ -520,7 +517,7 @@ async def test_import_accepts_each_playwright_same_site_value(client: AsyncClien
 
     # when
     with (
-        patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save,
+        patch("src.api.rest.rest_endpoints.cookie_manager.import_login", new=AsyncMock()) as mock_save,
         patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0),
     ):
         resp = await client.post("/api/v2/web/session/import", json=payload)
@@ -543,7 +540,7 @@ async def test_import_drops_local_storage_of_other_sites(client: AsyncClient) ->
 
     # when
     with (
-        patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save,
+        patch("src.api.rest.rest_endpoints.cookie_manager.import_login", new=AsyncMock()) as mock_save,
         patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0),
     ):
         resp = await client.post("/api/v2/web/session/import", json=payload)
@@ -596,7 +593,7 @@ async def test_import_under_a_private_suffix_keeps_only_the_cookies_of_its_own_o
 
     # when
     with (
-        patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save,
+        patch("src.api.rest.rest_endpoints.cookie_manager.import_login", new=AsyncMock()) as mock_save,
         patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0) as mock_purge,
     ):
         resp = await client.post("/api/v2/web/session/import", json=payload)
@@ -654,7 +651,7 @@ async def test_import_keeps_a_cookie_whose_stored_host_is_on_the_site(
 
     # when
     with (
-        patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save,
+        patch("src.api.rest.rest_endpoints.cookie_manager.import_login", new=AsyncMock()) as mock_save,
         patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0),
     ):
         resp = await client.post("/api/v2/web/session/import", json=payload)
@@ -731,7 +728,7 @@ async def test_import_without_cookie_or_site_local_storage_answers_no_cookies_fo
 
     # when
     with (
-        patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save,
+        patch("src.api.rest.rest_endpoints.cookie_manager.import_login", new=AsyncMock()) as mock_save,
         patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0) as mock_purge,
     ):
         resp = await client.post("/api/v2/web/session/import", json=_payload(storage_state=state))
@@ -826,7 +823,7 @@ async def test_import_without_indexed_db_stores_no_indexed_db_field(client: Asyn
 
     # when
     with (
-        patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save,
+        patch("src.api.rest.rest_endpoints.cookie_manager.import_login", new=AsyncMock()) as mock_save,
         patch("src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain", return_value=0),
     ):
         resp = await client.post("/api/v2/web/session/import", json=_payload(storage_state=state))
@@ -855,7 +852,7 @@ async def test_import_refuses_an_indexed_db_that_playwright_could_not_restore(
     state = {"cookies": _STORAGE["cookies"], "origins": [origin]}
 
     # when
-    with patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save:
+    with patch("src.api.rest.rest_endpoints.cookie_manager.import_login", new=AsyncMock()) as mock_save:
         resp = await client.post("/api/v2/web/session/import", json=_payload(storage_state=state))
 
     # then
@@ -866,7 +863,7 @@ async def test_import_refuses_an_indexed_db_that_playwright_could_not_restore(
 
 async def _import_origin(client: AsyncClient, origin: dict[str, Any]) -> tuple[Any, AsyncMock]:
     state = {"cookies": _STORAGE["cookies"], "origins": [origin]}
-    with patch("src.api.rest.rest_endpoints.cookie_manager.save_storage_state", new=AsyncMock()) as mock_save:
+    with patch("src.api.rest.rest_endpoints.cookie_manager.import_login", new=AsyncMock()) as mock_save:
         resp = await client.post("/api/v2/web/session/import", json=_payload(storage_state=state))
 
     return resp, mock_save

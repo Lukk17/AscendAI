@@ -14,6 +14,7 @@ from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_NOVNC,
     CookieManager,
     WindowReplay,
+    at_login_wall,
     cookie_manager,
     replay_origins,
     window_replay_of,
@@ -441,3 +442,135 @@ def test_a_window_replay_shows_no_left_out_origin_in_its_repr() -> None:
 
     # then
     assert "secret-provider" not in shown
+
+
+def _own_origin(*items: tuple[str, str]) -> dict[str, Any]:
+    return {"origin": _SITE_ORIGIN, "localStorage": [{"name": name, "value": value} for name, value in items]}
+
+
+def _own_records(*records: dict[str, Any]) -> dict[str, Any]:
+    return {**_provider_origin([], *records), "origin": _SITE_ORIGIN}
+
+
+async def _new_login_after_a_wall(
+    old: dict[str, Any], walls: list[dict[str, Any]], new: dict[str, Any]
+) -> dict[str, Any]:
+    manager = _fresh()
+    await _import(manager, old)
+    window = await _open_window(manager)
+    for wall in walls:
+        window = at_login_wall(window, wall, _SITE)
+    await _save(manager, new, replaces_login=True, window=window)
+    state: dict[str, Any] = _stored(manager)["auth"]["storage_state"]
+
+    return state
+
+
+async def test_a_new_login_drops_an_own_site_token_the_window_rotated_before_the_login() -> None:
+    # given
+    old = _with(_login("l1"), cookies=[_cookie("refresh", "old")], origins=[])
+    wall = _with(_login("l1"), cookies=[_cookie("refresh", "rotated")], origins=[])
+    new = _with(_login("l2"), cookies=[_cookie("refresh", "rotated")], origins=[])
+
+    # when
+    saved = await _new_login_after_a_wall(old, [wall], new)
+
+    # then
+    assert saved["cookies"] == [_cookie("session", "l2")]
+
+
+async def test_a_new_login_drops_a_last_user_key_the_window_rewrote_before_the_login() -> None:
+    # given
+    wall = {
+        "cookies": [_cookie("session", "l1")],
+        "origins": [_own_origin(("token", "l1"), ("last_user", "l1"))],
+    }
+    new = {
+        "cookies": [_cookie("session", "l2")],
+        "origins": [_own_origin(("token", "l2"), ("last_user", "l1"))],
+    }
+
+    # when
+    saved = await _new_login_after_a_wall(_login("l1"), [wall], new)
+
+    # then
+    assert saved["origins"] == [_own_origin(("token", "l2"))]
+
+
+async def test_a_new_login_drops_an_own_site_record_the_window_held_unchanged_at_the_login_wall() -> None:
+    # given
+    wall = _with(_login("l1"), cookies=[], origins=[_own_records(_plain_record("device", "l1"))])
+    new = _with(
+        _login("l2"),
+        cookies=[],
+        origins=[_own_records(_plain_record("device", "l1"), _plain_record("user", "l2"))],
+    )
+
+    # when
+    saved = await _new_login_after_a_wall(_login("l1"), [wall], new)
+
+    # then
+    assert saved["origins"][1:] == [_own_records(_plain_record("user", "l2"))]
+
+
+async def test_a_new_login_keeps_a_session_cookie_the_login_set_or_changed() -> None:
+    # given
+    wall = {"cookies": [_cookie("anonymous", "a1"), _cookie("visitor", "v1")], "origins": []}
+    new = {
+        "cookies": [_cookie("session", "l2"), _cookie("visitor", "v2"), _cookie("anonymous", "a1")],
+        "origins": [],
+    }
+
+    # when
+    saved = await _new_login_after_a_wall({"cookies": [], "origins": []}, [wall], new)
+
+    # then
+    assert saved["cookies"] == [_cookie("session", "l2"), _cookie("visitor", "v2")]
+
+
+async def test_a_new_login_judges_only_the_last_login_wall_the_window_showed() -> None:
+    # given
+    first_wall = {"cookies": [_cookie("step", "one")], "origins": []}
+    last_wall = {"cookies": [_cookie("step", "two")], "origins": []}
+    new = {"cookies": [_cookie("session", "l2"), _cookie("step", "one")], "origins": []}
+
+    # when
+    saved = await _new_login_after_a_wall({"cookies": [], "origins": []}, [first_wall, last_wall], new)
+
+    # then
+    assert saved["cookies"] == [_cookie("session", "l2"), _cookie("step", "one")]
+
+
+async def test_a_new_login_keeps_an_other_site_entry_the_login_wall_showed_that_the_replay_never_gave() -> (
+    None
+):
+    # given
+    provider = _cookie("SID", "provider", ".provider.net")
+    wall = {"cookies": [provider], "origins": [_provider_origin([("token", "provider")])]}
+    new = _with(_login("l2"), cookies=[provider], origins=[_provider_origin([("token", "provider")])])
+
+    # when
+    saved = await _new_login_after_a_wall(_login("l1"), [wall], new)
+
+    # then
+    assert saved["cookies"] == [_cookie("session", "l2"), provider]
+    assert saved["origins"][1:] == [_provider_origin([("token", "provider")])]
+
+
+def test_a_window_replay_shows_no_login_wall_entry_in_its_repr() -> None:
+    # given
+    wall = {
+        "cookies": [_cookie("refresh", "secret-cookie")],
+        "origins": [
+            {
+                **_own_records(_plain_record("u", "secret-record")),
+                "localStorage": [{"name": "last_user", "value": "secret-item"}],
+            }
+        ],
+    }
+
+    # when
+    shown = repr(at_login_wall(WindowReplay(), wall, _SITE))
+
+    # then
+    assert "secret" not in shown

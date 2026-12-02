@@ -238,7 +238,11 @@ async def _abort_quietly(route: Route, code: str) -> None:
     try:
         await route.abort(code)
     except _BROWSER_ERRORS as exc:
-        logger.debug("browser_guard: abort of %s skipped: %s", address_without_query(route.request.url), exc)
+        logger.debug(
+            "browser_guard: abort of %s skipped: %s",
+            address_without_query(route.request.url),
+            type(exc).__name__,
+        )
         if looks_like_browser_gone(exc):
             await route.fallback()
 

@@ -42,7 +42,9 @@ This bundle ships its own Redis as a container of its own, on by default, so the
 |---|---|---|
 | Bundled in this stack (default) | `redis://redis:6379/0` | The compose file's own default. Starts automatically with the stack, no flag needed. |
 | On the Docker host | `redis://host.docker.internal:6379/0` | Works because the file declares `host.docker.internal:host-gateway`. Redis must listen on an address other than loopback, since the container arrives through the bridge gateway rather than through 127.0.0.1. The bundled Redis still starts by default; scale it to zero if you don't want it running unused: `docker compose up -d --scale redis=0`. |
-| Another machine | `redis://<host>:6379/0` | Add a password to the URL if that Redis has one. Scale the bundled Redis to zero as above if you don't want it running unused. |
+| Another machine | `redis://<host>:6379/0` | Add a password to the URL if that Redis has one, with `/`, `@`, `:` and `%` percent-encoded. Scale the bundled Redis to zero as above if you don't want it running unused. |
+
+A `REDIS_URL` that is set but is no Redis URL stops the service at startup with `REDIS_URL is not a Redis URL:` and the type of the parse failure, never the URL itself, and the service never falls back to keeping sessions in memory.
 
 ---
 
@@ -121,7 +123,7 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | SEARXNG_SECRET | Yes | SearXNG session-signing key. Read by SearXNG from the environment, which is why `searxng/settings.yml` has no `secret_key` entry. Generate a fresh one per deployment. |
 | VNC_PASSWORD | No | Password for the NoVNC desktop. Compose hands it to the container as the secret `vnc_password_from_env` with the source `environment: VNC_PASSWORD`, which needs Docker Compose 2.6.0 or newer, so it is not in the configured environment of the container and neither `docker inspect` nor a `docker compose exec` session shows it. Empty or unset, compose mounts the empty file `vnc/no-password` instead. At container start the password is written to a file on a memory-only file system (tmpfs) only the service user can open, then removed from the environment, so it is on no command line and in no other process. Empty or unset means x11vnc runs with `-nopw`, the desktop accepts any client, and the container logs a warning at boot. |
 | NGROK_AUTHTOKEN | Yes | Authenticates the ngrok tunnel. |
-| REDIS_URL | No | Where ascend-web-hunter's cookie/session cache lives. Defaults to the bundled Redis (`redis://redis:6379/0`); override to point at an external Redis instead. See [Prerequisites](#prerequisites). |
+| REDIS_URL | No | Where ascend-web-hunter's cookie/session cache lives. Defaults to the bundled Redis (`redis://redis:6379/0`); override to point at an external Redis instead. A value that is no Redis URL stops the service at startup. See [Prerequisites](#prerequisites). |
 | WEB_HUNTER_API_PORT | No | Service port of every ascend-web-hunter copy and of the API listener of the edge proxy. Code default `7021` applies when unset. |
 | WEB_HUNTER_HOST_PORT | No | Host port of the edge proxy `ascend-web-hunter-edge`, the only published port of the service. Default `7021` applies when unset. |
 | WEB_HUNTER_REPLICAS | No | Number of ascend-web-hunter copies behind the edge proxy. Each copy adds its own 2560M memory limit, see [Resource footprint](#resource-footprint), and several copies need `NOVNC_PUBLIC_URL`. Default `1` applies when unset. |

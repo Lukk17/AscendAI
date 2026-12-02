@@ -7,7 +7,6 @@ from functools import cache
 from typing import Final
 
 import httpx
-import redis.asyncio as redis
 from ascend_python_common.readiness import ProbeResult
 from botocore.exceptions import BotoCoreError, ClientError
 
@@ -15,6 +14,7 @@ from src.circuit_breaker.breaker import BreakerState, searxng_breaker
 from src.config.config import settings
 from src.download import scanner
 from src.storage.object_store import ObjectStore, build_probe_client
+from src.storage.redis_url import redis_from_url
 
 logger = logging.getLogger(__name__)
 
@@ -47,12 +47,16 @@ advisory_cache = AdvisoryProbeCache()
 async def probe_redis() -> ProbeResult:
     if not settings.REDIS_URL:
         return ProbeResult(status="skipped")
-    client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+    try:
+        client = redis_from_url(settings.REDIS_URL)
+    except RuntimeError as exc:
+        logger.warning("/ready: redis probe failed: %s", type(exc).__name__)
+        return ProbeResult(status="error")
     try:
         await client.ping()
         return ProbeResult(status="ok")
     except Exception as exc:
-        logger.warning("/ready: redis probe failed: %s", exc)
+        logger.warning("/ready: redis probe failed: %s", type(exc).__name__)
         return ProbeResult(status="error")
     finally:
         with contextlib.suppress(Exception):

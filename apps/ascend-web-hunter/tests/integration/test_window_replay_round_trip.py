@@ -13,6 +13,7 @@ from typing import Any
 from patchright.async_api import Route, async_playwright
 
 from src.reader.cloudflare.cookie_manager import StoredReplay, WindowReplay, window_replay_of
+from src.session.replay_context import without_indexed_db
 
 _SITE = "shop-site.example"
 _OWN_ORIGIN = "https://www.shop-site.example"
@@ -216,3 +217,38 @@ async def test_a_read_at_open_names_each_record_a_later_read_holds_even_when_res
     # then
     assert _given(after_navigation).restored_records == _given(at_open).restored_records
     assert _given(after_navigation).restored_records != _given(restored).restored_records
+
+
+def _one_record_state() -> dict[str, Any]:
+    store = {
+        "name": "tokens",
+        "keyPath": "id",
+        "autoIncrement": False,
+        "records": [{"value": {"id": "refresh", "account": "old-account", "expires": 1767225600}}],
+        "indexes": [],
+    }
+
+    return {
+        "cookies": [],
+        "origins": [
+            {
+                "origin": _OWN_ORIGIN,
+                "localStorage": [],
+                "indexedDB": [{"name": "auth", "version": 1, "stores": [store]}],
+            }
+        ],
+    }
+
+
+async def test_a_record_a_window_holds_only_through_the_state_it_was_sent_comes_back_identical() -> None:
+    # given a window whose own IndexedDB read failed, so its record of the replay is the union of what it
+    # read without IndexedDB and the state it was sent
+    sent = _one_record_state()
+
+    # when
+    read = await _round_trip(sent)
+
+    # then
+    union = window_replay_of(StoredReplay(), _SITE, without_indexed_db(read), sent)
+    assert _given(read).restored_records == union.restored_records
+    assert len(union.restored_records) == 1

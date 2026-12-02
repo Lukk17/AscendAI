@@ -174,8 +174,9 @@ url and profile, complete the login, then read again.
 ### Session clear (REST)
 
 `POST /api/v2/web/session/clear`. Deletes the stored session for a `url` + optional `profile`, plus any
-in-process cached read results for that domain. Idempotent: always returns HTTP 200, whether or not a session
-existed. Use this to recover from a poisoned session (stale cookies, a captcha solve that went wrong) without
+in-process cached read results for that domain. Idempotent: returns HTTP 200 whether or not a session existed. When
+the session store could not delete it, because Redis failed, it answers 503 `storage_unavailable` as a problem body and
+purges no cached read. Use this to recover from a poisoned session (stale cookies, a captcha solve that went wrong) without
 restarting the service. The clear makes no request to the site, so it runs no address lookup, and a session
 stored for a name that no longer resolves is still cleared.
 
@@ -591,8 +592,9 @@ PowerShell:
 Invoke-RestMethod -Uri http://localhost:7021/mcp -Method Post -ContentType "application/json" -Body '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"web_read","arguments":{"url":"https://example.com"}},"id":2}'
 ```
 
-`session_clear`. Same contract as the REST endpoint above: idempotent, always succeeds, `existed` tells the
-caller whether a session was actually removed.
+`session_clear`. Same contract as the REST endpoint above: idempotent, `existed` tells the caller whether a session
+was actually removed. When Redis failed and nothing was deleted, the tool fails with a text that starts with
+`storage_unavailable: `.
 
 Bash:
 

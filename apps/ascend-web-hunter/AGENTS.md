@@ -105,9 +105,10 @@ docker build -t ascend-web-hunter:latest .
   with code `human_intervention_required` and extension members `intervention_type` and `vnc_url`, and `409`
   with code `novnc_busy`, extension members `holder_url` and `holder_profile`, and a `Retry-After` header.
   Closing an intervention window whose `flow_id` is unknown or already finished answers `404` with code
-  `flow_not_found`. Unexpected failures answer `500` with code `internal` and a fixed detail. MCP refusals are
-  tool errors whose text starts with `<code>: ` (`validation: `, `unsafe_uri: `, `flow_not_found: `,
-  `invalid_profile: `, `internal: `). The MCP status objects
+  `flow_not_found`. A session import that Redis did not store, and a session clear that Redis did not delete,
+  answer `503` with code `storage_unavailable`. Unexpected failures answer `500` with code `internal` and a fixed
+  detail. MCP refusals are tool errors whose text starts with `<code>: ` (`validation: `, `unsafe_uri: `,
+  `flow_not_found: `, `invalid_profile: `, `storage_unavailable: `, `internal: `). The MCP status objects
   (`human_intervention_required`, `novnc_busy`, `session_expired`) are successful tool results, not errors, and
   keep their `status`-keyed shape.
 - `/health` answers `200 {"status": "ok", "service": "ascend-web-hunter", "version": ...}` without touching a
@@ -250,7 +251,7 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 - `READ_CACHE_PURGE_RECONNECT_SECONDS` - Wait in seconds between two connection attempts of the read cache purge subscriber (default: `5`)
 - `NETWORKIDLE_POLL_MS` - Page-quiet poll interval in milliseconds for browser tiers (default: `1000`)
 - `SCROLL_PAUSE_MS` - Pause in milliseconds between two scroll steps (default: `200`)
-- `REDIS_URL` - Shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-web-hunter`, and for clearance-cookie persistence (default: `redis://127.0.0.1:6379/0`)
+- `REDIS_URL` - Shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-web-hunter`, and for clearance-cookie persistence. A value that is set but is no Redis URL stops the service at startup with `REDIS_URL is not a Redis URL:` and the type of the parse failure, never the URL itself (default: `redis://127.0.0.1:6379/0`)
 - `BLOCKLIST_URL` - Ad blocklist source. Only reached by `POST /api/v1/blocklist/refresh`; never fetched at startup
 - `BLOCKLIST_PATH` - Path to the vendored blocklist file (default `src/assets/fanboy-annoyance.txt`), loaded at
   startup and overwritten in place by a refresh

@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.api.exceptions import SessionStoreUnavailableError
 from src.config.config import settings
 from src.reader.cloudflare.cookie_manager import CookieManager, belongs_to_site
 
@@ -18,6 +19,10 @@ def _fresh_manager() -> CookieManager:
     manager.redis_client = None
 
     return manager
+
+
+def _current_instance() -> CookieManager | None:
+    return CookieManager._instance
 
 
 @pytest.mark.asyncio
@@ -201,19 +206,25 @@ async def test_init_with_no_redis_url_leaves_client_none() -> None:
 
 
 @pytest.mark.asyncio
-async def test_init_with_redis_failure_keeps_initialized() -> None:
+async def test_init_with_a_redis_url_that_cannot_be_used_refuses_to_start() -> None:
     # given
     CookieManager._instance = None
 
     # when
-    with patch(
-        "src.reader.cloudflare.cookie_manager.redis.from_url",
-        side_effect=RuntimeError("nope"),
+    with (
+        patch("src.reader.cloudflare.cookie_manager.settings.REDIS_URL", "redis://localhost:6379"),
+        patch(
+            "src.reader.cloudflare.cookie_manager.redis_from_url",
+            side_effect=RuntimeError("REDIS_URL is not a Redis URL: ValueError"),
+        ),
+        pytest.raises(RuntimeError, match="REDIS_URL is not a Redis URL"),
     ):
-        manager = CookieManager()
+        CookieManager()
 
     # then
-    assert manager._initialized is True
+    refused = _current_instance()
+    assert refused is not None
+    assert refused._initialized is False
 
 
 @pytest.mark.asyncio
@@ -348,7 +359,7 @@ async def test_clear_session_deletes_via_redis() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_redis_clear_error_answers_that_nothing_was_cleared() -> None:
+async def test_a_redis_clear_error_is_refused_as_an_unavailable_session_store() -> None:
     # given
     manager = _fresh_manager()
     await manager.save_session_data("https://example.com", {"k": "v"}, "UA")
@@ -357,10 +368,10 @@ async def test_a_redis_clear_error_answers_that_nothing_was_cleared() -> None:
     manager.redis_client = mock_redis
 
     # when
-    existed = await manager.clear_session("https://example.com")
+    with pytest.raises(SessionStoreUnavailableError):
+        await manager.clear_session("https://example.com")
 
     # then
-    assert existed is False
     mock_redis.delete.assert_awaited_once_with("session:example.com:default")
 
 

@@ -14,6 +14,7 @@ import fakeredis
 import fakeredis.aioredis
 import pytest
 
+from src.api.exceptions import SessionStoreUnavailableError
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, PRODUCED_BY_NOVNC, CookieManager
@@ -258,7 +259,7 @@ async def test_a_slide_of_an_expired_auth_entry_writes_nothing() -> None:
     assert direct.get(_REDIS_KEY) == raw
 
 
-async def test_a_redis_failure_while_clearing_logs_one_error_line_and_no_cleared_line(
+async def test_a_redis_failure_while_clearing_refuses_the_clear_and_logs_one_error_line_and_no_cleared_line(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # given
@@ -267,11 +268,97 @@ async def test_a_redis_failure_while_clearing_logs_one_error_line_and_no_cleared
     direct.set(_REDIS_KEY, stored)
 
     # when
-    with caplog.at_level(logging.INFO, logger=_LOGGER), _redis_fails(manager, "delete"):
-        existed = await manager.clear_session(_URL)
+    with (
+        caplog.at_level(logging.INFO, logger=_LOGGER),
+        _redis_fails(manager, "delete"),
+        pytest.raises(SessionStoreUnavailableError) as raised,
+    ):
+        await manager.clear_session(_URL)
 
     # then
-    assert existed is False
+    assert raised.value.__cause__ is None
+    assert "hunter2" not in str(raised.value)
     assert direct.get(_REDIS_KEY) == stored
     assert "Cleared session" not in caplog.text
     _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
+
+
+@pytest.mark.parametrize("failing_call", ["get", "eval"])
+async def test_a_redis_failure_while_importing_a_login_refuses_the_import_and_writes_nothing_anywhere(
+    failing_call: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    manager, direct = _with_redis()
+    stored = json.dumps(_login("l1", time.time()))
+    direct.set(_REDIS_KEY, stored)
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger=_LOGGER),
+        _redis_fails(manager, failing_call),
+        pytest.raises(SessionStoreUnavailableError) as raised,
+    ):
+        await manager.import_login(_URL, _state("l2"), "ua", None)
+
+    # then
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__ is True
+    assert "hunter2" not in str(raised.value)
+    assert direct.get(_REDIS_KEY) == stored
+    assert manager._memory_store == {}
+    _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
+
+
+async def test_an_imported_login_is_stored_as_an_import_that_replaces_the_stored_login() -> None:
+    # given
+    manager, direct = _with_redis()
+    direct.set(_REDIS_KEY, json.dumps(_login("l1", time.time())))
+
+    # when
+    await manager.import_login(_URL, _state("l2"), "ua", None)
+
+    # then
+    raw = direct.get(_REDIS_KEY)
+    assert isinstance(raw, str)
+    auth = json.loads(raw)["auth"]
+    assert auth["storage_state"] == _state("l2")
+    assert auth["produced_by"] == PRODUCED_BY_IMPORT
+    assert auth["is_login"] is True
+    assert auth["user_agent"] == "ua"
+
+
+@pytest.mark.parametrize(
+    ("raw", "type_name"),
+    [("[]", "list"), ('"text"', "str"), ("7", "int"), ("[" * 100_000 + "]" * 100_000, "RecursionError")],
+    ids=["list", "string", "number", "nested-too-deep"],
+)
+async def test_a_redis_record_that_is_no_json_object_reads_as_none_with_one_warning_naming_its_type(
+    raw: str, type_name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    manager, direct = _with_redis()
+    direct.set(_REDIS_KEY, raw)
+
+    # when
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert replay.storage_state is None
+    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert warnings[0].endswith(f"as none: {type_name}")
+
+
+async def test_a_save_replaces_a_redis_record_that_is_no_json_object() -> None:
+    # given
+    manager, direct = _with_redis()
+    direct.set(_REDIS_KEY, "[]")
+
+    # when
+    await manager.import_login(_URL, _state("l2"), "ua", None)
+
+    # then
+    raw = direct.get(_REDIS_KEY)
+    assert isinstance(raw, str)
+    assert json.loads(raw)["auth"]["storage_state"] == _state("l2")

@@ -41,6 +41,7 @@ from src.download.models import DOWNLOAD_ID_PATTERN, DownloadMeta, KeptMeta, Sto
 from src.download.sniffing import stored_type
 from src.observability.metrics import DOWNLOAD_EXPIRY_RULE_APPLIED, DOWNLOADS_EXPIRED_TOTAL
 from src.storage.object_store import ObjectStore
+from src.storage.redis_url import redis_from_url
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +259,7 @@ class DownloadStore:
     @property
     def client(self) -> redis.Redis:
         if self._client is None:
-            self._client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+            self._client = redis_from_url(settings.REDIS_URL)
         return self._client
 
     async def prepare(self) -> None:

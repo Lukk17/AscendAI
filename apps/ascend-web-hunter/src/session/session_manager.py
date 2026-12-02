@@ -137,8 +137,11 @@ class SessionManager:
     async def clear(self, url: str, profile: str | None = None) -> bool:
         """Delete the stored session for *url* + *profile*.
 
-        Idempotent: returns whether a record existed, but clearing an absent
-        session is not an error and always succeeds.
+        Idempotent: returns whether a record existed, and clearing an absent
+        session is not an error.
+
+        Raises:
+            SessionStoreUnavailableError: when the session store could not be reached.
         """
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
         existed = await cookie_manager.clear_session(url, effective_profile)

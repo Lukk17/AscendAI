@@ -1,0 +1,139 @@
+"""A REDIS_URL that is no Redis URL is refused by its type name only: no log line and no exception message
+shows any part of it, and the session store refuses to start rather than keep sessions in memory."""
+
+import logging
+from collections.abc import Callable, Iterator
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+import redis.asyncio
+
+from src.api.readiness import probe_redis
+from src.config.config import settings
+from src.crawl.job_service import CrawlJobService
+from src.download.download_store import DownloadStore
+from src.main import _ServiceLifespan
+from src.reader import recipe_store
+from src.reader.cloudflare.cookie_manager import CookieManager
+from src.storage.redis_url import redis_from_url
+
+_BROKEN_URL = "redis://:pa55/word@redis.internal:6379/0"
+_PASSWORD_PART = "pa55"
+_REFUSAL = "REDIS_URL is not a Redis URL: ValueError"
+
+
+def _parsing_from_url(url: str, **kwargs: Any) -> Any:
+    return redis.asyncio.ConnectionPool.from_url(url, **kwargs)
+
+
+@pytest.fixture
+def broken_redis_url() -> Iterator[None]:
+    with (
+        patch.object(settings, "REDIS_URL", _BROKEN_URL),
+        patch.object(redis.asyncio.Redis, "from_url", new=_parsing_from_url),
+    ):
+        yield
+
+
+def _assert_refused_without_the_url(raised: pytest.ExceptionInfo[RuntimeError], log_text: str) -> None:
+    assert str(raised.value) == _REFUSAL
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__ is True
+    assert _PASSWORD_PART not in log_text
+
+
+@pytest.mark.usefixtures("broken_redis_url")
+def test_a_url_that_is_no_redis_url_is_refused_by_its_type_name_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # when
+    with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as raised:
+        redis_from_url(settings.REDIS_URL)
+
+    # then
+    _assert_refused_without_the_url(raised, caplog.text)
+
+
+@pytest.mark.usefixtures("broken_redis_url")
+def test_the_session_store_refuses_to_start_on_a_url_that_is_no_redis_url(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    CookieManager._instance = None
+
+    # when
+    with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as raised:
+        CookieManager()
+
+    # then
+    _assert_refused_without_the_url(raised, caplog.text)
+
+
+def _crawl_jobs() -> object:
+    return CrawlJobService().client
+
+
+def _downloads() -> object:
+    return DownloadStore().client
+
+
+def _crawl_worker() -> object:
+    return _ServiceLifespan()._build_crawl_worker()
+
+
+def _recipes() -> object:
+    with patch.object(recipe_store._RecipeClientHolder, "client", None):
+        return recipe_store.recipe_redis()
+
+
+@pytest.mark.parametrize(
+    "build", [_crawl_jobs, _downloads, _crawl_worker, _recipes], ids=["crawl", "download", "worker", "recipe"]
+)
+@pytest.mark.usefixtures("broken_redis_url")
+def test_every_redis_client_refuses_a_url_that_is_no_redis_url_by_its_type_name_only(
+    build: Callable[[], object], caplog: pytest.LogCaptureFixture
+) -> None:
+    # when
+    with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as raised:
+        build()
+
+    # then
+    _assert_refused_without_the_url(raised, caplog.text)
+
+
+@pytest.mark.usefixtures("broken_redis_url")
+async def test_the_redis_readiness_probe_reports_a_url_that_is_no_redis_url_without_showing_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # when
+    with caplog.at_level(logging.DEBUG):
+        result = await probe_redis()
+
+    # then
+    assert result.status == "error"
+    assert "RuntimeError" in caplog.text
+    assert _PASSWORD_PART not in caplog.text
+
+
+async def test_the_redis_readiness_probe_logs_only_the_type_of_a_failed_ping(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    client = redis.asyncio.Redis()
+
+    async def failing_ping(**_kwargs: Any) -> bool:
+        raise ConnectionError(f"lost {_BROKEN_URL}")
+
+    # when
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch("src.api.readiness.redis_from_url", return_value=client),
+        patch.object(client, "ping", new=failing_ping),
+    ):
+        result = await probe_redis()
+
+    # then
+    assert result.status == "error"
+    assert "ConnectionError" in caplog.text
+    assert _PASSWORD_PART not in caplog.text
