@@ -137,3 +137,30 @@ async def test_the_redis_readiness_probe_logs_only_the_type_of_a_failed_ping(
     assert result.status == "error"
     assert "ConnectionError" in caplog.text
     assert _PASSWORD_PART not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "redis_url",
+    ["unix:///run/redis.sock?password=pa55word", "admin:pa55word@redis.internal:6379/0"],
+    ids=["unix-socket", "no-scheme"],
+)
+def test_a_url_without_the_redis_or_rediss_scheme_is_refused_by_its_type_name_only(
+    redis_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # when
+    with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as raised:
+        redis_from_url(redis_url)
+
+    # then
+    _assert_refused_without_the_url(raised, caplog.text)
+
+
+@pytest.mark.parametrize(
+    "redis_url", ["redis://:pa55word@redis.internal:6379/0", "rediss://:pa55word@redis.internal:6380/0"]
+)
+def test_a_redis_or_rediss_url_makes_a_client(redis_url: str) -> None:
+    # when
+    client = redis_from_url(redis_url)
+
+    # then
+    assert isinstance(client, redis.asyncio.Redis)

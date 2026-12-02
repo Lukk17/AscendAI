@@ -477,6 +477,10 @@ after the last of them. The later three add their own lines.
   imported as `https://IdP.example:443` is not added a second time.
 - No log line of a NoVNC window, the browser pool or the browser guard shows the text of a browser error, which can
   repeat the address with its query. The failed first navigation of a window logs its address without the query.
+- A `REDIS_URL` whose scheme is not `redis` or `rediss`, such as `unix:///run/redis.sock?password=...`, or that
+  Python's URL parser refuses, stops the service when the settings load with `REDIS_URL must use the scheme redis or rediss`. Before,
+  the rate limiter refused the scheme with an error that showed the whole address with its password. `redis_from_url`
+  refuses the same schemes. A Redis reached through a Unix socket is not supported. ADR-022 D10 records it.
 
 ## [0.0.15] - <release date>
 

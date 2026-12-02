@@ -67,6 +67,9 @@ save of a new login also drops each own-site entry the window held with the same
 showed the login wall, a `REDIS_URL` that is no Redis URL refuses startup and no log line or error shows its text, a
 stored text that is no JSON object or nests too deep reads as no record, a left-out origin is compared in its browser
 form, and no log line of a NoVNC window, the browser pool or the browser guard shows the text of a browser error.
+Amended a twenty-first time on 2026-12-02 after the security review of commit `d320bb8`: in D10 a `REDIS_URL` whose
+scheme is not `redis` or `rediss` refuses the settings before the rate limiter is built, with a message that names no
+part of it, and `redis_from_url` refuses the same schemes.
 
 ## Context
 
@@ -545,8 +548,15 @@ set, and never writes the auth entry, with one warning. A save with no WAF cooki
 record changed 3 times, writes nothing. The memory store serves only a service that has no Redis client at all,
 because `REDIS_URL` is empty. Since the twentieth amendment a `REDIS_URL` that is set but is no Redis URL refuses
 startup with `RuntimeError("REDIS_URL is not a Redis URL: <type>")`, raised without its cause, so a typing error in the
-address never moves sessions to memory and no log line or error shows the text, which can hold the password. Every
-other Redis client of the service, the crawl jobs, the downloads, the crawl worker, the extraction recipes and the
+address never moves sessions to memory and no log line or error shows the text, which can hold the password. Since the
+twenty-first amendment the settings also refuse, when they load and so before `src/api/rest/download_endpoints.py` and
+`src/main.py` hand `REDIS_URL` to the rate limiter, a `REDIS_URL` that is set and that Python's URL parser refuses or
+whose scheme is not `redis` or `rediss`, with the fixed message `REDIS_URL must use the scheme redis or rediss`. The
+`limits` package behind the rate limiter names the whole address when it refuses a scheme, such as `unix://` with a
+`password` query that redis-py accepts, and Python's URL parser names the host part when it refuses one. Pydantic
+shows no input of a refused setting, and `redis_from_url` refuses the same schemes through the same `require_redis_scheme` in
+`src/storage/redis_scheme.py`, as `REDIS_URL is not a Redis URL: ValueError`. An empty `REDIS_URL` stays accepted.
+Every other Redis client of the service, the crawl jobs, the downloads, the crawl worker, the extraction recipes and the
 readiness probe, is made through the same `redis_from_url` in `src/storage/redis_url.py`. With a Redis client, a Redis call that fails during a read
 makes the read answer that no session is stored, as when Redis holds no key, and a Redis call that fails during a save,
 a write over, a slide, a removal of IndexedDB or a clear writes nothing more, in Redis or in memory, and logs one error
@@ -888,7 +898,8 @@ all seven checks of that time to the library guard, and its tests for status and
 - While Redis fails, `POST /api/v2/web/session/import` and `POST /api/v2/web/session/clear` answer 503 `storage_unavailable`
   and the MCP tool `session_clear` fails with `storage_unavailable: `, and a NoVNC window with a new login polls on
   until its save succeeds or the window times out.
-- A `REDIS_URL` that is set but is no Redis URL stops the service at startup.
+- A `REDIS_URL` that is set but is no Redis URL, or whose scheme is not `redis` or `rediss`, stops the service at
+  startup. A Redis reached through a Unix socket (`unix://`) is not supported.
 
 ## Alternatives considered
 

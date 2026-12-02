@@ -9,6 +9,7 @@ from pydantic import Field, field_validator, model_validator
 from src.config.display import check_display_pair, parse_display_size
 from src.download.families import DOWNLOAD_MODULE, FILE_FAMILIES
 from src.session.profile_pattern import PROFILE_PATTERN, is_valid_profile
+from src.storage.redis_scheme import require_redis_scheme
 
 DOWNLOAD_TEMP_FOLDER: Final[str] = "ascend-web-hunter-downloads"
 
@@ -958,6 +959,13 @@ class Settings(ServiceSettings):
         if value is None or value == "":
             return None
         require_http_url("NOVNC_PUBLIC_URL", value, base_only=True)
+        return value
+
+    @field_validator("REDIS_URL")
+    @classmethod
+    def _validate_redis_url(cls, value: str) -> str:
+        if value:
+            require_redis_scheme(value)
         return value
 
     @field_validator("SESSION_DEFAULT_PROFILE")

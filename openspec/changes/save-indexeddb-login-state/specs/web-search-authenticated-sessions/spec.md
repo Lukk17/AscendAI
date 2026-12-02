@@ -618,13 +618,19 @@ A NoVNC save that replaces the login SHALL also keep no cookie, localStorage ite
 
 ### Requirement: A REDIS_URL that is no Redis URL stops the service
 
-When `REDIS_URL` is set but is no Redis URL, the service SHALL refuse to start with an error that names only the type of the parse failure, and SHALL NOT keep sessions in memory. No log line and no error of any Redis client of the service SHALL show any part of `REDIS_URL`.
+When `REDIS_URL` is set but is no Redis URL, the service SHALL refuse to start with an error that names only the type of the parse failure. When its scheme is not `redis` or `rediss`, the settings SHALL refuse it as they load, before the rate limiter is built, naming only the allowed schemes. The service SHALL NOT keep sessions in memory. No log line and no error of the settings, the rate limiter or any Redis client SHALL show any part of `REDIS_URL`.
 
 #### Scenario: A password with a slash
 
 - **WHEN** `REDIS_URL` is `redis://:pa55/word@redis.internal:6379/0`
 - **THEN** the service stops at startup with `REDIS_URL is not a Redis URL: ValueError`
 - **AND** no log line and no error holds `pa55`
+
+#### Scenario: A Unix socket address with a password
+
+- **WHEN** `REDIS_URL` is `unix:///run/redis.sock?password=s3cret`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL must use the scheme redis or rediss`
+- **AND** no log line and no error holds `s3cret`
 
 ### Requirement: A stored session text that is no JSON object reads as no session
 
