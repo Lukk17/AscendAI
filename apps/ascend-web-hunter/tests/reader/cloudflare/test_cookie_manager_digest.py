@@ -15,6 +15,7 @@ from src.reader.cloudflare.cookie_manager import (
     PRODUCED_BY_NOVNC,
     CookieManager,
     WindowReplay,
+    recording_replayed_logins,
     storage_state_digest,
 )
 from src.session.replay_context import failed_restores, restore_replay
@@ -76,6 +77,37 @@ async def test_a_replay_for_a_window_computes_the_digest_of_the_stored_auth_off_
     assert replay.auth_digest == storage_state_digest(_LOGIN)
     assert threads
     assert threading.get_ident() not in threads
+
+
+async def test_a_replay_for_a_recording_read_records_the_stored_auth_digest_off_the_event_loop() -> None:
+    # given
+    manager = _fresh()
+    await _stored_login(manager)
+
+    # when
+    with (
+        _digest_threads("src.reader.cloudflare.cookie_manager.storage_state_digest") as threads,
+        recording_replayed_logins() as replayed,
+    ):
+        replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert replayed == [storage_state_digest(_LOGIN)]
+    assert replay.auth_digest is None
+    assert threads
+    assert threading.get_ident() not in threads
+
+
+async def test_a_replay_for_a_recording_read_with_no_stored_login_records_no_login() -> None:
+    # given
+    manager = _fresh()
+
+    # when
+    with recording_replayed_logins() as replayed:
+        await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM, with_auth_digest=True)
+
+    # then
+    assert replayed == [""]
 
 
 async def test_a_save_without_a_window_replay_computes_no_digest() -> None:

@@ -123,6 +123,11 @@ settings refuse a `REDIS_URL` with a path other than a database number, port 0 o
 `REDIS_URL` is a secret value the settings never print, the readiness probe pings through the shared client, and the
 startup banner reads the host and port the way redis-py does. ADR-012 records the browser environment and the address
 block of the NoVNC window from the same review.
+Amended a thirty-second time on 2026-12-03 after the security review of commit `fcc3bb4`: in D10 a read stores its
+answer in the read cache only when every stored session replay of the tier that answered named the login of the cache
+key, so a page a tier read anonymously because its replay could not reach Redis is never cached under a login. ADR-012
+records the locked NoVNC desktop, the empty environment of its programs, the DevTools and print block of the window and
+the build check of the Chromium of both drivers from the same review.
 
 ## Context
 
@@ -756,7 +761,12 @@ stored login opens as not logged in. The read cache in `src/reader/web_reader.py
 `CookieManager.login_digest`, the digest of the stored auth state the read runs with, empty when none is stored, and a
 read whose digest cannot be read uses no cache. Before a read stores its answer it reads the digest again and stores
 nothing when the stored login changed while it ran, so a page read with one login is never answered to a read of
-another, also when the purge did not reach a reader. A session import or clear drops the cached reads of the site in
+another, also when the purge did not reach a reader. Since the thirty-second amendment `get_replay` also records, for
+the read that runs the tier, the digest of the login it replays, empty for none and for a failed Redis read, through
+`recording_replayed_logins`, and the read stores its answer only when every replay of the tier that answered recorded
+the digest of the cache key, a tier with no replay counting as no login. Before, a tier whose replay failed read the
+page without the login and the read stored it under the key of the stored login, so a later read with that login was
+answered with the page of nobody. A session import or clear drops the cached reads of the site in
 every `WebReader` of the process with `purge_domain_everywhere`, so the REST and the MCP reader of one container no
 longer depend on the purge message to each other, and the message still reaches the other containers. The purge
 subscriber reads through its own Redis client built with `health_check_interval`
@@ -1112,7 +1122,8 @@ all seven checks of that time to the library guard, and its tests for status and
   solved CAPTCHA in a NoVNC window is not reported as resolved and the window polls on until its save succeeds or the
   window times out, and a read still runs as if no session was stored.
 - Every read that may use the read cache reads the stored session record of its site twice more, once for its cache key
-  and once before it stores its answer, and computes the digest of the stored auth state each time off the event loop.
+  and once before it stores its answer, and computes the digest of the stored auth state each time off the event loop,
+  and once more for each stored session replay of its tiers.
 - A `REDIS_URL` with a path such as `/0/extra` or `/abc`, a database number of more than 5 digits, port 0, or
   `redis+unix` anywhere in it stops the service at settings load.
 

@@ -41,7 +41,7 @@ from src.reader.cloudflare.challenge_signals import (
     log_verdict,
     record_window_verdict,
 )
-from src.reader.cloudflare.cookie_manager import cookie_manager
+from src.reader.cloudflare.cookie_manager import cookie_manager, recording_replayed_logins
 from src.reader.document_router import RouteResult, route_document
 from src.reader.extraction import extract_structured, extract_tables, extract_text_with_fallback
 from src.reader.link_annotator import annotate_links
@@ -163,6 +163,18 @@ async def _still_current(key: ReadCacheKey | None, profile: str | None) -> ReadC
     if key is None:
         return None
     if await cookie_manager.login_digest(key.url, profile) != key.login_digest:
+        return None
+
+    return key
+
+
+def _replayed_with(key: ReadCacheKey | None, replayed: list[str]) -> ReadCacheKey | None:
+    """*key* while every login the serving tier replayed, see `recording_replayed_logins`, is the one *key*
+    names, a tier that replayed nothing counting as no login, else None, so a page read without the login of
+    its key is not cached under it."""
+    if key is None:
+        return None
+    if any(login != key.login_digest for login in replayed or [""]):
         return None
 
     return key
@@ -809,38 +821,38 @@ class WebReader:
                 budget_exhausted = True
                 break
 
-            result = await self._execute_strategy(
-                name,
-                strategy,
-                url,
-                output_format=fmt,
-                extraction_schema=extraction_schema,
-                escalate_failures=tier is None and fmt != "schema",
-            )
+            with recording_replayed_logins() as replayed:
+                result = await self._execute_strategy(
+                    name,
+                    strategy,
+                    url,
+                    output_format=fmt,
+                    extraction_schema=extraction_schema,
+                    escalate_failures=tier is None and fmt != "schema",
+                )
             if result:
                 await self._remember_tier(url, name, tier, heavy_mode)
+                served_key = await _still_current(_replayed_with(key, replayed), profile)
 
-                return PageResult.of(
-                    self._finish_read(await _still_current(key, profile), fmt, result, direct)
-                )
+                return PageResult.of(self._finish_read(served_key, fmt, result, direct))
             if self._landed_on_login():
                 break
 
         login_landing = self._landed_on_login()
         if (budget_exhausted or login_landing) and NOVNC_STRATEGY_NAME in strategies_to_run:
-            novnc_result = await self._execute_strategy(
-                NOVNC_STRATEGY_NAME,
-                strategies_to_run[NOVNC_STRATEGY_NAME],
-                url,
-                output_format=fmt,
-                extraction_schema=extraction_schema,
-            )
+            with recording_replayed_logins() as replayed:
+                novnc_result = await self._execute_strategy(
+                    NOVNC_STRATEGY_NAME,
+                    strategies_to_run[NOVNC_STRATEGY_NAME],
+                    url,
+                    output_format=fmt,
+                    extraction_schema=extraction_schema,
+                )
             if novnc_result:
                 await self._remember_tier(url, NOVNC_STRATEGY_NAME, tier, heavy_mode)
+                served_key = await _still_current(_replayed_with(key, replayed), profile)
 
-                return PageResult.of(
-                    self._finish_read(await _still_current(key, profile), fmt, novnc_result, direct)
-                )
+                return PageResult.of(self._finish_read(served_key, fmt, novnc_result, direct))
 
         return PageResult.of(
             self._with_routing_error(
@@ -925,7 +937,8 @@ class WebReader:
                 budget_exhausted = True
                 break
 
-            html = await self._execute_html_strategy(name, strategy, url, escalate_failures=tier is None)
+            with recording_replayed_logins() as replayed:
+                html = await self._execute_html_strategy(name, strategy, url, escalate_failures=tier is None)
             if html:
                 content, links = annotate_links(html, url, link_filter)
                 if self.validator.validate(content):
@@ -933,7 +946,7 @@ class WebReader:
                         {"content": content, "links": links, "status": "success", "mode": name}, html
                     )
                     await self._remember_tier(url, name, tier, heavy_mode)
-                    self._cache_put(await _still_current(key, profile), result)
+                    self._cache_put(await _still_current(_replayed_with(key, replayed), profile), result)
 
                     return result
 
@@ -943,9 +956,10 @@ class WebReader:
 
         login_landing = self._landed_on_login()
         if (budget_exhausted or login_landing) and NOVNC_STRATEGY_NAME in strategies_to_run:
-            html = await self._execute_html_strategy(
-                NOVNC_STRATEGY_NAME, strategies_to_run[NOVNC_STRATEGY_NAME], url
-            )
+            with recording_replayed_logins() as replayed:
+                html = await self._execute_html_strategy(
+                    NOVNC_STRATEGY_NAME, strategies_to_run[NOVNC_STRATEGY_NAME], url
+                )
             if html:
                 content, links = annotate_links(html, url, link_filter)
                 if self.validator.validate(content):
@@ -959,7 +973,7 @@ class WebReader:
                         html,
                     )
                     await self._remember_tier(url, NOVNC_STRATEGY_NAME, tier, heavy_mode)
-                    self._cache_put(await _still_current(key, profile), result)
+                    self._cache_put(await _still_current(_replayed_with(key, replayed), profile), result)
 
                     return result
 

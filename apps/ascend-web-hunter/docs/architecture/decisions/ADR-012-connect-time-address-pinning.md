@@ -269,6 +269,48 @@ store keys and every other secret of the process.
   not show it, because Chromium writes its process titles over that memory, and the page `file:///proc/self/environ`
   reads as empty, because the file reports a size of 0.
 
+## Amendment, 2026-12-03 (security review of commit `fcc3bb4`): the human desktop starts no program
+
+The NoVNC desktop ran the stock fluxbox of Ubuntu with its stock keys and menus. A right click on the desktop opened the
+root menu and Alt+F2 started `fbrun`, so the human could run any command as `webhunter`, the user of the service, and
+read its environment. Keyboard DevTools in the window was not proven blocked, and Ctrl+P opened the print preview.
+
+- Both fluxbox start with `-rc /etc/ascend-web-hunter/fluxbox/init`, the files of `novnc/fluxbox/`, which the image
+  installs owned by root and read-only for the service user. The init names its own key file, root menu, window menu,
+  apps file and style overlay, turns remote actions off and keeps one workspace. The key file binds no `Exec`, no root
+  menu and no workspace menu, only moving, resizing, raising and focusing windows, the window menu of the title bar and
+  Alt+Tab. The root menu is empty, the window menu holds maximize, iconify, raise, lower and close, and the overlay holds
+  `background: unset`, so the image no longer edits `/etc/X11/fluxbox/overlay`. The image removes `/usr/bin/fbrun`, and
+  `xdg-open` and `x-terminal-emulator` are not installed, so no link can start a program either. Measured on 2026-12-03
+  in a throwaway container of the image built on 2026-11-23: with the stock files Alt+F2 started `fbrun` and a right
+  click opened a menu, with the new files Alt+F1, Alt+F2, Ctrl+Alt+Delete, Super+F1, Alt+Space and the left, middle and
+  right click on the desktop started no process and opened no window, and with the stock overlay unedited the new init
+  started no `fbsetbg` and no `sh`. fluxbox 1.3.7 still copies its stock files into `~/.fluxbox` at start and reads none
+  of them, and it logs that it cannot write the read-only init.
+- supervisord starts Xvfb, x11vnc, websockify and both fluxbox with `/usr/bin/env -i`, so none of them holds the service
+  environment. fluxbox gets `HOME` only, which keeps the two settings folders apart, and the other programs get nothing.
+  Measured: each started and served with that environment, x11vnc listened on port 5900 and websockify answered 200 for
+  `vnc.html`, and a window title with Polish letters drew the same with and without `LANG`. Every program still runs as
+  `webhunter`, so a program that did start could read `/proc/<id>/environ` of uvicorn. Removing every way to start a
+  program is the fix, and the empty environment covers a program that reads only its own.
+- The `devtools://*` entry of `URLBlocklist` closes DevTools in the window. Measured with the Chromium of revision 1223
+  in the image: without the policy F12, Ctrl+Shift+I, Ctrl+Shift+J, Ctrl+Shift+C and the Inspect entry of the context
+  menu each opened `devtools://devtools/bundled/devtools_app.html`, with the policy none of them did, and Patchright
+  still drove the page. `DeveloperToolsAvailability` stays unset for the reason above. Chromium reads a policy from its
+  command line only on Android (`CommandLinePolicyProvider`), and every Chrome for Testing of the machine reads the same
+  managed folder, so no policy can apply to the window alone.
+- The policy sets `PrintingEnabled` to false, so Ctrl+P opens no print preview and no print dialog with its file picker.
+  No tier prints. Measured: Ctrl+P opened `chrome://print/` without the entry and nothing with it.
+- The Dockerfile asks Patchright and Playwright for `chromium.executable_path` and refuses to build when either binary
+  is missing or does not name `/etc/opt/chrome_for_testing/policies`. Both name
+  `/ms-playwright/chromium-1223/chrome-linux64/chrome` today. Measured: the check passes on that binary and fails the
+  build for a folder the binary does not name. The headless shell runs only with `PLAYWRIGHT_HEADLESS=true`, for the
+  automatic tiers, which no human sees.
+- The proof is `tests/integration/test_novnc_desktop.py`, which presses keys and clicks on the live desktop through
+  XTEST inside the image, task 6.2 of `save-indexeddb-login-state`. In a throwaway container of the image with the
+  files of this amendment mounted it passed, and with the stock desktop and the policy of commit `fcc3bb4` 10 of its
+  tests and the policy test failed. Without any policy its 5 DevTools tests and its print test failed.
+
 ## Context
 
 `is_safe_external_url` resolves a hostname with `socket.getaddrinfo`, checks every address it gets back against the

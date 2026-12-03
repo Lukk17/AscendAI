@@ -18,7 +18,13 @@ import pytest
 from src.api.exceptions import SessionStoreUnavailableError
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_IMPORT, CookieManager, _Read, _RedisFailedError
+from src.reader.cloudflare.cookie_manager import (
+    PRODUCED_BY_IMPORT,
+    CookieManager,
+    _Read,
+    _RedisFailedError,
+    recording_replayed_logins,
+)
 
 _URL = "https://app.example.com/dashboard"
 _SITE = "example.com"
@@ -106,6 +112,20 @@ async def test_a_redis_failure_while_reading_answers_no_stored_session(
     # then
     assert replay.storage_state is None
     _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
+
+
+async def test_a_redis_failure_while_a_recording_read_replays_records_no_login() -> None:
+    # given
+    manager, direct = _with_redis()
+    direct.set(_REDIS_KEY, json.dumps(_login("l1", time.time())))
+
+    # when
+    with recording_replayed_logins() as replayed, _redis_fails(manager, "get"):
+        replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM, with_auth_digest=True)
+
+    # then
+    assert replayed == [""]
+    assert replay.auth_digest is None
 
 
 async def test_a_redis_failure_while_the_read_path_asks_for_a_login_answers_none_is_stored(

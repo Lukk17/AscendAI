@@ -4,6 +4,8 @@ import json
 import logging
 import time
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import chain
 from typing import TYPE_CHECKING, Any, NoReturn, TypeGuard
@@ -753,6 +755,21 @@ def _basis_of(auth_entry: Mapping[str, Any] | None) -> str | None:
     return storage_state_digest(auth_entry.get("storage_state") or {})
 
 
+_replayed_logins: ContextVar[list[str] | None] = ContextVar("cookie_manager_replayed_logins", default=None)
+
+
+@contextmanager
+def recording_replayed_logins() -> Iterator[list[str]]:
+    """Collect the `_basis_of` digest of the stored login each `get_replay` of this context replays, empty
+    for a replay of no stored login and for a failed Redis read."""
+    replayed: list[str] = []
+    token = _replayed_logins.set(replayed)
+    try:
+        yield replayed
+    finally:
+        _replayed_logins.reset(token)
+
+
 class _RedisFailedError(Exception):
     """A Redis call failed, so the operation writes nothing more. Its text is the exception type only."""
 
@@ -939,23 +956,33 @@ class CookieManager:
         record saved before that rule can hold, is not replayed, as a save leaves it out. Only
         `with_auth_digest` adds the digest of the stored auth state whatever its validity, see `_basis_of`,
         computed off the event loop. A failed Redis call, which logs one error, replays nothing, so the read
-        goes on without the stored session.
+        goes on without the stored session. Inside `recording_replayed_logins` the digest of the login it
+        replays is recorded too, empty for none.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
+        replayed = _replayed_logins.get()
         record = await self._load_record_for_read(domain, effective_profile)
         if record is None:
+            if replayed is not None:
+                replayed.append("")
+
             return StoredReplay()
 
         waf_entry = record.get("waf")
         clearance_agent = (
             self._agent_of_family(waf_entry, family) if self._waf_entry_is_valid(waf_entry) else None
         )
+        auth_digest = None
+        if with_auth_digest or replayed is not None:
+            auth_digest = await asyncio.to_thread(_basis_of, record.get("auth"))
+        if replayed is not None:
+            replayed.append(auth_digest or "")
 
         return StoredReplay(
             storage_state=_restorable_cookies_only(self._valid_storage_state(record, domain, family)),
             user_agent=clearance_agent or self._agent_of_family(record.get("auth"), family),
-            auth_digest=await asyncio.to_thread(_basis_of, record.get("auth")) if with_auth_digest else None,
+            auth_digest=auth_digest if with_auth_digest else None,
         )
 
     async def save_storage_state(

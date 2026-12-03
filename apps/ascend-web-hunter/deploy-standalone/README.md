@@ -285,7 +285,7 @@ When the extraction chain hits a CAPTCHA it cannot clear on its own, it escalate
 
 The desktop you open shows only these intervention windows. The automatic browsers of the extraction chain draw on a second virtual screen inside the container, which no viewer shows and no port reaches, so they cannot cover your window or take the keys you type.
 
-The window's browser opens no address of the container itself: the image's Chromium policy blocks `file://`, `chrome://`, `view-source:` and `devtools://` addresses and the file dialog, and every browser starts without the service's secrets in its environment. A new tab shows the blocked page, so type the site address in it.
+The window's browser opens no address of the container itself: the image's Chromium policy blocks `file://`, `chrome://`, `view-source:` and `devtools://` addresses, DevTools, printing and the file dialog, and every browser starts without the service's secrets in its environment. A new tab shows the blocked page, so type the site address in it. The desktop has no menu and no key that starts a program: a click on the empty desktop does nothing, and a window moves by its title bar or with Alt and a drag.
 
 The ngrok tunnel points at the NoVNC listener of the edge proxy `ascend-web-hunter-edge`, port 7900 inside the stack, which carries only NoVNC and never the API. Port 7021 of the host serves the same NoVNC routes under `/novnc/<host name>/`, behind the same VNC password. Each copy has its own desktop, and the 428 answer names the address of the copy that holds the window:
 

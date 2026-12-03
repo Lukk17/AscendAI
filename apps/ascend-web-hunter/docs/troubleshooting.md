@@ -116,6 +116,11 @@ longer to solve, the task exits without saving the session.
   new login keeps its window open and is saved again at the next poll, until the save succeeds or the window times out.
 - Inspect `human_intervention_total` and `redis_ops_total{op="set"}` in `/metrics` to see whether the
   428 actually fired and whether the cookie was persisted.
+- The desktop and the window block a few things on purpose, so they are no fault. A click on the empty desktop opens
+  no menu, Alt+F2 opens no run dialog, F12, Ctrl+Shift+I and the Inspect entry open no DevTools, Ctrl+P prints
+  nothing, a file dialog acts as cancelled, and a new tab shows a page blocked by the administrator, so type the site
+  address in it. Move a window by its title bar or with Alt and a drag, and switch windows with Alt+Tab. ADR-012
+  records why.
 
 ---
 

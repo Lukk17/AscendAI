@@ -1,5 +1,6 @@
 """A cached read belongs to the stored login it was read with: once the stored login changes, by an import,
-a new login or a clear, the cache never answers with the page of the old one."""
+a new login or a clear, the cache never answers with the page of the old one, and a page a tier read without
+that login, because its replay failed, is never cached under it."""
 
 import json
 from collections.abc import Iterator
@@ -10,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.config.config import settings
+from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import cookie_manager, storage_state_digest
 from src.reader.web_reader import WebReader
 
@@ -36,11 +38,23 @@ def _login(account: str) -> dict[str, Any]:
     }
 
 
+async def _replay_like_a_tier(url: str, failing_get: AsyncMock | None) -> None:
+    if failing_get is None:
+        await cookie_manager.get_replay(url, None, family=BrowserFamily.CHROMIUM)
+
+        return
+    with patch.object(cookie_manager.redis_client, "get", new=failing_get):
+        await cookie_manager.get_replay(url, None, family=BrowserFamily.CHROMIUM)
+
+
 @contextmanager
-def _reads_as(reader: WebReader, pages: list[str]) -> Iterator[list[str]]:
+def _reads_as(
+    reader: WebReader, pages: list[str], failing_get: AsyncMock | None = None
+) -> Iterator[list[str]]:
     served: list[str] = []
 
-    async def execute(name: str, _strategy: Any, _url: str, **_kwargs: Any) -> dict[str, Any]:
+    async def execute(name: str, _strategy: Any, url: str, **_kwargs: Any) -> dict[str, Any]:
+        await _replay_like_a_tier(url, failing_get)
         served.append(pages[len(served)])
 
         return {"content": served[-1], "status": "success", "mode": name}
@@ -85,7 +99,8 @@ async def test_a_read_whose_stored_login_changed_while_it_ran_is_not_cached() ->
     reader = WebReader()
     await cookie_manager.import_login(_URL, _login("alice"), "ua", None)
 
-    async def login_changes_during_the_read(name: str, _strategy: Any, _url: str, **_kwargs: Any) -> Any:
+    async def login_changes_during_the_read(name: str, _strategy: Any, url: str, **_kwargs: Any) -> Any:
+        await _replay_like_a_tier(url, None)
         await cookie_manager.import_login(_URL, _login("bob"), "ua", None)
 
         return {"content": "inbox read while the login changed", "status": "success", "mode": name}
@@ -95,6 +110,42 @@ async def test_a_read_whose_stored_login_changed_while_it_ran_is_not_cached() ->
 
     # then
     assert reader._memory_cache == {}
+
+
+@pytest.mark.parametrize("links", [False, True], ids=["read", "read-with-links"])
+async def test_a_page_whose_tier_replay_failed_is_not_cached_under_the_stored_login(links: bool) -> None:
+    # given
+    reader = WebReader()
+    await cookie_manager.import_login(_URL, _login("alice"), "ua", None)
+    failing = AsyncMock(side_effect=ConnectionError(f"lost {_SECRET}"))
+
+    # when
+    with (
+        _reads_as(reader, ["anonymous page"], failing),
+        _html_reads_as(reader, ["anonymous"], failing),
+    ):
+        answer = await _read(reader, links)
+
+    # then
+    assert "anonymous" in answer["content"]
+    assert reader._memory_cache == {}
+
+
+@pytest.mark.parametrize("links", [False, True], ids=["read", "read-with-links"])
+async def test_a_page_read_with_no_stored_login_is_cached_whatever_the_tier_replay_answered(
+    links: bool,
+) -> None:
+    # given
+    reader = WebReader()
+    failing = AsyncMock(side_effect=ConnectionError(f"lost {_SECRET}"))
+
+    # when
+    with _reads_as(reader, ["public page"], failing), _html_reads_as(reader, ["public"], failing):
+        await _read(reader, links)
+
+    # then
+    assert len(reader._memory_cache) == 1
+    assert next(iter(reader._memory_cache)).login_digest == ""
 
 
 async def test_a_read_whose_login_lookup_fails_answers_and_caches_nothing() -> None:
@@ -147,10 +198,13 @@ _ARTICLE = (
 
 
 @contextmanager
-def _html_reads_as(reader: WebReader, accounts: list[str]) -> Iterator[None]:
+def _html_reads_as(
+    reader: WebReader, accounts: list[str], failing_get: AsyncMock | None = None
+) -> Iterator[None]:
     served: list[str] = []
 
-    async def execute_html(_name: str, _strategy: Any, _url: str, **_kwargs: Any) -> str:
+    async def execute_html(_name: str, _strategy: Any, url: str, **_kwargs: Any) -> str:
+        await _replay_like_a_tier(url, failing_get)
         served.append(accounts[len(served)])
 
         return _ARTICLE.format(account=served[-1])

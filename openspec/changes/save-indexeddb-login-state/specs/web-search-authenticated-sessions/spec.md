@@ -646,6 +646,16 @@ The read cache SHALL key every entry by the digest of the stored auth state of t
 - **WHEN** the stored login changes while a read runs
 - **THEN** the read answers and stores nothing in the read cache
 
+### Requirement: A page a tier read without the login of its cache key is not cached
+
+A read SHALL store its answer in the read cache only when every stored session replay of the tier that answered named the login of its cache key. A tier that replayed nothing, or whose replay failed on Redis, SHALL count as having replayed no login.
+
+#### Scenario: A tier whose replay failed on Redis
+
+- **WHEN** login A is stored, the read reads the digest of A for its key, and the replay of the tier that answers fails on Redis
+- **THEN** the read answers the page the tier read without the login
+- **AND** nothing is stored in the read cache under the key of A
+
 ### Requirement: A new NoVNC login drops what the site held at the login wall
 
 A NoVNC save that replaces the login SHALL also keep no cookie, localStorage item or IndexedDB record of the site itself that the window held with the same identity and value at its last poll that still showed the login wall. One the login set or changed after that poll SHALL be kept.

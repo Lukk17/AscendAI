@@ -152,12 +152,15 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
   `last_window` (`flow_id`, `intervention_type`, `outcome`, `finished_at`, or `null`), how the last window for the
   site and profile ended
 - Session persistence in Redis. Only a page read goes on as if no session was stored when Redis fails, and a read
-  cache entry is keyed by the digest of the stored login it was read with, so a read never answers the page of
-  another login
+  cache entry is keyed by the digest of the stored login it was read with and stored only when the tier that answered
+  replayed that login, so a read never answers the page of another login or a page read without its login
 - Every browser starts with a short list of environment variables (`src/reader/browser_environment.py`), never the
   service environment, and the image installs the managed Chromium policy `novnc/chromium-policy.json`, which blocks
-  `file://`, `chrome://`, `view-source:` and `devtools://` addresses and the file dialog in the NoVNC window. See the
-  2026-12-03 amendment of [ADR-012](docs/architecture/decisions/ADR-012-connect-time-address-pinning.md)
+  `file://`, `chrome://`, `view-source:` and `devtools://` addresses, DevTools, printing and the file dialog in the
+  NoVNC window. Both fluxbox read the read-only configuration of `novnc/fluxbox/`, which binds no key or menu entry
+  that starts a program, the image has no `fbrun`, and supervisord starts Xvfb, x11vnc, websockify and fluxbox with an
+  empty environment, `HOME` only for fluxbox. See the two 2026-12-03 amendments of
+  [ADR-012](docs/architecture/decisions/ADR-012-connect-time-address-pinning.md)
 - Ad/annoyance blocklist filtering
 - Every browser tier request passes the SSRF guard (`src/reader/browser_guard.py`) and the browser then makes its
   own connection through one local tunnel per process (`src/reader/pinned_tunnel.py`), the only way out a browser

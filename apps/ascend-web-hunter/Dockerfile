@@ -39,7 +39,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fluxbox \
     dbus-x11 \
     supervisor \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && rm /usr/bin/fbrun
 
 RUN groupadd --gid 10001 webhunter && \
     useradd --uid 10001 --gid 10001 --create-home --home-dir /home/webhunter --shell /usr/sbin/nologin webhunter && \
@@ -62,15 +63,16 @@ RUN python -m camoufox fetch
 USER root
 
 COPY novnc/chromium-policy.json /etc/opt/chrome_for_testing/policies/managed/ascend-web-hunter.json
-RUN for chrome in "${PLAYWRIGHT_BROWSERS_PATH}"/chromium-*/chrome-linux64/chrome; do \
+RUN for driver in patchright playwright; do \
+        chrome="$(python -c "from ${driver}.sync_api import sync_playwright; manager = sync_playwright().start(); print(manager.chromium.executable_path); manager.stop()")" && \
+        test -x "${chrome}" && \
         grep -qaF /etc/opt/chrome_for_testing/policies "${chrome}" || exit 1; \
     done
 
+COPY novnc/fluxbox/ /etc/ascend-web-hunter/fluxbox/
 COPY supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh && \
-    sed -i 's/^! background: none$/background: unset/' /etc/X11/fluxbox/overlay && \
-    grep -qx 'background: unset' /etc/X11/fluxbox/overlay
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 COPY novnc/paste-clipboard.js /usr/share/novnc/app/paste-clipboard.js
 RUN paste_version="$(sha256sum /usr/share/novnc/app/paste-clipboard.js | cut -c1-12)" && \

@@ -88,6 +88,7 @@ def test_the_installed_policy_is_the_one_the_repository_ships() -> None:
     assert installed == {
         "URLBlocklist": ["file://*", "chrome://*", "view-source:*", "devtools://*"],
         "AllowFileSelectionDialogs": False,
+        "PrintingEnabled": False,
     }
 
 

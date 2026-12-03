@@ -77,3 +77,27 @@ Every browser the service launches SHALL start with an environment of only `DISP
 - **WHEN** a human opens `file:///proc/self/environ` in a NoVNC window inside the image
 - **THEN** the browser refuses it with `ERR_BLOCKED_BY_ADMINISTRATOR`
 - **AND** a web page still opens in a new tab
+
+### Requirement: The NoVNC desktop starts no program and its programs hold no service secret
+
+The NoVNC desktop SHALL offer no key, click or menu entry that starts a program, and the image SHALL hold no `fbrun`, `xdg-open` or `x-terminal-emulator`. Xvfb, x11vnc and websockify SHALL start with an empty environment and fluxbox with `HOME` only.
+
+#### Scenario: A run dialog or a menu on the desktop
+
+- **WHEN** a human presses Alt+F1, Alt+F2 or Ctrl+Alt+Delete, or clicks the empty NoVNC desktop with any button
+- **THEN** no program starts, no menu opens and the window manager keeps running
+
+#### Scenario: The environment of a desktop program
+
+- **WHEN** the image runs and its environment holds `REDIS_URL`
+- **THEN** Xvfb, x11vnc and websockify hold no environment variable and fluxbox holds only `HOME`
+
+### Requirement: The NoVNC Chromium opens no DevTools and no print preview
+
+The managed Chromium policy SHALL also turn printing off, its `devtools://` entry SHALL keep every DevTools entry point of a NoVNC window closed while the service drives the window, and the image build SHALL fail when the Chromium that Patchright or Playwright reports as its executable does not read the policy folder.
+
+#### Scenario: DevTools or print in the window
+
+- **WHEN** a human presses F12, Ctrl+Shift+I, Ctrl+Shift+J, Ctrl+Shift+C or Ctrl+P, or picks Inspect from the context menu, in a NoVNC window inside the image
+- **THEN** no DevTools and no print preview opens
+- **AND** the service still drives the page of the window

@@ -556,6 +556,15 @@ after the last of them. The later three add their own lines.
   and the settings refuse a path that is not a database number, port 0 and `redis+unix`. The readiness probe pings
   through the shared Redis client, the read cache purge subscriber pings its own connection, and the crawl worker and
   shutdown log lines show no exception text. ADR-012 and ADR-022 D10 record it.
+- The NoVNC desktop no longer lets the human start a program. fluxbox ran with its stock keys and menus, so Alt+F2
+  opened `fbrun` and a right click on the desktop opened a menu, and from there any command could read the service
+  secrets. Both fluxbox now read the read-only configuration of `novnc/fluxbox/`, which binds no key, click or menu
+  entry that starts a program, the image no longer has `fbrun`, and supervisord starts Xvfb, x11vnc, websockify and
+  fluxbox with an empty environment, `HOME` only for fluxbox. The window's Chromium policy also turns printing off,
+  and the `devtools://` entry it already had is now proven to close F12, Ctrl+Shift+I, Ctrl+Shift+J, Ctrl+Shift+C and
+  the Inspect entry. The build checks the Chromium that Patchright and Playwright launch, not a folder pattern. A read
+  no longer caches a page under a stored login when the tier that read it replayed no login because Redis failed.
+  ADR-012 and ADR-022 D10 record it.
 
 ## [0.0.15] - <release date>
 
