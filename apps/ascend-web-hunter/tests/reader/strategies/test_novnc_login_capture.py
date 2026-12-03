@@ -1,7 +1,6 @@
 """A NoVNC flow keeps a valid stored login, saves a login only once it
 succeeded, under the right site and profile, and a later read replays it."""
 
-import asyncio
 import copy
 import logging
 import threading
@@ -31,7 +30,7 @@ from src.reader.strategies.novnc_strategy import (
     _monitor_for_cookies,
 )
 from src.reader.strategies.playwright_strategy import PlaywrightStrategy
-from src.session.session_manager import session_manager
+from src.session.session_manager import EstablishedFlow, session_manager
 from src.validator.url_validator import URLValidator
 from tests.novnc_fake_clock import NoVNCFakeClock
 from tests.reader.novnc.test_flow_registry import FakeRedis
@@ -235,12 +234,13 @@ async def _stored_cookies(url: str, profile: str) -> dict[str, str]:
 
 
 async def _run_monitor(flow: NoVNCFlow, scripted: _ScriptedBrowser, timeout_seconds: float = 0.5) -> None:
+    clock = NoVNCFakeClock(flow.lease_started)
     with (
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=scripted.factory()),
         patch.object(settings, "NOVNC_TIMEOUT_SECONDS", timeout_seconds),
+        clock.installed(),
     ):
-        flow.lease_started = time.monotonic()
-        await asyncio.wait_for(_monitor_for_cookies(flow), timeout=5.0)
+        await _monitor_for_cookies(flow)
 
 
 async def test_the_window_starts_from_the_stored_session_of_that_site_and_profile() -> None:
@@ -277,20 +277,9 @@ async def test_a_valid_stored_login_survives_an_abandoned_establish() -> None:
     url = "https://www.shop-site.com/"
     await _store_login(url, "work")
     scripted = _ScriptedBrowser([_Step(url, _LOGIN_FORM, [_cookie("_ga", "anonymous")])])
-    clock = NoVNCFakeClock(time.monotonic())
 
     # when
-    with (
-        patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=scripted.factory()),
-        patch.object(settings, "NOVNC_TIMEOUT_SECONDS", 0.3),
-        clock.installed(),
-        patch.object(settings, "PUBLIC_VNC_URL", "http://vnc"),
-        patch.object(settings, "NOVNC_PUBLIC_URL", None),
-    ):
-        established = await session_manager.establish(url, "work")
-        [flow] = novnc_flow_registry.local()
-        assert flow.task is not None
-        await asyncio.wait_for(flow.task, timeout=5.0)
+    established = await _establish_and_wait(url, "work", scripted, timeout_seconds=0.3)
 
     # then
     assert established.intervention_type == "login"
@@ -701,17 +690,21 @@ def _monitor_outcomes(outcome: str) -> float:
 
 async def _establish_and_wait(
     url: str, profile: str, scripted: _ScriptedBrowser, timeout_seconds: float
-) -> None:
+) -> EstablishedFlow:
+    clock = NoVNCFakeClock(time.monotonic())
     with (
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=scripted.factory()),
         patch.object(settings, "NOVNC_TIMEOUT_SECONDS", timeout_seconds),
+        clock.installed(),
         patch.object(settings, "PUBLIC_VNC_URL", "http://vnc"),
         patch.object(settings, "NOVNC_PUBLIC_URL", None),
     ):
-        await session_manager.establish(url, profile)
+        established = await session_manager.establish(url, profile)
         [flow] = novnc_flow_registry.local()
         assert flow.task is not None
-        await asyncio.wait_for(flow.task, timeout=5.0)
+        await flow.task
+
+    return established
 
 
 @pytest.mark.parametrize(

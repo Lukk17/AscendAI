@@ -64,7 +64,6 @@ def web_server() -> Iterator[str]:
 @pytest.fixture(autouse=True)
 def allow_localhost(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("src.config.config.settings.ALLOWED_PRIVATE_HOSTS", ("localhost",))
-    monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
 
 
 async def test_a_crawlee_read_with_a_stored_session_sends_the_stored_user_agent(web_server: str) -> None:

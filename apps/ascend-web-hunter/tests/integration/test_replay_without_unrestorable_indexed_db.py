@@ -75,7 +75,6 @@ def web_server() -> Iterator[str]:
 @pytest.fixture(autouse=True)
 def local_site(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("src.config.config.settings.ALLOWED_PRIVATE_HOSTS", ("localhost",))
-    monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
 
 
 def _encoded_account(address: str) -> dict[str, Any]:

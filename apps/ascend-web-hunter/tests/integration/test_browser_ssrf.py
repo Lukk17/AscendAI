@@ -358,7 +358,6 @@ def tls_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
 def allow_localhost(monkeypatch: pytest.MonkeyPatch) -> None:
     # Every consumer reads the same settings singleton, so one patch covers them all.
     monkeypatch.setattr("src.config.config.settings.ALLOWED_PRIVATE_HOSTS", ("localhost",))
-    monkeypatch.setattr("src.reader.web_reader.settings.PLAYWRIGHT_HEADLESS", True)
 
 
 def _read(base: str, path: str, tier: str) -> Any:

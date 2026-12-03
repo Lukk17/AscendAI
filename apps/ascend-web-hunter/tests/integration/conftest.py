@@ -19,6 +19,13 @@ def _reset_crawlee_globals() -> None:
     service_locator._configuration = None
 
 
+@pytest.fixture(autouse=True)
+def _no_window_on_the_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+
+
 @pytest.fixture
 def stub_page_measure() -> None:
     """A real page is measured for real, in place of the unit-suite stub."""

@@ -302,7 +302,6 @@ async def test_a_pdf_without_a_pdf_address_is_converted_once(
     route_on: bool, tier: str | None, method: str, site: _Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # given
-    monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
     monkeypatch.setattr("src.config.config.settings.DOCLING_SERVE_URL", "http://docling" if route_on else "")
     later_tier = AsyncMock()
     monkeypatch.setattr(PatchrightStrategy, "get_html", later_tier)

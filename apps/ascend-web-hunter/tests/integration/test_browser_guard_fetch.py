@@ -200,7 +200,6 @@ def sites(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[_Site, _Site]]:
         return str(address) not in addresses.values() and real_is_blocked(address)
 
     monkeypatch.setattr("src.config.config.settings.ALLOWED_PRIVATE_HOSTS", ())
-    monkeypatch.setattr("src.reader.web_reader.settings.PLAYWRIGHT_HEADLESS", True)
     monkeypatch.setattr(uri_guard, "_lookup", _lookup)
     monkeypatch.setattr(uri_guard, "_is_blocked", _is_blocked)
     for server in servers:

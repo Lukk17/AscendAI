@@ -95,7 +95,6 @@ def web_server() -> Iterator[str]:
 @pytest.fixture(autouse=True)
 def allow_localhost(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("src.config.config.settings.ALLOWED_PRIVATE_HOSTS", ("localhost",))
-    monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
 
 
 @pytest.fixture

@@ -81,7 +81,6 @@ def web_server() -> Iterator[str]:
 @pytest.fixture(autouse=True)
 def empty_session_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("src.config.config.settings.ALLOWED_PRIVATE_HOSTS", ("localhost",))
-    monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
 
 
 def _stored_waf_entry(url: str) -> dict[str, Any]:

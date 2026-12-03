@@ -174,6 +174,7 @@ async def test_no_service_driver_or_browser_process_holds_a_secret_of_the_servic
 ) -> None:
     # given
     monkeypatch.setenv("DISPLAY", settings.AUTOMATIC_BROWSER_DISPLAY)
+    monkeypatch.setattr(settings, "PLAYWRIGHT_HEADLESS", False)
     held: dict[str, list[tuple[int, frozenset[str]]]] = {kind: [] for kind in _KINDS}
 
     # when
@@ -193,6 +194,7 @@ async def test_no_service_driver_or_browser_process_holds_a_secret_of_the_servic
 async def test_no_process_that_runs_a_page_reaches_the_secret_files(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
     monkeypatch.setenv("DISPLAY", settings.AUTOMATIC_BROWSER_DISPLAY)
+    monkeypatch.setattr(settings, "PLAYWRIGHT_HEADLESS", False)
     assert _reaches_the_secret_files(Path("/proc/self"))
     sandboxed: dict[str, list[tuple[int, bool]]] = {"chromium browser": [], "camoufox browser": []}
 

@@ -77,7 +77,6 @@ def web_server() -> Iterator[str]:
 @pytest.fixture(autouse=True)
 def allow_localhost(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr("src.config.config.settings.ALLOWED_PRIVATE_HOSTS", ("localhost",))
-    monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
     with (
         patch(
             "src.reader.strategies.playwright_strategy.cookie_manager.get_replay",

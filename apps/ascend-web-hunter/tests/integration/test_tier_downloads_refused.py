@@ -57,7 +57,6 @@ def attachment_server() -> Iterator[str]:
 @pytest.fixture(autouse=True)
 def downloads_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr("src.config.config.settings.ALLOWED_PRIVATE_HOSTS", ("localhost",))
-    monkeypatch.setattr("src.config.config.settings.PLAYWRIGHT_HEADLESS", True)
     monkeypatch.setattr("src.config.config.settings.ASCEND_MODULES", ("web-download",))
     monkeypatch.setattr("src.config.config.settings.DOWNLOAD_TEMP_DIR", str(tmp_path))
     folder = browser_downloads_folder()
