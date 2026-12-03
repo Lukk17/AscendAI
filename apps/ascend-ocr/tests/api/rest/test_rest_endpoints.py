@@ -21,6 +21,7 @@ from src.service.job_runner import JobRunner
 from src.service.job_service import JobService
 from src.service.job_store import JobStore, new_job_id
 from src.service.ocr_service import wait_for_worker_replacements
+from src.service.result_store import ResultStoreUnavailableError
 from tests.conftest import (
     VALID_MULTI_PAGE_PDF_BYTES,
     VALID_PDF_BYTES,
@@ -691,6 +692,25 @@ class TestDeleteJob:
         assert response.status_code == 204
         assert results.deleted == [f"{record.job_id}.md"]
         assert (await client.get(f"{JOBS_PATH}/{record.job_id}")).status_code == 404
+
+    async def test_deleting_work_whose_result_will_not_go_answers_the_internal_error_and_keeps_it(
+        self, app: FastAPI, store: JobStore, results: FakeResultStore
+    ) -> None:
+        # Given
+        results.delete_error = ResultStoreUnavailableError("Could not delete a result")
+        record = make_record(state="succeeded", finished_at=time.time())
+        record.result = JobResultLocation(bucket="ocr-results", key=f"{record.job_id}.md")
+        store.write(record)
+
+        # When
+        transport = ASGITransport(app=app, raise_app_exceptions=False)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.delete(f"{JOBS_PATH}/{record.job_id}")
+
+        # Then
+        assert response.status_code == 500
+        assert response.json()["code"] == "INTERNAL_ERROR"
+        assert store.exists(record.job_id) is True
 
     async def test_deleting_an_unknown_identifier_is_not_found(self, client: AsyncClient) -> None:
         # When

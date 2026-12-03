@@ -3,9 +3,10 @@ import string
 import threading
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
+from botocore.exceptions import EndpointConnectionError
 
 from src.api.exception_handlers import ERROR_CODE_OCR_FAILED, JobNotFoundError
 from src.config.config import settings
@@ -28,6 +29,7 @@ from src.service.job_store import (
     validate_job_id,
     write_progress,
 )
+from src.service.result_store import ResultStore
 from tests.conftest import FakeResultStore, make_record
 
 
@@ -600,6 +602,34 @@ class TestRetentionSweep:
         # Then — the record still names the object, so the next sweep tries again
         assert removed == []
         assert store.exists(record.job_id) is True
+
+    async def test_a_sweep_goes_on_after_a_result_the_store_could_not_delete(
+        self, jobs_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Given
+        _ = jobs_dir
+        monkeypatch.setattr(settings, "OCR_JOB_RETENTION_SECONDS", 1.0)
+        client = MagicMock()
+        client.delete_object.side_effect = [EndpointConnectionError(endpoint_url="http://s"), None]
+        bucket = ResultStore()
+        bucket._client = client
+        store = JobStore(bucket)
+        now = time.time()
+        records = [
+            make_record(state="succeeded", submitted_at=now - age, finished_at=now - 60.0)
+            for age in (90.0, 80.0)
+        ]
+        for record in records:
+            record.result = JobResultLocation(bucket="ocr-results", key=f"{record.job_id}.md")
+            store.write(record)
+
+        # When
+        removed = await store.sweep_retention()
+
+        # Then
+        assert [swept.job_id for swept in removed] == [records[1].job_id]
+        assert store.exists(records[0].job_id) is True
+        assert "Could not connect to the endpoint URL" not in caplog.text
 
     async def test_a_record_with_no_finish_time_falls_back_to_its_submission(
         self, store: JobStore, monkeypatch: pytest.MonkeyPatch

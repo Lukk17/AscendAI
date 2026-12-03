@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
 from pydantic import SecretStr
 
 from src.config.config import settings
@@ -15,6 +15,7 @@ from src.service.result_store import (
 )
 
 JOB_ID = "abcdefghijklmnopqrstuv"
+STORE_URL = "http://store.internal:4566/ocr-results"
 
 
 def _line(text: str) -> OcrTextLine:
@@ -276,6 +277,22 @@ class TestPresignedUrl:
         # Then — one second rather than an error, because zero is not a valid expiry
         assert fake_client.generate_presigned_url.call_args.kwargs["ExpiresIn"] == 1
 
+    def test_a_link_that_cannot_be_signed_raises_the_result_store_failure_alone(
+        self, store: ResultStore, fake_client: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Given
+        fake_client.generate_presigned_url.side_effect = EndpointConnectionError(endpoint_url=STORE_URL)
+
+        # When
+        with caplog.at_level("WARNING"), pytest.raises(ResultStoreUnavailableError) as refused:
+            store.presigned_url(f"{JOB_ID}.md", 600.0)
+
+        # Then
+        assert refused.value.__cause__ is None
+        assert refused.value.__context__ is None
+        assert "EndpointConnectionError" in caplog.text
+        assert STORE_URL not in caplog.text
+
 
 class TestDelete:
     def test_deleting_removes_the_object(self, store: ResultStore, fake_client: MagicMock) -> None:
@@ -294,3 +311,19 @@ class TestDelete:
 
         # Then
         assert fake_client.delete_object.call_count == 2
+
+    def test_a_failed_delete_raises_the_result_store_failure_alone(
+        self, store: ResultStore, fake_client: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Given
+        fake_client.delete_object.side_effect = EndpointConnectionError(endpoint_url=STORE_URL)
+
+        # When
+        with caplog.at_level("WARNING"), pytest.raises(ResultStoreUnavailableError) as refused:
+            store.delete_result(f"{JOB_ID}.md")
+
+        # Then
+        assert refused.value.__cause__ is None
+        assert refused.value.__context__ is None
+        assert "EndpointConnectionError" in caplog.text
+        assert STORE_URL not in caplog.text

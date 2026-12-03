@@ -51,7 +51,7 @@ _MISSING_BUCKET_CODES: Final[frozenset[str]] = frozenset({"404", "NoSuchBucket",
 
 
 class ResultStoreUnavailableError(Exception):
-    """The finished Markdown could not be written, after every attempt this module allows."""
+    """The store could not write, sign or delete a result. It carries no error of the store client."""
 
 
 def render_markdown(result: OcrJsonResponse) -> str:
@@ -153,18 +153,38 @@ class ResultStore:
         )
 
     def presigned_url(self, key: str, expires_in_seconds: float) -> str:
-        """Sign a GET URL against the public endpoint, never outliving the object it points at."""
+        """Sign a GET URL against the public endpoint, never outliving the object it points at.
+
+        Raises:
+            ResultStoreUnavailableError: when the URL could not be signed.
+        """
         expires_in = max(_MIN_PRESIGN_SECONDS, math.floor(expires_in_seconds))
 
-        return self.public_client().generate_presigned_url(
-            "get_object",
-            Params={"Bucket": self.bucket, "Key": key},
-            ExpiresIn=expires_in,
-        )
+        try:
+            return self.public_client().generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self.bucket, "Key": key},
+                ExpiresIn=expires_in,
+            )
+        except Exception as exc:
+            logger.warning("Signing the link of result %s failed: %s", key, type(exc).__name__)
+
+        raise ResultStoreUnavailableError(f"Could not sign the link of result {key}")
 
     def delete_result(self, key: str) -> None:
-        """Remove one result object. Deleting a key that is already gone is not an error."""
-        self.client().delete_object(Bucket=self.bucket, Key=key)
+        """Remove one result object. Deleting a key that is already gone is not an error.
+
+        Raises:
+            ResultStoreUnavailableError: when the store did not delete the object.
+        """
+        try:
+            self.client().delete_object(Bucket=self.bucket, Key=key)
+
+            return
+        except Exception as exc:
+            logger.warning("Deleting result %s failed: %s", key, type(exc).__name__)
+
+        raise ResultStoreUnavailableError(f"Could not delete result {key}")
 
     def _put_object(self, key: str, body: bytes) -> None:
         self.client().put_object(Bucket=self.bucket, Key=key, Body=body, ContentType=MARKDOWN_CONTENT_TYPE)

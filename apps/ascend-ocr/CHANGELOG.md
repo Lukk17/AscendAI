@@ -18,8 +18,8 @@ workflow does not read; if the two ever disagree, this file wins for release pur
 - `compose.yaml` hands `OCR_RESULT_S3_ACCESS_KEY` and `OCR_RESULT_S3_SECRET_KEY` over the same way, each through its
   own `_FILE` setting, and the settings hold them as secret values. The variable names in `.env` and the defaults are
   the same.
-- The refusal of a result that could not be stored carries no inner error, so no error of the object store client
-  follows it. Each failed attempt is still logged.
+- The refusal of a result that could not be stored, deleted or linked carries no inner error, so no error of the object
+  store client follows it. Each failed attempt is still logged.
 - The image leaves out every `.env*` file of the service folder.
 - Log lines and spans show every secret setting and the user part of any URL as `****`, through
   `ascend-python-common==2.2.0`.
