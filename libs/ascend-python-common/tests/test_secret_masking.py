@@ -1,5 +1,6 @@
 import json
 import time
+from pathlib import Path
 from urllib.parse import quote, quote_plus, unquote
 
 import pytest
@@ -14,6 +15,16 @@ from ascend_python_common.secret_masking import (
 )
 from ascend_python_common.settings import CsvTuple, RateLimit, ServiceSettings
 
+REPOSITORY = Path(__file__).resolve().parents[3]
+DEFAULT_SECRET_FILES = sorted(
+    path
+    for folder in (
+        "infra/web-hunter-secret-defaults",
+        "apps/ascend-web-hunter/deploy-standalone/secret-defaults",
+    )
+    for path in (REPOSITORY / folder).iterdir()
+    if path.stat().st_size
+)
 AWKWARD = "pä ss/w@rd'\"\\\n%41+"
 
 
@@ -31,16 +42,13 @@ def _masker(*secrets: str) -> SecretMasker:
         quote(AWKWARD),
         quote(AWKWARD, safe=""),
         quote(AWKWARD, safe="").lower(),
-        quote(quote(AWKWARD, safe=""), safe=""),
         quote_plus(AWKWARD),
         unquote(AWKWARD),
         repr(AWKWARD)[1:-1],
-        repr(repr(AWKWARD))[1:-1],
         ascii(AWKWARD)[1:-1],
         repr(AWKWARD.encode())[2:-1],
         json.dumps(AWKWARD)[1:-1],
         json.dumps(AWKWARD, ensure_ascii=False)[1:-1],
-        json.dumps(json.dumps(AWKWARD))[1:-1],
         repr(KeyError(AWKWARD)),
     ],
     ids=[
@@ -48,16 +56,13 @@ def _masker(*secrets: str) -> SecretMasker:
         "percent-encoded-path",
         "percent-encoded",
         "percent-encoded-in-lower-case",
-        "percent-encoded-twice",
         "form-encoded",
         "percent-decoded",
         "repr",
-        "repr-twice",
         "ascii",
         "bytes",
         "json",
         "json-unicode",
-        "json-twice",
         "exception-repr",
     ],
 )
@@ -71,6 +76,10 @@ def test_a_secret_is_masked_in_every_spelling_and_the_rest_of_the_text_stays(spe
     assert shown.endswith(" after")
     assert "****" in shown
     assert "rd" not in shown.removeprefix("before ").removesuffix(" after")
+
+
+def test_a_lower_case_percent_encoding_keeps_the_upper_case_letters_of_the_secret() -> None:
+    assert _masker("Long/Secret=Key").mask("key=Long%2fSecret%3dKey") == "key=****"
 
 
 def test_an_empty_or_blank_secret_masks_nothing() -> None:
@@ -93,11 +102,6 @@ def test_a_secret_stripped_of_its_line_feed_is_masked() -> None:
         ("http://localhost:4566", "http://localhost:4566"),
         ("locale and relocal", "locale and relocal"),
         ("key='local'", "key='****'"),
-        (r"first\nlocal", r"first\n****"),
-        (r"first\x0alocal", r"first\x0a****"),
-        (r"first\u000alocal", r"first\u000a****"),
-        ("key%3Dlocal", "key%3D****"),
-        ("\x1b[32mlocal\x1b[0m", "\x1b[32m****\x1b[0m"),
     ],
 )
 def test_a_short_secret_is_masked_as_a_whole_word_only(text: str, expected: str) -> None:
@@ -110,6 +114,29 @@ def test_a_short_secret_with_a_symbol_at_its_edge_is_masked_next_to_a_letter() -
 
 def test_a_longer_secret_is_masked_inside_a_word() -> None:
     assert _masker("s3cr3t-k").mask("xs3cr3t-kx") == "x****x"
+
+
+@pytest.mark.parametrize(
+    "path", DEFAULT_SECRET_FILES, ids=lambda path: f"{path.parent.parent.name}-{path.name}"
+)
+def test_the_content_of_a_default_secret_file_is_shown(path: Path) -> None:
+    # given
+    content = path.read_text(encoding="utf-8")
+    masker = _masker(content, content.strip())
+    # when
+    shown = masker.mask(f"uses {content.strip()} of the local setup")
+    # then
+    assert shown == f"uses {content.strip()} of the local setup"
+
+
+@pytest.mark.parametrize("placeholder", ["admin", "password", "sk_local"])
+def test_a_placeholder_key_of_the_local_setup_is_shown(placeholder: str) -> None:
+    # given
+    masker = _masker(placeholder, f"redis://:{placeholder}@redis.internal:6379/0", "hunter2")
+    # when
+    shown = masker.mask(f"{placeholder} refused, hunter2 refused")
+    # then
+    assert shown == f"{placeholder} refused, **** refused"
 
 
 def test_the_longest_secret_is_masked_first() -> None:
@@ -171,6 +198,15 @@ def test_a_secret_url_keeps_its_host_and_port_and_loses_its_credentials(
 )
 def test_the_user_info_of_any_url_is_masked(text: str, expected: str) -> None:
     assert SecretMasker().mask(text) == expected
+
+
+def test_a_masked_text_is_not_masked_again() -> None:
+    # given
+    masker = _masker("redis://:hunter2@redis.internal:6379/0", "redis.internal")
+    # when
+    shown = masker.mask("redis://:hunter2@redis.internal:6379/0 at redis.internal")
+    # then
+    assert shown == "redis://redis.internal:6379 at ****"
 
 
 def test_a_long_text_is_masked_in_one_pass() -> None:

@@ -21,6 +21,7 @@ workflow does not read; if the two ever disagree, this file wins for release pur
 
 ### Changed
 - AGENTS.md points new metrics, logs and spans at docs/OBSERVABILITY.md.
+- The image build context leaves out every `.env*` file of the service folder.
 
 ## [0.0.4] - 2026-10-01
 

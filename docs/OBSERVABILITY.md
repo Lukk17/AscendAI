@@ -109,6 +109,7 @@ docker compose exec grafana wget -qO- http://tempo:3200/api/traces/<traceId>
 
 The four Python services write an exception to the log and to the span with its text and its traceback. Every secret
 setting in that text, such as an API key or the password of `REDIS_URL`, and the user part of any URL show as `****`.
+The public placeholder keys of the local setup, such as `sk_local`, stay readable.
 
 ## Metrics Inventory
 

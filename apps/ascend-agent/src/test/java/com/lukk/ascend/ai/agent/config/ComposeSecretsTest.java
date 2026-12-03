@@ -26,7 +26,8 @@ class ComposeSecretsTest {
             "ascend-agent, ASCEND_ANTHROPIC_API_KEY, ascend_anthropic_api_key, ASCEND_ANTHROPIC_API_KEY",
             "ascend-agent, GEMINI_API_KEY, gemini_api_key, GEMINI_API_KEY",
             "ascend-agent, MINIMAX_API_KEY, minimax_api_key, MINIMAX_API_KEY",
-            "postgres-exporter, DATA_SOURCE_PASS, data_source_pass, data_source_pass"
+            "postgres-exporter, DATA_SOURCE_PASS, data_source_pass, data_source_pass",
+            "redis-exporter, REDIS_EXPORTER_PASSWORDS, redis_exporter_passwords, redis_exporter_passwords"
     })
     @DisplayName("A container gets each secret as a file and never as a variable")
     void secret_ReachesTheContainer_AsAFileOnly(String service, String variable, String secret, String file) {
@@ -61,6 +62,17 @@ class ComposeSecretsTest {
 
         // then
         assertThat(variables).contains("DATA_SOURCE_PASS_FILE=/run/secrets/data_source_pass");
+    }
+
+    @Test
+    @DisplayName("The Redis exporter reads its passwords from the secret file, and no file while none are set")
+    void redisExporter_Passwords_ComeFromTheSecretFile() {
+        // when
+        List<String> variables = list("services.redis-exporter.environment", "");
+
+        // then
+        assertThat(variables).contains(
+                "REDIS_PASSWORD_FILE=${REDIS_EXPORTER_PASSWORDS:+/run/secrets/redis_exporter_passwords}");
     }
 
     private static List<String> list(String key, String suffix) {

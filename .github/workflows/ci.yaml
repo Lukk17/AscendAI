@@ -21,10 +21,10 @@ jobs:
     outputs:
       matrix: ${{ steps.build-matrix.outputs.matrix }}
       ascend_agent: ${{ steps.filter.outputs.ascend-agent == 'true' || steps.filter.outputs.workflows == 'true' }}
-      ascend_agent_changed: ${{ steps.filter.outputs.ascend-agent }}
+      ascend_agent_changed: ${{ steps.filter.outputs.ascend-agent-app }}
       ascend_weather_mcp_changed: ${{ steps.filter.outputs.ascend-weather-mcp }}
       ascend_audio_scribe_changed: ${{ steps.filter.outputs.ascend-audio-scribe }}
-      ascend_web_hunter_changed: ${{ steps.filter.outputs.ascend-web-hunter }}
+      ascend_web_hunter_changed: ${{ steps.filter.outputs.ascend-web-hunter-app }}
       ascend_memory_changed: ${{ steps.filter.outputs.ascend-memory }}
       ascend_ocr_changed: ${{ steps.filter.outputs.ascend-ocr }}
       ascend_python_common_changed: ${{ steps.filter.outputs.ascend-python-common }}
@@ -38,20 +38,32 @@ jobs:
         uses: dorny/paths-filter@v3
         with:
           filters: |
-            ascend-agent:
+            ascend-agent-app: &ascend-agent-app
               - 'apps/ascend-agent/**'
+            ascend-agent:
+              - *ascend-agent-app
+              - 'compose.yaml'
             ascend-weather-mcp:
               - 'apps/ascend-weather-mcp/**'
             ascend-audio-scribe:
               - 'apps/ascend-audio-scribe/**'
-            ascend-web-hunter:
+            ascend-web-hunter-app: &ascend-web-hunter-app
               - 'apps/ascend-web-hunter/**'
+            ascend-web-hunter:
+              - *ascend-web-hunter-app
+              - 'compose.ascend-web-hunter.yaml'
+              - 'infra/web-hunter-seccomp/**'
             ascend-memory:
               - 'apps/ascend-memory/**'
             ascend-ocr:
               - 'apps/ascend-ocr/**'
-            ascend-python-common:
+            ascend-python-common-lib: &ascend-python-common-lib
               - 'libs/ascend-python-common/**'
+            ascend-python-common:
+              - *ascend-python-common-lib
+              - 'compose.yaml'
+              - 'infra/web-hunter-secret-defaults/**'
+              - 'apps/ascend-web-hunter/deploy-standalone/secret-defaults/**'
             contract:
               - 'contracts/**'
             workflows:
@@ -76,7 +88,7 @@ jobs:
           ASCEND_WEB_HUNTER="${{ steps.filter.outputs.ascend-web-hunter }}"
           ASCEND_MEMORY="${{ steps.filter.outputs.ascend-memory }}"
           ASCEND_OCR="${{ steps.filter.outputs.ascend-ocr }}"
-          ASCEND_PYTHON_COMMON="${{ steps.filter.outputs.ascend-python-common }}"
+          ASCEND_PYTHON_COMMON="${{ steps.filter.outputs.ascend-python-common-lib }}"
 
           if [ "$WORKFLOWS_CHANGED" = "true" ]; then
             MATRIX="{\"include\":$(echo "$ALL_SERVICES" | python3 -c 'import sys,json; print(json.dumps(json.load(sys.stdin)))')}"

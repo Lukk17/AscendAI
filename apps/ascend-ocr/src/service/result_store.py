@@ -133,14 +133,12 @@ class ResultStore:
         """
         key = f"{job_id}{RESULT_KEY_SUFFIX}"
         body = markdown.encode("utf-8")
-        last_error: Exception | None = None
 
         for attempt in range(1, UPLOAD_MAX_ATTEMPTS + 1):
             RESULT_UPLOAD_ATTEMPTS_TOTAL.inc()
             try:
                 await asyncio.to_thread(self._put_object, key, body)
             except Exception as exc:
-                last_error = exc
                 RESULT_UPLOAD_FAILURES_TOTAL.inc()
                 logger.warning("Result upload attempt %d of %d failed: %s", attempt, UPLOAD_MAX_ATTEMPTS, exc)
                 if attempt < UPLOAD_MAX_ATTEMPTS:
@@ -152,7 +150,7 @@ class ResultStore:
 
         raise ResultStoreUnavailableError(
             f"Could not write the result for job {job_id} after {UPLOAD_MAX_ATTEMPTS} attempts"
-        ) from last_error
+        )
 
     def presigned_url(self, key: str, expires_in_seconds: float) -> str:
         """Sign a GET URL against the public endpoint, never outliving the object it points at."""

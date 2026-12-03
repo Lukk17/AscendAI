@@ -3,7 +3,7 @@
 import json
 import re
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any, Final
 from urllib.parse import parse_qsl, quote, quote_plus, unquote
 
@@ -12,27 +12,39 @@ from ascend_python_common.url_parts import parsed_url, url_origin
 
 MASKING_FAILED: Final[str] = "text withheld, it could not be shown with its secrets masked"
 SHORTEST_SECRET_MASKED_INSIDE_A_WORD: Final[int] = 8
-_LONGEST_ESCAPE: Final[int] = 8
+LOCAL_SETUP_PLACEHOLDERS: Final[frozenset[str]] = frozenset(
+    {
+        "admin",
+        "password",
+        "sk_local",
+        "redis://host.docker.internal:6379/0",
+        "redis://redis:6379/0",
+    }
+)
 _URL_MARK: Final[str] = "://"
 _CREDENTIAL_QUERY_KEY: Final[str] = "password"
-_ESCAPED_AS_THEMSELVES: Final[str] = "'\"/"
-_BACKSLASHES_OR_CHARACTER: Final[re.Pattern[str]] = re.compile(r"\\+|.", re.DOTALL)
-_WORD_CHARACTER: Final[re.Pattern[str]] = re.compile(r"\w")
-_WORD_STARTS_AFTER: Final[tuple[str, ...]] = (
-    r"\\[abfnrtv]",
-    r"\\x[0-9A-Fa-f]{2}",
-    r"\\u[0-9A-Fa-f]{4}",
-    "%[0-9A-Fa-f]{2}",
-    r"\x1b\[\d\dm",
+_MATCHES_NOTHING: Final[str] = r"(?!)"
+_WORD_START_OR_SYMBOL: Final[str] = r"(?:\b|(?=\W))"
+_WORD_END_OR_SYMBOL: Final[str] = r"(?:\b|(?<=\W))"
+_PERCENT_ESCAPE: Final[re.Pattern[str]] = re.compile(r"%[0-9A-F]{2}")
+_ENCODINGS: Final[tuple[Callable[[str], str], ...]] = (
+    quote,
+    lambda text: quote(text, safe=""),
+    lambda text: _PERCENT_ESCAPE.sub(lambda escape: escape[0].lower(), quote(text, safe="")),
+    quote_plus,
+    lambda text: json.dumps(text)[1:-1],
+    lambda text: json.dumps(text, ensure_ascii=False)[1:-1],
+    lambda text: repr(text)[1:-1],
+    lambda text: ascii(text)[1:-1],
+    lambda text: repr(text.encode())[2:-1],
 )
-_WORD_END: Final[str] = r"(?!\w)"
 
 
 class SecretMasker:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._shown: dict[str, str] = {}
-        self._patterns: tuple[tuple[re.Pattern[str], str], ...] = ()
+        self._pattern = re.compile(_MATCHES_NOTHING)
 
     def register(self, secrets: Iterable[str]) -> None:
         """Mask each of *secrets* from now on, and the credentials inside each that is a URL."""
@@ -40,15 +52,12 @@ class SecretMasker:
             for secret in secrets:
                 self._shown.update(_shown_for(secret))
             longest_first = sorted(self._shown, key=len, reverse=True)
-            self._patterns = tuple(
-                (_pattern_of(text), self._shown[text].replace("\\", r"\\")) for text in longest_first
-            )
+            self._pattern = re.compile("|".join(map(_pattern_of, longest_first)) or _MATCHES_NOTHING)
 
     def mask(self, text: str) -> str:
-        for pattern, shown in self._patterns:
-            text = pattern.sub(shown, text)
+        masked = self._pattern.sub(lambda match: self._shown[match[0]], text)
 
-        return USER_INFO_RE.sub(rf"\1{MASKED_VALUE}\2", text)
+        return USER_INFO_RE.sub(rf"\1{MASKED_VALUE}\2", masked)
 
     def mask_values(self, value: Any) -> Any:
         """*value* with every text in it masked, in the keys and members of a dict and a list too."""
@@ -73,17 +82,13 @@ def mask_or_withhold(text: str) -> str:
         return f"{MASKING_FAILED} ({type(exc).__name__})"
 
 
-def _shown_for(secret: str) -> Iterator[tuple[str, str]]:
-    for credential in _credentials_in(secret):
-        yield from _spelled(credential, MASKED_VALUE)
+def _shown_for(secret: str) -> dict[str, str]:
+    credentials = set[str]().union(*map(_spellings, _credentials_in(secret)))
     origin = url_origin(secret) if _URL_MARK in secret else ""
-    yield from _spelled(secret, origin or MASKED_VALUE)
 
-
-def _spelled(secret: str, shown: str) -> Iterator[tuple[str, str]]:
-    for text in (secret, secret.strip(), unquote(secret)):
-        if text.strip():
-            yield text, shown
+    return dict.fromkeys(credentials, MASKED_VALUE) | dict.fromkeys(
+        _spellings(secret), origin or MASKED_VALUE
+    )
 
 
 def _credentials_in(secret: str) -> Iterator[str]:
@@ -96,52 +101,17 @@ def _credentials_in(secret: str) -> Iterator[str]:
             yield value
 
 
-def _pattern_of(secret: str) -> re.Pattern[str]:
-    first, *rest = (_any_spelling(token) for token in _BACKSLASHES_OR_CHARACTER.findall(secret))
-    pattern = "".join(rest)
-    if len(secret) >= SHORTEST_SECRET_MASKED_INSIDE_A_WORD:
-        return re.compile(first + pattern)
-    if _WORD_CHARACTER.match(secret[0]):
-        first = (
-            f"{first}{_word_start_before(secret[0])}"
-            if first == secret[0]
-            else _word_start_before("") + first
-        )
-    if _WORD_CHARACTER.match(secret[-1]):
-        pattern += _WORD_END
+def _spellings(secret: str) -> set[str]:
+    if secret.strip() in LOCAL_SETUP_PLACEHOLDERS:
+        return set()
+    plain = {text for text in (secret, secret.strip(), unquote(secret)) if text.strip()}
 
-    return re.compile(first + pattern)
+    return plain | {encode(text) for text in plain for encode in _ENCODINGS}
 
 
-def _word_start_before(read: str) -> str:
-    """A check that a word starts here, or before the one character *read* that is already matched."""
-    escapes = "|".join(f"(?<={escape}{read})" for escape in _WORD_STARTS_AFTER)
+def _pattern_of(spelling: str) -> str:
+    pattern = re.escape(spelling)
+    if len(spelling) >= SHORTEST_SECRET_MASKED_INSIDE_A_WORD:
+        return pattern
 
-    return rf"(?:(?<!\w{read})|{escapes})"
-
-
-def _any_spelling(token: str) -> str:
-    """A pattern of *token*, one character or a run of backslashes, plain, escaped or percent-encoded."""
-    if token.startswith("\\"):
-        return rf"(?:\\{{{len(token)},{len(token) * _LONGEST_ESCAPE}}}|(?i:{_escapes(quote(token))}))"
-    spellings = {
-        quote(token, safe=""),
-        quote_plus(token),
-        json.dumps(token)[1:-1],
-        ascii(token)[1:-1],
-        repr(token.encode())[2:-1],
-    }
-    if token in _ESCAPED_AS_THEMSELVES:
-        spellings.add(f"\\{token}")
-    spellings.discard(token)
-    if not spellings:
-        return re.escape(token)
-    written = "|".join(_escapes(spelling) for spelling in sorted(spellings))
-
-    return f"(?:{re.escape(token)}|(?i:{written}))"
-
-
-def _escapes(spelling: str) -> str:
-    return (
-        re.escape(spelling).replace(re.escape("\\"), rf"\\{{1,{_LONGEST_ESCAPE}}}").replace("%", "%(?:25)*")
-    )
+    return f"{_WORD_START_OR_SYMBOL}{pattern}{_WORD_END_OR_SYMBOL}"

@@ -4,3 +4,7 @@
 *.jar binary
 contracts/pacts/*.json text eol=lf
 apps/ascend-agent/src/test/resources/ascend-ocr/*.md text eol=lf
+infra/web-hunter-secret-defaults/* text eol=lf
+apps/ascend-web-hunter/deploy-standalone/secret-defaults/* text eol=lf
+apps/ascend-web-hunter/novnc/fluxbox/* text eol=lf
+infra/observability/grafana/dashboards/pricing.yaml text eol=lf

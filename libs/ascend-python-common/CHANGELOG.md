@@ -18,9 +18,10 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 - Log lines and exported spans keep their text, with the secrets in it masked as `****`. The settings register the
   value of every `SecretStr` setting when they load, and `ascend_python_common.secret_masking` masks each one in its
-  raw, percent-encoded, percent-decoded, Python-escaped and JSON-escaped spelling. Of a secret that is a URL the scheme,
-  host and port stay. A secret shorter than 8 characters is masked as a whole word only. The user part of any other URL
-  is masked too. This covers the message, the arguments and the traceback of a log line, the lines of uvicorn, FastMCP
+  raw, percent-encoded, percent-decoded, Python-escaped and JSON-escaped spelling. A secret encoded twice is not
+  recognised. Of a secret that is a URL the scheme, host and port stay. A secret shorter than 8 characters is masked as
+  a whole word only. The public placeholder keys of the local setup (`LOCAL_SETUP_PLACEHOLDERS`) are shown. The user
+  part of any other URL is masked too. This covers the message, the arguments and the traceback of a log line, the lines of uvicorn, FastMCP
   and the MCP SDK included, and the name, attributes, events and status description of a span. When the masking itself
   fails, the line or the span is kept without the text it could not mask.
 - `ServiceDefinition.rate_limit_storage_uri` is always held as a `SecretStr`, and the `repr` of a `ServiceDefinition`

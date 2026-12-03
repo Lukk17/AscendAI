@@ -120,6 +120,7 @@ docker build -t ascend-audio-scribe:latest .
 
 - Environment variables: `OPENAI_API_KEY`, `HF_TOKEN`, `HF_HOME`
 - `OPENAI_API_KEY_FILE`, `HF_TOKEN_FILE` - Path of a file holding `OPENAI_API_KEY` or `HF_TOKEN`, with the rules of `REDIS_URL_FILE`. Both keys are secret values. `compose.yaml` hands them over as the compose secret files `/run/secrets/openai_api_key` and `/run/secrets/hf_token` and never as variables, an empty file while one is unset (default: unset)
+- `HF_TOKEN_PATH` - Path of a file holding the Hugging Face token, read by `huggingface_hub` itself for the model lookup it makes without the token of the service. `compose.yaml` sets it to `/run/secrets/hf_token`, and an empty file means no token (default: `token` in `HF_HOME`)
 - `API_HOST` - Bind address (default: `0.0.0.0`)
 - `API_PORT` - Service port (default: 7017)
 - `AUDIO_SCRIBE_HOST_PORT` - Host port of the service (default: 7017)

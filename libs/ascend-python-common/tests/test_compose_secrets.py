@@ -35,6 +35,10 @@ def test_a_service_gets_each_secret_as_a_file_and_never_as_a_variable(service: s
     assert lines[lines.index(f"target: {secret}") - 1] == f"- source: {secret}${{{name}:+_from_env}}"
 
 
+def test_the_hugging_face_client_reads_the_token_file_for_the_calls_it_makes_without_a_token() -> None:
+    assert "- HF_TOKEN_PATH=/run/secrets/hf_token" in _service_lines("ascend-audio-scribe")
+
+
 @pytest.mark.parametrize("name", sorted({name for names in SECRETS_OF_SERVICE.values() for name in names}))
 def test_a_secret_comes_from_its_variable_or_from_a_default_file_that_exists(name: str) -> None:
     # given

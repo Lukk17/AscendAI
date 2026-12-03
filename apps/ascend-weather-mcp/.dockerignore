@@ -8,6 +8,7 @@ bin
 .run
 .vscode
 *.iml
+.env*
 **/.DS_Store
 HELP.md
 README.md

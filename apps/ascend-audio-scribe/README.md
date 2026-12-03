@@ -104,6 +104,8 @@ local development, set these in your OS environment so they survive shell restar
   See [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens).
 - `OPENAI_API_KEY_FILE`, `HF_TOKEN_FILE`. Path of a file holding the key, instead of the variable. `compose.yaml` hands
   both keys over this way.
+- `HF_TOKEN_PATH`. Path of a file holding the Hugging Face token, read by the Hugging Face client itself when it looks
+  up a model. Set it to the same file as `HF_TOKEN_FILE`, otherwise a private model is not found. `compose.yaml` does.
 - `HF_HOME`. Local directory where Hugging Face caches downloaded models. Prevents re-downloading large models
   every restart.
 - `ALLOWED_PRIVATE_HOSTS`. Comma separated host names the URI fetch guard may reach even at a private address

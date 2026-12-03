@@ -229,10 +229,12 @@ class TestUpload:
         fake_client.put_object.side_effect = OSError("connection refused")
 
         # When / Then
-        with pytest.raises(ResultStoreUnavailableError, match="after 3 attempts"):
+        with pytest.raises(ResultStoreUnavailableError, match="after 3 attempts") as refused:
             await store.upload(JOB_ID, "text")
 
         assert fake_client.put_object.call_count == UPLOAD_MAX_ATTEMPTS
+        assert refused.value.__cause__ is None
+        assert refused.value.__context__ is None
 
 
 class TestPresignedUrl:

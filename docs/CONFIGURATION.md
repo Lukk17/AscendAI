@@ -85,6 +85,7 @@ The settings of `ascend-memory` are listed in its own reference, [apps/ascend-me
 | `ascend-audio-scribe` | `OPENAI_API_KEY_FILE` | unset | Path of a file holding `OPENAI_API_KEY`, with the rules of `REDIS_URL_FILE`. `compose.yaml` sets it to `/run/secrets/openai_api_key`, an empty file while `OPENAI_API_KEY` is unset in `.env`. | `ascend-python-common` 2.2.0 |
 | `ascend-audio-scribe` | `HF_TOKEN` | (none, secret in .env) | Hugging Face Inference API token. Required only for the HF transcription backend. | `existing` |
 | `ascend-audio-scribe` | `HF_TOKEN_FILE` | unset | Path of a file holding `HF_TOKEN`, with the rules of `REDIS_URL_FILE`. `compose.yaml` sets it to `/run/secrets/hf_token`, an empty file while `HF_TOKEN` is unset in `.env`. | `ascend-python-common` 2.2.0 |
+| `ascend-audio-scribe` | `HF_TOKEN_PATH` | `/run/secrets/hf_token` | Fixed in `compose.yaml`. Path of the file holding `HF_TOKEN`, read by the Hugging Face client itself for the model lookup it makes without the token of the service. An empty file means no token. | `ascend-audio-scribe` 0.9.5 |
 | `ascend-audio-scribe` | `HF_HOME` | `/hf-cache` | Fixed in `compose.yaml`. The Hugging Face cache directory inside the container. | `existing` |
 | `ascend-audio-scribe` | `ALLOWED_PRIVATE_HOSTS` | `host.docker.internal,localhost,127.0.0.1` | Fixed in `compose.yaml`. Hostnames the URI fetch guard may reach at a private address. | `existing` |
 | `ascend-audio-scribe` | `MCP_FILE_URI_ROOT` | `/audio` | Fixed in `compose.yaml`. When set, `file://` URIs are jailed to this directory. | `existing` |
@@ -202,7 +203,9 @@ The settings of `ascend-memory` are listed in its own reference, [apps/ascend-me
 
 | Service | Variable | Default | What it does | Added by |
 | :------ | :------- | :------ | :----------- | :------- |
-| `redis-exporter` | `REDIS_ADDR` | `redis://host.docker.internal:6379` | Redis address the exporter scrapes | `add-observability` |
+| `redis-exporter` | `REDIS_ADDR` | `redis://host.docker.internal:6379` | Redis address the exporter scrapes. It is a plain variable of the container, so it must not hold a password, which belongs in `REDIS_EXPORTER_PASSWORDS`. | `add-observability` |
+| `redis-exporter` | `REDIS_EXPORTER_PASSWORDS` | (none, secret in .env) | Password of a Redis that asks for one, as a JSON object of the exact `REDIS_ADDR` value and its password, for example `'{"redis://host.docker.internal:6379":"<password>"}'`. `compose.yaml` hands it over as a compose secret file and never as a variable. | `existing` |
+| `redis-exporter` | `REDIS_PASSWORD_FILE` | unset | Fixed in `compose.yaml`. Path of the file holding `REDIS_EXPORTER_PASSWORDS`, `/run/secrets/redis_exporter_passwords` while it is set in `.env`. | `existing` |
 
 ---
 

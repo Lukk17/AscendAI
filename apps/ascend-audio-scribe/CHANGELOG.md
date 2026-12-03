@@ -16,7 +16,9 @@ workflow does not read; if the two ever disagree, this file wins for release pur
   the environment of any process. A run without Docker still reads `REDIS_URL`. An empty value, `memory://`, or a value
   redis-py cannot read whole now refuses startup, naming no part of it.
 - `compose.yaml` hands `OPENAI_API_KEY` and `HF_TOKEN` over the same way, each through its own `_FILE` setting, and
-  the settings hold them as secret values. The variable names in `.env` and the defaults are the same.
+  the settings hold them as secret values. The variable names in `.env` and the defaults are the same. `HF_TOKEN_PATH`
+  names the same file, so the calls the Hugging Face client makes without a token of its own, such as the lookup of a
+  private model, carry it too.
 - Log lines and spans show every secret setting and the user part of any URL as `****`, through
   `ascend-python-common==2.2.0`.
 - `ascend-python-common==2.1.0` adds information-only readiness probes

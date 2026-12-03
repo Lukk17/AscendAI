@@ -325,6 +325,7 @@ services:
     environment:
       - HF_HOME=/hf-cache
       - HF_TOKEN_FILE=/run/secrets/hf_token
+      - HF_TOKEN_PATH=/run/secrets/hf_token
       - OPENAI_API_KEY_FILE=/run/secrets/openai_api_key
       # SSRF guard: the host-published object store (Floci) is reached via
       # the host-bound localhost address (host.docker.internal); allow
@@ -544,6 +545,10 @@ services:
     restart: unless-stopped
     environment:
       - REDIS_ADDR=${REDIS_ADDR:-redis://host.docker.internal:6379}
+      - REDIS_PASSWORD_FILE=${REDIS_EXPORTER_PASSWORDS:+/run/secrets/redis_exporter_passwords}
+    secrets:
+      - source: redis_exporter_passwords${REDIS_EXPORTER_PASSWORDS:+_from_env}
+        target: redis_exporter_passwords
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -611,6 +616,10 @@ secrets:
     file: ./infra/web-hunter-secret-defaults/empty
   data_source_pass_from_env:
     environment: DATA_SOURCE_PASS
+  redis_exporter_passwords:
+    file: ./infra/web-hunter-secret-defaults/empty
+  redis_exporter_passwords_from_env:
+    environment: REDIS_EXPORTER_PASSWORDS
 
 volumes:
   prometheus-data:

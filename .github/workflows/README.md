@@ -39,6 +39,8 @@ GitHub Container Registry needs no configured secret. The `build-and-push` job a
 
 On every pull request, every push to `master`, and every manual dispatch, CI detects which service directories changed and runs build + unit tests only for those services. A docs-only PR (changes only to `README.md`, `docs/`, etc.) emits an empty matrix and completes in under a minute with no build jobs.
 
+Files outside a module that its tests read count as a change of that module too: `compose.yaml` runs `ascend-agent` and `ascend-python-common`, the two `secret-defaults` folders run `ascend-python-common`, and `compose.ascend-web-hunter.yaml` and `infra/web-hunter-seccomp/**` run `ascend-web-hunter`. Such a change asks for no changelog version bump, and a change of `ascend-python-common` made this way does not run the four Python services.
+
 When `.github/workflows/**` itself changes, every service runs regardless of whether its own directory changed. This ensures a workflow edit is always tested against the full matrix before merge.
 
 ### Changelog version bump gate
@@ -78,7 +80,7 @@ The `build` job runs more than the test command for each service:
 
 ### Integration test job
 
-The `integration-test` job runs only when `ascend-agent` changed. Like `build`, it needs `changes` and `verify-changelog` and is blocked only by a failed changelog check. It sets up Temurin 21 and Gradle, then runs `./gradlew --no-daemon integrationTest` in `apps/ascend-agent`. Those tests use Testcontainers to start Postgres, Redis and Qdrant on the runner's own Docker daemon. It is a separate job so the slow container start does not delay the unit test results for the other services. Its JUnit XML is uploaded as the `integration-test-results-ascend-agent` artifact on every run, including failures.
+The `integration-test` job runs only when `ascend-agent` or `compose.yaml` changed. Like `build`, it needs `changes` and `verify-changelog` and is blocked only by a failed changelog check. It sets up Temurin 21 and Gradle, then runs `./gradlew --no-daemon integrationTest` in `apps/ascend-agent`. Those tests use Testcontainers to start Postgres, Redis and Qdrant on the runner's own Docker daemon. It is a separate job so the slow container start does not delay the unit test results for the other services. Its JUnit XML is uploaded as the `integration-test-results-ascend-agent` artifact on every run, including failures.
 
 ### Contract tests
 
@@ -91,7 +93,7 @@ Two jobs check the Pact contract between `ascend-agent` (the consumer) and `asce
 
 **Order.** `contract-provider` runs only after `contract-consumer` succeeded. A stale pact fails the consumer job, and the provider job is then skipped, so it never verifies a file the consumer no longer produces.
 
-**Triggers.** Both jobs run when `apps/ascend-agent/**`, `apps/ascend-ocr/**`, `contracts/**` or `.github/workflows/**` changed (the `contract` output of `changes`). A docs-only change runs neither. Like `build`, the consumer job is blocked only by a failed `verify-changelog`, never by a skipped one.
+**Triggers.** Both jobs run when `apps/ascend-agent/**`, `compose.yaml`, `apps/ascend-ocr/**`, `contracts/**` or `.github/workflows/**` changed (the `contract` output of `changes`). A docs-only change runs neither. Like `build`, the consumer job is blocked only by a failed `verify-changelog`, never by a skipped one.
 
 **Fixing a drift failure.** The job log prints the diff and an error that the committed pact is out of date. Regenerate the file on your machine with the consumer test (the commands are in [contracts/README.md](../../contracts/README.md)), check that `git status --porcelain -- contracts/pacts` shows the change you expect, and commit the updated JSON on the same branch. Never edit the JSON by hand.
 
