@@ -88,15 +88,8 @@ def _document_route_checks_sync() -> tuple[BannerCheck, ...]:
     )
 
 
-def _redis_origin() -> str:
-    try:
-        return url_origin(settings.REDIS_URL.get_secret_value())
-    except ValueError:
-        return ""
-
-
 def _redis_check_sync() -> BannerCheck:
-    target = _redis_origin()
+    target = url_origin(settings.REDIS_URL.get_secret_value().partition("?")[0])
     if not target:
         return BannerCheck(label="Redis", target=UNREADABLE_ADDRESS, status=FAILED)
     try:

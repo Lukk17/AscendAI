@@ -179,8 +179,8 @@ class ResultStore:
             "s3",
             endpoint_url=endpoint,
             region_name=_REGION,
-            aws_access_key_id=settings.OCR_RESULT_S3_ACCESS_KEY,
-            aws_secret_access_key=settings.OCR_RESULT_S3_SECRET_KEY,
+            aws_access_key_id=settings.OCR_RESULT_S3_ACCESS_KEY.get_secret_value(),
+            aws_secret_access_key=settings.OCR_RESULT_S3_SECRET_KEY.get_secret_value(),
             config=Config(
                 s3={"addressing_style": "path"},
                 signature_version="s3v4",

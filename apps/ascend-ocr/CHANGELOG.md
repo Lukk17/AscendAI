@@ -11,7 +11,16 @@ workflow does not read; if the two ever disagree, this file wins for release pur
 ## [0.3.2] - <release date>
 
 ### Changed
-- The service pins `ascend-python-common==2.1.1`, which adds information-only readiness probes
+- The service pins `ascend-python-common==2.2.0`. `compose.yaml` hands `REDIS_URL` to the container as the compose
+  secret file `/run/secrets/redis_url`, which the service reads through the new `REDIS_URL_FILE`, so it is no longer in
+  the environment of any process. A run without Docker still reads `REDIS_URL`. An empty value, `memory://`, or a value
+  redis-py cannot read whole now refuses startup, naming no part of it.
+- `compose.yaml` hands `OCR_RESULT_S3_ACCESS_KEY` and `OCR_RESULT_S3_SECRET_KEY` over the same way, each through its
+  own `_FILE` setting, and the settings hold them as secret values. The variable names in `.env` and the defaults are
+  the same.
+- Log lines and spans show every secret setting and the user part of any URL as `****`, through
+  `ascend-python-common==2.2.0`.
+- `ascend-python-common==2.1.0` adds information-only readiness probes
   (`advisory_probes`). This service passes none, so its `/ready` body is unchanged.
   Through 2.1.1 the MCP endpoint is counted under `handler="/mcp"` instead of `handler="none"` in
   the request metrics.

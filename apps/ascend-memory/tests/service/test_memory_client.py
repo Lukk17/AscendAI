@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import mem0
 import pytest
+from pydantic import SecretStr
 
 import src.service.memory_client as client_module
 from src.config.config import PROVIDER_CONFIGS
@@ -105,7 +106,7 @@ def test_get_memory_client_returns_different_instances_per_provider(
     del mock_memory_service
     from src.config import config as cfg
 
-    monkeypatch.setattr(cfg.settings, "OPENAI_API_KEY", "sk-test-openai", raising=False)
+    monkeypatch.setattr(cfg.settings, "OPENAI_API_KEY", SecretStr("sk-test-openai"), raising=False)
 
     # when
     a = get_memory_client("lmstudio")
@@ -133,7 +134,7 @@ def test_init_raises_when_api_key_missing(monkeypatch: pytest.MonkeyPatch) -> No
     # given
     from src.config import config as cfg
 
-    monkeypatch.setattr(cfg.settings, "LMSTUDIO_API_KEY", "", raising=False)
+    monkeypatch.setattr(cfg.settings, "LMSTUDIO_API_KEY", SecretStr(""), raising=False)
 
     # when / then
     with pytest.raises(ValueError, match="LMSTUDIO_API_KEY"):
@@ -173,7 +174,7 @@ def test_init_routes_openai_through_openai_llm_backend(
     monkeypatch.setattr(mem0.Memory, "from_config", fake_from_config)
     from src.config import config as cfg
 
-    monkeypatch.setattr(cfg.settings, "OPENAI_API_KEY", "sk-test", raising=False)
+    monkeypatch.setattr(cfg.settings, "OPENAI_API_KEY", SecretStr("sk-test"), raising=False)
 
     # when
     AscendMemoryClient("openai")
@@ -181,6 +182,8 @@ def test_init_routes_openai_through_openai_llm_backend(
     # then
     assert captured["config"]["llm"]["provider"] == "openai"
     assert "openai_base_url" in captured["config"]["llm"]["config"]
+    assert captured["config"]["llm"]["config"]["api_key"] == "sk-test"
+    assert captured["config"]["embedder"]["config"]["api_key"] == "sk-test"
 
 
 def test_add_with_text_wraps_into_user_message(mock_memory_service: Any) -> None:

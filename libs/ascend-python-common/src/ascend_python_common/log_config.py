@@ -1,5 +1,7 @@
+import json
 import logging
 import re
+from typing import Final
 
 import colorlog
 from opentelemetry import trace
@@ -10,10 +12,47 @@ from ascend_python_common.request_context import (
     McpSessionIdRedactionFilter,
     _NeverRaisingLogFilter,
 )
+from ascend_python_common.secret_masking import MASKING_FAILED, secret_masker
 from ascend_python_common.settings import ServiceSettings
 
+REQUEST_LOG_FIELDS: Final[tuple[str, ...]] = ("correlation_id", "mcp_session_id", "trace_id", "span_id")
 
-class CenteredLevelFormatter(colorlog.ColoredFormatter):
+
+class MaskingFormatter(logging.Formatter):
+    """Masks the secrets of the service in the line another formatter writes.
+
+    A line that cannot be written or masked is replaced by one that names its logger, its place in the code
+    and the failure, so it is neither lost nor shown unmasked.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        try:
+            return self._masked(super().format(record))
+        except Exception as exc:
+            return super().format(_withheld(record, exc))
+
+    def _masked(self, line: str) -> str:
+        return secret_masker.mask(line)
+
+
+def _withheld(record: logging.LogRecord, failure: Exception) -> logging.LogRecord:
+    place = f"{record.module}:{record.lineno}"
+    kept = ("name", "levelname", "levelno", "module", "lineno", "created", "msecs", *REQUEST_LOG_FIELDS)
+
+    return logging.makeLogRecord(
+        {
+            **{name: value for name, value in vars(record).items() if name in kept},
+            "msg": f"{MASKING_FAILED} ({type(failure).__name__} at {place})",
+        }
+    )
+
+
+class MaskingJsonFormatter(MaskingFormatter, JsonFormatter):
+    def _masked(self, line: str) -> str:
+        return json.dumps(secret_masker.mask_values(json.loads(line)))
+
+
+class CenteredLevelFormatter(MaskingFormatter, colorlog.ColoredFormatter):
     def format(self, record: logging.LogRecord) -> str:
         formatted_string: str = super().format(record)
         match = re.search(r"(- )(\w+)( -)", formatted_string)
@@ -86,7 +125,7 @@ _MCP_TRANSPORT_REDACTION_FILTER: McpSessionIdRedactionFilter = McpSessionIdRedac
 def _build_json_handler(service_name: str) -> logging.Handler:
     handler = logging.StreamHandler()
     handler.setFormatter(
-        JsonFormatter(
+        MaskingJsonFormatter(
             JSON_LOG_FIELDS,
             datefmt=DATE_FORMAT,
             rename_fields={"asctime": "timestamp", "levelname": "level"},

@@ -17,6 +17,7 @@ from limits.storage import MemoryStorage
 from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
 from prometheus_client import CollectorRegistry
 from prometheus_fastapi_instrumentator import Instrumentator
+from pydantic import SecretStr
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Match
 from starlette.types import Message, Receive, Scope, Send
@@ -722,7 +723,7 @@ def test_rate_limit_storage_uri_defaults_to_memory() -> None:
     # when
     storage_uri = definition.rate_limit_storage_uri
     # then
-    assert storage_uri == "memory://"
+    assert storage_uri == SecretStr("memory://")
 
 
 def test_limiter_uses_configured_storage_and_service_name_prefix() -> None:

@@ -112,7 +112,7 @@ parallel or sequential; ordering inside that group does not matter because their
 1. AscendMemory container running on port 7020. The docker-compose `ascend-ai` project starts it: `docker compose up -d ascend-memory` (or include in the full stack).
 2. `curl -fsS http://localhost:7020/health` returns HTTP 200 with `status` `ok`, `service` `ascend-memory` and a non-empty `version`. `/health` answers 200 as soon as the process serves, and the readiness probe `/ready` answers HTTP 503 with `status` `not-ready` until the client is warm, so wait for `/ready` to read `ready` before starting the suite.
 3. Qdrant reachable on `:6333` (AscendMemory needs it for any insert/search).
-4. OpenAI is reachable and `OPENAI_API_KEY` is set on the container, because every insert and search request under `docs/api/request/AscendAI/memory/testing/` pins `provider=openai`. LM Studio is not needed.
+4. OpenAI is reachable and `OPENAI_API_KEY` is set in `.env` when the container is created, because every insert and search request under `docs/api/request/AscendAI/memory/testing/` pins `provider=openai`. LM Studio is not needed.
 5. Bruno CLI installed: `bru --version` returns a version string. Install once with `npm install -g @usebruno/cli`.
 
 ## Running tests

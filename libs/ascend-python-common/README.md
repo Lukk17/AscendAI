@@ -199,9 +199,13 @@ The `/ready` body when the core probe is fine and the advisory probe fails, answ
 |---|---|
 | [src/ascend_python_common/app.py](src/ascend_python_common/app.py) | `ServiceDefinition` (with `probes` and `advisory_probes`) and `create_service_app`, the `/mcp`-only route, lifespan order |
 | [src/ascend_python_common/settings.py](src/ascend_python_common/settings.py) | `ServiceSettings`, `McpFetchSettings`, `CsvTuple`, upper-casing `LogLevel`, `url_origin` (scheme, host and port of a URL for an error message, never its user part, path or query), `require_http_url` (refuses a URL that is not absolute http or https, naming the rule it broke and showing only `url_origin`) |
-| [src/ascend_python_common/log_config.py](src/ascend_python_common/log_config.py) | `configure_logging`, JSON or color format, `trace_id` and `span_id` fields, MCP session token masking |
+| [src/ascend_python_common/url_parts.py](src/ascend_python_common/url_parts.py) | `url_origin`, the scheme, host and port of an address, and the check for a percent-encoded host, which can hide a user part |
+| [src/ascend_python_common/redis_url.py](src/ascend_python_common/redis_url.py) | `require_readable_redis_url`, the `REDIS_URL` values both redis-py and the rate limiter read |
+| [src/ascend_python_common/secret_files.py](src/ascend_python_common/secret_files.py) | `read_secret_files`, secret settings read from the file their `<NAME>_FILE` setting names |
+| [src/ascend_python_common/secret_masking.py](src/ascend_python_common/secret_masking.py) | `secret_masker`, which masks the secret settings and the user part of any URL in every log line and exported span |
+| [src/ascend_python_common/log_config.py](src/ascend_python_common/log_config.py) | `configure_logging`, JSON or color format, `trace_id` and `span_id` fields, MCP session token masking, formatters that mask secrets in the message and the traceback |
 | [src/ascend_python_common/request_context.py](src/ascend_python_common/request_context.py) | Request id and MCP session digest as pure ASGI middleware plus the FastMCP log context middleware |
-| [src/ascend_python_common/tracing.py](src/ascend_python_common/tracing.py) | Tracer provider carrying `service.name` and, when given, `service.version` (the app wiring passes the service's installed package version), with the OTLP exporter only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, span processor dropping `mcp.session.id` at span start plus an exporter scrubbing it on the way out, `current_trace_id` |
+| [src/ascend_python_common/tracing.py](src/ascend_python_common/tracing.py) | Tracer provider carrying `service.name` and, when given, `service.version` (the app wiring passes the service's installed package version), with the OTLP exporter only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, span processor dropping `mcp.session.id` at span start plus an exporter scrubbing it and masking secrets in names, attributes, events and the status description on the way out, `current_trace_id` |
 | [src/ascend_python_common/errors/codes.py](src/ascend_python_common/errors/codes.py) | `ProblemCode` and the platform codes |
 | [src/ascend_python_common/errors/problem.py](src/ascend_python_common/errors/problem.py) | The one problem body builder |
 | [src/ascend_python_common/errors/registry.py](src/ascend_python_common/errors/registry.py) | `ErrorRegistry`, exception type to code and detail |
@@ -245,7 +249,11 @@ Every service reads these base settings from its environment and its `.env` file
 | `READINESS_PROBE_TIMEOUT_SECONDS` | float, greater than 0 | `3`, the budget of each readiness probe |
 | `STARTUP_PROBE_TIMEOUT_SECONDS` | float, greater than 0 | `2`, the time each startup banner check may take |
 | `SECURITY_HSTS_MAX_AGE_SECONDS` | integer, 0 or more | `63072000`, the `max-age` of the `strict-transport-security` response header |
+| `REDIS_URL` | secret, a `redis://` or `rediss://` URL redis-py reads whole, an empty value refused | `redis://127.0.0.1:6379/0` |
+| `REDIS_URL_FILE` | path of a file holding `REDIS_URL`, setting both refused | empty |
 | `MCP_ALLOWED_HOST_HEADERS` | comma separated tuple, empty refused at start-up | the service's compose service name, `localhost` and `127.0.0.1`, set by each service subclass |
+
+A service that holds more secrets names them in `secret_settings` and declares a `<NAME>_FILE` setting for each. Declare the setting itself as a `SecretStr`, so its value is masked in logs and spans. The file must be a regular file of at most 65536 bytes of UTF-8 text, read once when the settings load, and one final line feed is dropped. A refusal names the setting and never the value or the path.
 
 `MCP_ALLOWED_HOST_HEADERS` is inbound: the `Host` header values the `/mcp` endpoint of a service accepts, read by all four services. `ALLOWED_PRIVATE_HOSTS` below is outbound: the hosts the URI fetch guard may reach even at a private address, read by ascend-ocr, ascend-audio-scribe and ascend-web-hunter. One does not replace the other.
 

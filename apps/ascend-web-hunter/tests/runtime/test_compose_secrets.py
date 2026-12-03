@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+from ascend_python_common.secret_files import file_setting
 
-from src.config.secret_files import SECRET_SETTINGS, file_setting
+from src.config.secret_files import SECRET_SETTINGS
 
 _REPOSITORY: Final[Path] = Path(__file__).resolve().parents[4]
 _COMPOSE_FILES: Final[dict[str, Path]] = {

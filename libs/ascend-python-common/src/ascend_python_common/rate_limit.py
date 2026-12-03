@@ -11,6 +11,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from limits import parse
 from limits.limits import RateLimitItem
+from pydantic import SecretStr
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.extension import HEADERS
@@ -34,8 +35,9 @@ DEFAULT_STORAGE_URI: Final[str] = "memory://"
 def _parse_limit(value: str) -> RateLimitItem:
     try:
         return parse(value)
-    except ValueError as exc:
-        raise ValueError(f"invalid rate limit {value!r}") from exc
+    except ValueError:
+        pass
+    raise ValueError(f"invalid rate limit {value!r}")
 
 
 class _RefusalOnlyRetryAfterLimiter(Limiter):
@@ -45,15 +47,23 @@ class _RefusalOnlyRetryAfterLimiter(Limiter):
         endpoint_func: Callable[..., Any] | None,
         in_middleware: bool = True,
     ) -> None:
+        refusal: RateLimitExceeded | None = None
         try:
             super()._check_request_limit(request, endpoint_func, in_middleware)
         except RateLimitExceeded as exc:
-            exc.headers = self._refusal_headers(request.state.view_rate_limit)
-            raise
+            refusal = exc
+        if refusal is not None:
+            refusal.headers = self._refusal_headers(request.state.view_rate_limit)
+            refusal.__cause__ = refusal.__context__ = None
+            raise refusal
 
     def _refusal_headers(self, current_limit: tuple[RateLimitItem, list[str]]) -> dict[str, str]:
         item, identifiers = current_limit
-        reset_at, remaining = self.limiter.get_window_stats(item, *identifiers)
+        try:
+            reset_at, remaining = self.limiter.get_window_stats(item, *identifiers)
+        except Exception:
+            logger.warning("Rate limit storage unreachable, answering the refusal with a full window")
+            reset_at, remaining = int(time.time()) + item.get_expiry(), 0
         names = self._header_mapping
         return {
             names[HEADERS.LIMIT]: str(item.amount),
@@ -68,7 +78,10 @@ class _RefusalOnlyRetryAfterLimiter(Limiter):
         if not isinstance(response, Response):
             return super()._inject_headers(cast("Response", response), current_limit)
         original = self._retry_after_of(response.headers)
-        injected = super()._inject_headers(response, current_limit)
+        try:
+            injected = super()._inject_headers(response, current_limit)
+        except Exception:
+            injected = response
         if injected.status_code == HTTPStatus.TOO_MANY_REQUESTS and original is None:
             return injected
         self._restore_retry_after(injected.headers, original)
@@ -79,7 +92,10 @@ class _RefusalOnlyRetryAfterLimiter(Limiter):
         self, headers: MutableHeaders, current_limit: tuple[RateLimitItem, list[str]]
     ) -> MutableHeaders:
         original = self._retry_after_of(headers)
-        injected = super()._inject_asgi_headers(headers, current_limit)
+        try:
+            injected = super()._inject_asgi_headers(headers, current_limit)
+        except Exception:
+            injected = headers
         self._restore_retry_after(injected, original)
 
         return injected
@@ -97,19 +113,23 @@ class _RefusalOnlyRetryAfterLimiter(Limiter):
 
 def build_limiter(
     default_limit: str,
-    storage_uri: str = DEFAULT_STORAGE_URI,
+    storage_uri: SecretStr | str = DEFAULT_STORAGE_URI,
     key_prefix: str = "",
     key_func: Callable[[Request], str] = get_remote_address,
 ) -> Limiter:
     _parse_limit(default_limit)
-    return _RefusalOnlyRetryAfterLimiter(
-        key_func=key_func,
-        default_limits=[default_limit],
-        headers_enabled=True,
-        storage_uri=storage_uri,
-        key_prefix=key_prefix,
-        in_memory_fallback=[default_limit],
-    )
+    try:
+        return _RefusalOnlyRetryAfterLimiter(
+            key_func=key_func,
+            default_limits=[default_limit],
+            headers_enabled=True,
+            storage_uri=storage_uri.get_secret_value() if isinstance(storage_uri, SecretStr) else storage_uri,
+            key_prefix=key_prefix,
+            in_memory_fallback=[default_limit],
+        )
+    except Exception as exc:
+        failure = type(exc).__name__
+    raise ValueError(f"rate limit storage cannot be built: {failure}")
 
 
 class RateLimitMiddleware(SlowAPIASGIMiddleware):
@@ -214,7 +234,7 @@ class McpRateLimitMiddleware(Middleware):
             allowed = self._limiter.limiter.hit(item, *identifiers)
         except Exception:
             logger.warning("Rate limit storage unreachable, letting the MCP call through")
-            return await call_next(context)
+            allowed = True
         if not allowed:
             raise ToolError(f"rate_limited: Rate limit exceeded: {item}")
         return await call_next(context)

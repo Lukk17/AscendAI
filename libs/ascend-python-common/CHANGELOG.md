@@ -4,6 +4,43 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/). Newest entry on top.
 
+## [2.2.0] - 2026-12-03
+
+### Added
+- `ServiceSettings` holds `REDIS_URL` (a `SecretStr`, default `redis://127.0.0.1:6379/0`) and `REDIS_URL_FILE`, so
+  every service reads the shared Redis address with the same rules. An empty value, `memory://`, or a value redis-py
+  cannot read whole refuses the settings, naming no part of it.
+- Secret files. Each name in `ServiceSettings.secret_settings` (default `("REDIS_URL",)`) is read from the file its
+  `<NAME>_FILE` setting names, the way a compose secret reaches a container. The rule and the Redis URL rule moved here
+  from ascend-web-hunter, as `ascend_python_common.secret_files` and `ascend_python_common.redis_url`.
+- `build_limiter` and `ServiceDefinition.rate_limit_storage_uri` take a `SecretStr` as well as a `str`.
+
+### Changed
+- Log lines and exported spans keep their text, with the secrets in it masked as `****`. The settings register the
+  value of every `SecretStr` setting when they load, and `ascend_python_common.secret_masking` masks each one in its
+  raw, percent-encoded, percent-decoded, Python-escaped and JSON-escaped spelling. Of a secret that is a URL the scheme,
+  host and port stay. A secret shorter than 8 characters is masked as a whole word only. The user part of any other URL
+  is masked too. This covers the message, the arguments and the traceback of a log line, the lines of uvicorn, FastMCP
+  and the MCP SDK included, and the name, attributes, events and status description of a span. When the masking itself
+  fails, the line or the span is kept without the text it could not mask.
+- `ServiceDefinition.rate_limit_storage_uri` is always held as a `SecretStr`, and the `repr` of a `ServiceDefinition`
+  no longer shows the settings.
+
+### Fixed
+- A rate limit storage that cannot be built is refused with the failure type only. The `limits` library repeated the
+  whole storage address, password included.
+- `url_origin` shows nothing of an address that does not parse, has a percent-encoded host, or holds an encoded `@`
+  after its host. `http://user%3Apassword%40host` was shown whole. It no longer raises on an address that does not
+  parse.
+- `require_http_url` refuses an address that does not parse, and an address whose host cannot be told from a user
+  part, without its text. The error of `urllib` repeated the user part.
+- A Redis failure while the rate limit headers are built no longer turns an answer into a 500 whose errors carry the
+  Redis error text. A success keeps its answer, and a refusal stays a 429 with its headers and the length of its
+  window. The refusal and a tool error no longer carry the Redis error as their context.
+- A refused rate limit setting carries no inner error.
+- The span exporter gets `OTEL_EXPORTER_OTLP_ENDPOINT` without its user part, which it wrote to the log when an export
+  failed.
+
 ## [2.1.1] - 2026-11-21
 
 ### Fixed

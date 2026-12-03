@@ -47,7 +47,12 @@ def _load_model(model_path: str) -> Any:
         else:
             device, compute_type = "cpu", "int8"
         logger.info(f"Loading WhisperModel '{model_path}' on {device} ({compute_type})...")
-        _model_instance = WhisperModel(model_path, device=device, compute_type=compute_type)
+        _model_instance = WhisperModel(
+            model_path,
+            device=device,
+            compute_type=compute_type,
+            use_auth_token=settings.HF_TOKEN.get_secret_value() or None,
+        )
         _model_path_loaded = model_path
         logger.info("WhisperModel ready.")
         return _model_instance

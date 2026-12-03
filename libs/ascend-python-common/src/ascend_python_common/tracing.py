@@ -1,15 +1,20 @@
 from collections.abc import MutableMapping, Sequence
-from typing import Final
+from typing import Any, Final
 
 from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace import Event, ReadableSpan, Span, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF, ALWAYS_ON, ParentBased
+from opentelemetry.trace import Status
+from opentelemetry.util.types import Attributes
 from starlette.types import ASGIApp
+
+from ascend_python_common.secret_masking import mask_or_withhold
+from ascend_python_common.startup_banner import strip_user_info
 
 SERVICE_NAME_RESOURCE_KEY: Final[str] = "service.name"
 SERVICE_VERSION_RESOURCE_KEY: Final[str] = "service.version"
@@ -44,14 +49,14 @@ def build_tracer_provider(
     )
     provider.add_span_processor(DropMcpSessionIdSpanProcessor())
     if endpoint is not None:
-        delegate = exporter if exporter is not None else OTLPSpanExporter(endpoint=endpoint)
-        provider.add_span_processor(BatchSpanProcessor(_SessionIdScrubbingExporter(delegate)))
+        delegate = exporter if exporter is not None else OTLPSpanExporter(endpoint=strip_user_info(endpoint))
+        provider.add_span_processor(BatchSpanProcessor(_ScrubbingExporter(delegate)))
 
     return provider
 
 
-class _SessionIdScrubbingExporter(SpanExporter):
-    """Forwards exported spans after dropping the MCP session id attribute.
+class _ScrubbingExporter(SpanExporter):
+    """Forwards exported spans after dropping the MCP session id and masking the secrets in their texts.
 
     FastMCP enriches its server spans after span start, so the span processor
     above cannot remove the attribute it adds later. The exporter is the last
@@ -62,7 +67,7 @@ class _SessionIdScrubbingExporter(SpanExporter):
         self._delegate = delegate
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
-        return self._delegate.export([_without_session_id(span) for span in spans])
+        return self._delegate.export([_scrubbed(span) for span in spans])
 
     def shutdown(self) -> None:
         self._delegate.shutdown()
@@ -71,25 +76,42 @@ class _SessionIdScrubbingExporter(SpanExporter):
         return self._delegate.force_flush(timeout_millis)
 
 
-def _without_session_id(span: ReadableSpan) -> ReadableSpan:
-    attributes = span.attributes
-    if attributes is None or MCP_SESSION_ID_SPAN_ATTRIBUTE not in attributes:
-        return span
-    pruned = {key: value for key, value in attributes.items() if key != MCP_SESSION_ID_SPAN_ATTRIBUTE}
+def _scrubbed(span: ReadableSpan) -> ReadableSpan:
+    description = span.status.description
     return ReadableSpan(
-        name=span.name,
+        name=mask_or_withhold(span.name),
         context=span.context,
         parent=span.parent,
         resource=span.resource,
-        attributes=pruned,
-        events=span.events,
+        attributes=_masked(span.attributes),
+        events=[
+            Event(mask_or_withhold(event.name), _masked(event.attributes), event.timestamp)
+            for event in span.events
+        ],
         links=span.links,
         kind=span.kind,
-        status=span.status,
+        status=Status(span.status.status_code, description and mask_or_withhold(description)),
         start_time=span.start_time,
         end_time=span.end_time,
         instrumentation_scope=span.instrumentation_scope,
     )
+
+
+def _masked(attributes: Attributes) -> Attributes:
+    return {
+        key: _masked_value(value)
+        for key, value in (attributes or {}).items()
+        if key != MCP_SESSION_ID_SPAN_ATTRIBUTE
+    }
+
+
+def _masked_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return mask_or_withhold(value)
+    if isinstance(value, Sequence):
+        return [mask_or_withhold(member) if isinstance(member, str) else member for member in value]
+
+    return value
 
 
 def configure_tracing(

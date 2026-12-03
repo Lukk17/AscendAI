@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pydantic import SecretStr
 
 from src.api.exception_handlers import (
     ERROR_CODE_INTERNAL,
@@ -1026,7 +1027,7 @@ class TestTransitionLogging:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         # Given
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_SECRET_KEY", "super-secret")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_SECRET_KEY", SecretStr("super-secret"))
         service = JobService(store, results, runner)
         caplog.set_level("INFO", logger="src.service.job_store")
 

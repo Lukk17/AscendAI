@@ -1,7 +1,6 @@
 import redis.asyncio as redis
+from ascend_python_common.redis_url import require_readable_redis_url
 from pydantic import SecretStr
-
-from src.storage.readable_redis_url import require_readable_redis_url
 
 
 def redis_from_url(url: SecretStr, *, health_check_interval: int = 0) -> redis.Redis:

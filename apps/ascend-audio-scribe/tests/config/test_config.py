@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -93,13 +94,42 @@ def test_legacy_allow_list_name_refuses_startup() -> None:
     assert "ALLOWED_PRIVATE_HOSTS" in str(exc_info.value)
 
 
+@pytest.mark.parametrize("name", ["OPENAI_API_KEY", "HF_TOKEN"])
+def test_a_provider_key_is_read_from_its_secret_file_and_never_printed(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    secret_file = tmp_path / "key"
+    secret_file.write_text("provider-key-from-file\n", encoding="utf-8")
+    monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(f"{name}_FILE", str(secret_file))
+    # when
+    fresh = Settings()
+    # then
+    assert getattr(fresh, name).get_secret_value() == "provider-key-from-file"
+    assert "provider-key-from-file" not in repr(fresh)
+
+
+@pytest.mark.parametrize("name", ["OPENAI_API_KEY", "HF_TOKEN"])
+def test_the_service_starts_without_a_provider_key(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    empty = tmp_path / "empty"
+    empty.touch()
+    monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(f"{name}_FILE", str(empty))
+    # when / then
+    assert not getattr(Settings(), name)
+
+
 def test_redis_url_default_is_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
     monkeypatch.delenv("REDIS_URL", raising=False)
     # when
     default = Settings().REDIS_URL
     # then
-    assert default == "redis://127.0.0.1:6379/0"
+    assert default.get_secret_value() == "redis://127.0.0.1:6379/0"
 
 
 def test_fetch_max_redirect_hops_default_is_10() -> None:

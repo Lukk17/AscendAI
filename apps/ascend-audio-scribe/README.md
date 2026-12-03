@@ -102,6 +102,8 @@ local development, set these in your OS environment so they survive shell restar
 - `OPENAI_API_KEY`. (Secret) OpenAI API key. See [platform.openai.com](https://platform.openai.com/settings/organization/api-keys).
 - `HF_TOKEN`. (Secret) Hugging Face token. Required for downloading models and for the Hugging Face provider.
   See [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens).
+- `OPENAI_API_KEY_FILE`, `HF_TOKEN_FILE`. Path of a file holding the key, instead of the variable. `compose.yaml` hands
+  both keys over this way.
 - `HF_HOME`. Local directory where Hugging Face caches downloaded models. Prevents re-downloading large models
   every restart.
 - `ALLOWED_PRIVATE_HOSTS`. Comma separated host names the URI fetch guard may reach even at a private address

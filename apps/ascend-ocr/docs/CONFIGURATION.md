@@ -96,7 +96,9 @@ ascend-ai-agent already uses for the same store.
 | OCR_RESULT_S3_PUBLIC_ENDPOINT     | the endpoint above                            | The address baked into a presigned URL, which is not always the one this service reaches. The docker-compose service reads it from `OBJECT_STORE_S3_PUBLIC_ENDPOINT` in the root `.env`, default `http://localhost:4566`. |
 | OCR_RESULT_S3_BUCKET              | `ocr-results`                                 | Its own bucket, never the agent's `knowledge-base`, whose contents the agent's manual ingestion lists and indexes as source documents. Headed at startup and created when missing. Must allow neither anonymous listing nor anonymous reads, because the job identifier is the only credential. |
 | OCR_RESULT_S3_ACCESS_KEY          | empty                                         | Static credentials, the way the agent supplies them. Empty by default so a deployment that has not configured a result store finds out at startup, in the banner, rather than silently writing nowhere. |
+| OCR_RESULT_S3_ACCESS_KEY_FILE     | unset                                         | Path of a file holding `OCR_RESULT_S3_ACCESS_KEY`, with the rules of `REDIS_URL_FILE`. `compose.yaml` sets it to `/run/secrets/ocr_result_s3_access_key`, which holds the local Floci credential `admin` while `OCR_RESULT_S3_ACCESS_KEY` is unset in `.env`. |
 | OCR_RESULT_S3_SECRET_KEY          | empty                                         | As above. Never printed in the startup banner or in any log line.                        |
+| OCR_RESULT_S3_SECRET_KEY_FILE     | unset                                         | Path of a file holding `OCR_RESULT_S3_SECRET_KEY`, with the rules of `REDIS_URL_FILE`. `compose.yaml` sets it to `/run/secrets/ocr_result_s3_secret_key`, which holds the local Floci credential `password` while `OCR_RESULT_S3_SECRET_KEY` is unset in `.env`. |
 
 ---
 
@@ -131,7 +133,8 @@ ascend-ai-agent already uses for the same store.
 | :-------------------------------- | :-------------------------------------------- | :--------------------------------------------------------------------------------------- |
 | RATE_LIMIT_DEFAULT                | `600/minute`                                  | Flood-protection limit on every operation but submission, shared across surfaces and containers under the key prefix `ascend-ocr`. Compose reads it as `OCR_RATE_LIMIT_DEFAULT`. |
 | RATE_LIMIT_OCR                    | `60/minute`                                   | Flood-protection limit on `POST /v1/ocr/jobs` and `ocr_submit`, sharing one budget. Reading a state, listing work in flight and deleting a job are throttled at the default limit instead, because they are file reads rather than inference. |
-| REDIS_URL                         | `redis://127.0.0.1:6379/0`                    | Shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-ocr`. Added by `add-ascend-python-common`. |
+| REDIS_URL                         | `redis://127.0.0.1:6379/0`                    | Shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-ocr`. A secret value. It must be a `redis://` or `rediss://` URL redis-py reads whole, with the rules of `ascend-web-hunter`, or the service refuses to start. `compose.yaml` hands it over as a compose secret file and never as a variable, with the default `redis://host.docker.internal:6379/0` when it is unset. Added by `add-ascend-python-common`. |
+| REDIS_URL_FILE                    | unset                                         | Path of a file holding `REDIS_URL`, read once when the settings load. One final line feed is dropped. Setting both is refused, and so is a file that is no regular file of at most 65536 bytes of UTF-8 text, naming the setting and never the value or the path. `compose.yaml` sets it to `/run/secrets/redis_url`. |
 
 ---
 

@@ -232,7 +232,7 @@ def test_export_scrubs_a_session_id_set_after_span_start() -> None:
     from opentelemetry.sdk.trace import ReadableSpan
     from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
-    from ascend_python_common.tracing import _SessionIdScrubbingExporter
+    from ascend_python_common.tracing import _ScrubbingExporter
 
     class _RecordingExporter(SpanExporter):
         def __init__(self) -> None:
@@ -252,7 +252,7 @@ def test_export_scrubs_a_session_id_set_after_span_start() -> None:
             return True
 
     delegate = _RecordingExporter()
-    exporter = _SessionIdScrubbingExporter(delegate)
+    exporter = _ScrubbingExporter(delegate)
     enriched = ReadableSpan(
         name="tools/call probe",
         attributes={MCP_SESSION_ID_SPAN_ATTRIBUTE: uuid.uuid4().hex, "other": "kept"},

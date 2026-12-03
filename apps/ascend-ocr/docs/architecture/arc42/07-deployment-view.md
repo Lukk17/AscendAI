@@ -97,7 +97,7 @@ compose `healthcheck` stanza should be set). The operator should configure the l
 | `OCR_RESULT_S3_ENDPOINT` | `http://localhost:4566` | Where results are written. |
 | `OCR_RESULT_S3_PUBLIC_ENDPOINT` | the endpoint | The address a presigned URL carries. |
 | `OCR_RESULT_S3_BUCKET` | `ocr-results` | Headed and created at startup. |
-| `OCR_RESULT_S3_ACCESS_KEY`, `OCR_RESULT_S3_SECRET_KEY` | empty | Static credentials. Never printed in the banner or a log line. |
+| `OCR_RESULT_S3_ACCESS_KEY`, `OCR_RESULT_S3_SECRET_KEY` | empty | Static credentials. Never printed in the banner or a log line. `compose.yaml` hands them over as compose secret files through `OCR_RESULT_S3_ACCESS_KEY_FILE` and `OCR_RESULT_S3_SECRET_KEY_FILE`. |
 
 The `compose.yaml` service block sets `API_PORT`, `API_HOST`, `LOG_LEVEL`, `DEFAULT_LANGUAGE` and
 `MAX_FILE_SIZE_MB` explicitly, plus the four result-store variables: `OCR_RESULT_S3_ENDPOINT` to

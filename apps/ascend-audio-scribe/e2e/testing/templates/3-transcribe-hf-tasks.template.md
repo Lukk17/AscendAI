@@ -10,7 +10,7 @@ Copy this file to `../runs/<UTC-timestamp>_3-transcribe-hf-tasks.md` before star
 
 - [ ] Bruno CLI present (`bru --version` returns a version)
 - [ ] ascend-audio-scribe `/health` returns HTTP 200 with `{"status":"ok","service":"ascend-audio-scribe"}`
-- [ ] `docker exec ascend-audio-scribe sh -c '[ -n "$HF_TOKEN" ] && echo present || echo missing'` prints `present`
+- [ ] `docker exec ascend-audio-scribe sh -c '[ -s /run/secrets/hf_token ] && echo present || echo missing'` prints `present`
 - [ ] ascend-audio-scribe container can reach `https://router.huggingface.co/hf-inference` (HTTP 404, proves egress via Hugging Face's own headers)
 - [ ] `apps/ascend-audio-scribe/e2e/fixtures/meeting-clip.wav` exists and is at least 1 KB
 

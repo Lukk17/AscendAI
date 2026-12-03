@@ -55,8 +55,7 @@ def _embedding_banner_entry() -> BannerLine | BannerCheck:
     if config is None:
         return BannerCheck(label="Embedding", target=provider, status=warning("unknown provider"))
     base_url = str(getattr(settings, config["base_url_setting"], "unknown"))
-    api_key = str(getattr(settings, config["api_key_setting"], ""))
-    key_state = CONFIGURED if api_key else NOT_CONFIGURED
+    key_state = CONFIGURED if getattr(settings, config["api_key_setting"], "") else NOT_CONFIGURED
     model = config["embedding_model"]
     dims = config["embedding_dims"]
     return BannerLine(

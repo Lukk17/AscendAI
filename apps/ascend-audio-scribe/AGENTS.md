@@ -119,6 +119,7 @@ docker build -t ascend-audio-scribe:latest .
 ## Key Configuration
 
 - Environment variables: `OPENAI_API_KEY`, `HF_TOKEN`, `HF_HOME`
+- `OPENAI_API_KEY_FILE`, `HF_TOKEN_FILE` - Path of a file holding `OPENAI_API_KEY` or `HF_TOKEN`, with the rules of `REDIS_URL_FILE`. Both keys are secret values. `compose.yaml` hands them over as the compose secret files `/run/secrets/openai_api_key` and `/run/secrets/hf_token` and never as variables, an empty file while one is unset (default: unset)
 - `API_HOST` - Bind address (default: `0.0.0.0`)
 - `API_PORT` - Service port (default: 7017)
 - `AUDIO_SCRIBE_HOST_PORT` - Host port of the service (default: 7017)
@@ -128,7 +129,8 @@ docker build -t ascend-audio-scribe:latest .
 - `OTEL_SDK_DISABLED` - OpenTelemetry's standard switch, `true` turns the SDK off
 - `RATE_LIMIT_DEFAULT` - Flood-protection rate limit for REST routes and MCP tools (default: `600/minute`)
 - `RATE_LIMIT_TRANSCRIBE` - Stricter limit on the four transcription routes and tools (default: `60/minute`)
-- `REDIS_URL` - Shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-audio-scribe` (default: `redis://127.0.0.1:6379/0`)
+- `REDIS_URL` - Shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-audio-scribe` (default: `redis://127.0.0.1:6379/0`). A secret value. It must be a `redis://` or `rediss://` URL redis-py reads whole, with the rules of `ascend-web-hunter`, or the service refuses to start. `compose.yaml` hands it over as a compose secret file and never as a variable, with the default `redis://host.docker.internal:6379/0` when it is unset
+- `REDIS_URL_FILE` - Path of a file holding `REDIS_URL`, read once when the settings load. One final line feed is dropped. Setting both is refused, and so is a file that is no regular file of at most 65536 bytes of UTF-8 text, naming the setting and never the value or the path. `compose.yaml` sets it to `/run/secrets/redis_url` (default: unset)
 - `READINESS_PROBE_TIMEOUT_SECONDS` - Budget of each readiness probe (default: `3`)
 - `STARTUP_PROBE_TIMEOUT_SECONDS` - Time each startup banner check may take (default: `2`)
 - `SECURITY_HSTS_MAX_AGE_SECONDS` - `max-age` of the `strict-transport-security` response header (default: `63072000`)

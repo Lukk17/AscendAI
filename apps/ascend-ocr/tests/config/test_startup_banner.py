@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 
 import pytest
+from pydantic import SecretStr
 
 from src.config.config import ModelPair, QualityProfile, settings
 from src.config.startup_banner import (
@@ -139,8 +140,8 @@ class TestBuildServiceBanner:
 
     def test_never_prints_the_secret_value(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Given
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_ACCESS_KEY", "admin-key")
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_SECRET_KEY", "super-secret-value-xyz")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_ACCESS_KEY", SecretStr("admin-key"))
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_SECRET_KEY", SecretStr("super-secret-value-xyz"))
 
         # When
         joined = "\n".join(build_service_banner())
@@ -148,7 +149,6 @@ class TestBuildServiceBanner:
         # Then
         assert "admin-key" not in joined
         assert "super-secret-value-xyz" not in joined
-        assert settings.OCR_RESULT_S3_SECRET_KEY not in joined
 
     def test_reports_that_the_bucket_answered(self) -> None:
         # Given

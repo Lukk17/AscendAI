@@ -1,7 +1,7 @@
 import os
 import tempfile
 from pathlib import Path
-from typing import Final, Literal
+from typing import ClassVar, Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ascend_python_common.settings import CsvTuple, RateLimit, ServiceSettings, require_http_url
@@ -9,15 +9,17 @@ from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_va
 
 from src.config.display import check_display_pair, parse_display_size
 from src.config.proxy_url import require_proxy_url
-from src.config.secret_files import read_secret_files, refuse_aws_key_variables
+from src.config.secret_files import SECRET_SETTINGS, refuse_aws_key_variables
 from src.download.families import DOWNLOAD_MODULE, FILE_FAMILIES
 from src.session.profile_pattern import PROFILE_PATTERN, is_valid_profile
-from src.storage.readable_redis_url import require_readable_redis_url
 
 DOWNLOAD_TEMP_FOLDER: Final[str] = "ascend-web-hunter-downloads"
 
 
 class Settings(ServiceSettings):
+    secret_settings: ClassVar[tuple[str, ...]] = SECRET_SETTINGS
+    missing_redis_url_refusal: ClassVar[str] = "REDIS_URL is required, ascend-web-hunter needs Redis"
+
     API_PORT: int = Field(default=7021, ge=1, le=65535, description="Port for the FastAPI/MCP server")
     MCP_ALLOWED_HOST_HEADERS: CsvTuple = Field(
         default=("ascend-web-hunter", "localhost", "127.0.0.1"),
@@ -274,16 +276,6 @@ class Settings(ServiceSettings):
             "fragment. "
             "Unset keeps today's PUBLIC_VNC_URL resolution and the one Ngrok tunnel, which serve one "
             "container."
-        ),
-    )
-    REDIS_URL: SecretStr = Field(
-        default=SecretStr("redis://127.0.0.1:6379/0"),
-        description="Redis connection URL for cookie storage",
-    )
-    REDIS_URL_FILE: str = Field(
-        default="",
-        description=(
-            "Path of a file holding REDIS_URL, read once when the settings load. Set only one of the two."
         ),
     )
 
@@ -982,9 +974,9 @@ class Settings(ServiceSettings):
 
     @model_validator(mode="before")
     @classmethod
-    def _read_secret_files(cls, data: dict[str, object]) -> dict[str, object]:
+    def _refuse_aws_keys(cls, data: dict[str, object]) -> dict[str, object]:
         refuse_aws_key_variables(os.environ)
-        return read_secret_files(data)
+        return data
 
     @model_validator(mode="after")
     def _validate_novnc_display_size(self) -> "Settings":
@@ -1013,12 +1005,6 @@ class Settings(ServiceSettings):
         if value is None or value == "":
             return None
         require_http_url("NOVNC_PUBLIC_URL", value, base_only=True)
-        return value
-
-    @field_validator("REDIS_URL")
-    @classmethod
-    def _validate_redis_url(cls, value: SecretStr) -> SecretStr:
-        require_readable_redis_url(value.get_secret_value())
         return value
 
     @field_validator("PROXY_URL", "CRAWL_PROXY_URL")

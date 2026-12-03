@@ -33,10 +33,10 @@ Expect HTTP 200 with `{"status":"ok","service":"ascend-audio-scribe"}`.
 Check the ascend-audio-scribe container has `OPENAI_API_KEY` configured.
 
 ```bash
-docker exec ascend-audio-scribe sh -c '[ -n "$OPENAI_API_KEY" ] && echo present || echo missing'
+docker exec ascend-audio-scribe sh -c '[ -s /run/secrets/openai_api_key ] && echo present || echo missing'
 ```
 
-Expect `present`. Never `printenv` the raw value. This check proves the variable is set without printing it. If
+Expect `present`. Never print the raw value. This check proves the secret file holds a key without printing it. If
 `missing`, set `OPENAI_API_KEY` in the host environment / `.env` and recreate the container.
 
 Check outbound HTTPS to OpenAI works from the ascend-audio-scribe container.

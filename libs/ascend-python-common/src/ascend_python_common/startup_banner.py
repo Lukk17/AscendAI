@@ -13,7 +13,9 @@ FAILED: Final[str] = "FAILED"
 CONFIGURED: Final[str] = "Configured"
 NOT_CONFIGURED: Final[str] = "Not configured"
 
-_USER_INFO_RE: Final[re.Pattern[str]] = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{0,31}://)[^/?#\s]*@")
+USER_INFO_RE: Final[re.Pattern[str]] = re.compile(
+    r"((?::|%3A)(?://|%2F%2F))(?:(?!%2F|%3F|%23)[^/?#\s])*(@|%40)", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +43,7 @@ def warning(reason: str) -> str:
 
 
 def strip_user_info(value: str) -> str:
-    return _USER_INFO_RE.sub(r"\1", value)
+    return USER_INFO_RE.sub(r"\1", value)
 
 
 def format_check(target: str, status: str) -> str:

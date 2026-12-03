@@ -328,7 +328,8 @@ logs a `WARNING`, never a refusal, when that service peak meets or exceeds it. S
 - `SUPPORTED_LANGUAGES` - the allowlist both surfaces enforce at submission with `UNSUPPORTED_LANGUAGE`, and `OcrService._get_engine` again before any model name is resolved (default `en,pl,de,fr,es,it,pt,nl,ch,japan`). `ru` and `korean` are switched off until the small detector is measured with their recognisers.
 - `RATE_LIMIT_DEFAULT` - flood-protection limit on every operation but submission (default `600/minute`).
 - `RATE_LIMIT_OCR` - flood-protection limit on `POST /v1/ocr/jobs` and `ocr_submit`, which share one budget across surfaces and containers (default `60/minute`).
-- `REDIS_URL` - shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-ocr` (default `redis://127.0.0.1:6379/0`).
+- `REDIS_URL` - shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-ocr` (default `redis://127.0.0.1:6379/0`). A secret value. It must be a `redis://` or `rediss://` URL redis-py reads whole, with the rules of `ascend-web-hunter`, or the service refuses to start. `compose.yaml` hands it over as a compose secret file and never as a variable, with the default `redis://host.docker.internal:6379/0` when it is unset.
+- `REDIS_URL_FILE` - path of a file holding `REDIS_URL`, read once when the settings load. One final line feed is dropped. Setting both is refused, and so is a file that is no regular file of at most 65536 bytes of UTF-8 text, naming the setting and never the value or the path. `compose.yaml` sets it to `/run/secrets/redis_url` (default unset).
 - `OTEL_EXPORTER_OTLP_ENDPOINT` - gRPC OTLP collector address. Export happens whenever it is set, unset by default.
 - `OTEL_SDK_DISABLED` - OpenTelemetry's standard switch, `true` turns the SDK off (default `false`).
 - `DEFAULT_LANGUAGE`: default OCR language, which must match `^[a-z]{2,6}$` (default `en`).
@@ -357,7 +358,8 @@ logs a `WARNING`, never a refusal, when that service peak meets or exceeds it. S
 - `OCR_RESULT_S3_ENDPOINT` - the S3-compatible address results are written to; must be an absolute http or https URL (default `http://localhost:4566`, the same Floci instance the agent uses). Compose reads it as `OBJECT_STORE_S3_ENDPOINT` (default `http://host.docker.internal:4566`).
 - `OCR_RESULT_S3_PUBLIC_ENDPOINT` - the address baked into a presigned URL, which is not always the one this service reaches (defaults to the endpoint above). Compose reads it as `OBJECT_STORE_S3_PUBLIC_ENDPOINT` (default `http://localhost:4566`).
 - `OCR_RESULT_S3_BUCKET` - its own bucket, never the agent's `knowledge-base` (default `ocr-results`).
-- `OCR_RESULT_S3_ACCESS_KEY` / `OCR_RESULT_S3_SECRET_KEY` - static credentials, the way the agent supplies them (default empty, so an unconfigured store is visible in the startup banner).
+- `OCR_RESULT_S3_ACCESS_KEY` / `OCR_RESULT_S3_SECRET_KEY` - static credentials, the way the agent supplies them (default empty, so an unconfigured store is visible in the startup banner). Secret values, which `compose.yaml` hands over as compose secret files and never as variables, with the local Floci credentials when they are unset.
+- `OCR_RESULT_S3_ACCESS_KEY_FILE` / `OCR_RESULT_S3_SECRET_KEY_FILE` - path of a file holding the credential, with the rules of `REDIS_URL_FILE`. `compose.yaml` sets them to `/run/secrets/ocr_result_s3_access_key` and `/run/secrets/ocr_result_s3_secret_key` (default unset).
 
 `OCR_REQUEST_TIMEOUT` and the derived `OCR_MAX_PAGES` are **deleted**. Both bounded a held connection, and no
 connection is held. `OCR_PAGE_TIMEOUT_SECONDS`, `OCR_MAX_INFERENCE_PIXELS`, `OCR_DETECTOR_MAX_SIDE` and

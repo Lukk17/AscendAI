@@ -44,6 +44,7 @@ def _get_client() -> OpenAI:
         instance = _client_instance
         if instance is None:
             instance = OpenAI(
+                api_key=settings.OPENAI_API_KEY.get_secret_value() or None,
                 timeout=httpx.Timeout(settings.API_TIMEOUT_SECONDS),
                 max_retries=5,
             )

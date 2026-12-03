@@ -33,10 +33,10 @@ Expect HTTP 200 with `{"status":"ok","service":"ascend-audio-scribe"}`.
 Check the ascend-audio-scribe container has `HF_TOKEN` configured.
 
 ```bash
-docker exec ascend-audio-scribe sh -c '[ -n "$HF_TOKEN" ] && echo present || echo missing'
+docker exec ascend-audio-scribe sh -c '[ -s /run/secrets/hf_token ] && echo present || echo missing'
 ```
 
-Expect `present`. Never `printenv` the raw value. This check proves the variable is set without printing it. If
+Expect `present`. Never print the raw value. This check proves the secret file holds a key without printing it. If
 `missing`, set `HF_TOKEN` in the host environment / `.env` and recreate the container.
 
 Check outbound HTTPS to the Hugging Face Inference API works from the ascend-audio-scribe container.

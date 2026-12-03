@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from openai import APIError
+from pydantic import SecretStr
 
 from src.api.exception_handlers import UpstreamProviderError
 from src.config.config import settings
@@ -48,6 +49,20 @@ def test_get_client_lazy_init(monkeypatch: pytest.MonkeyPatch) -> None:
     # then
     assert first is sentinel
     assert first is second
+
+
+def test_the_client_gets_the_key_of_the_settings_and_not_of_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    monkeypatch.setattr(mod, "_client_instance", None)
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", SecretStr("sk-from-the-settings"))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    # when
+    client = mod._get_client()
+    # then
+    assert client.api_key == "sk-from-the-settings"
+    client.close()
 
 
 def test_transcribe_single_chunk_without_timestamps(fake_openai_client: MagicMock, tmp_path: Path) -> None:

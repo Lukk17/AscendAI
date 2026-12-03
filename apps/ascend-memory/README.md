@@ -62,7 +62,8 @@ The full env-var matrix (service, embedding providers, Qdrant) plus the provider
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md). Read it before deploying or onboarding a new provider key.
 
 `REDIS_URL` (default `redis://127.0.0.1:6379/0`, `redis://host.docker.internal:6379/0` in `compose.yaml`) holds the
-shared rate limit windows, one budget per caller under the key prefix `ascend-memory`.
+shared rate limit windows, one budget per caller under the key prefix `ascend-memory`. `compose.yaml` hands it over as a
+secret file, which the service reads through `REDIS_URL_FILE`.
 
 ---
 

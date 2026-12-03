@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from src.api import readiness as readiness_module
 from src.config.config import settings
@@ -100,6 +101,27 @@ async def test_probe_embedding_api_returns_ok_when_under_500(monkeypatch: pytest
     result = await readiness_module.probe_embedding_api()
     # then
     assert result.status == "ok"
+
+
+@pytest.mark.asyncio
+async def test_probe_embedding_api_sends_the_key_of_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    sent: dict[str, Any] = {}
+
+    class _RecordingAsyncClient(_FakeAsyncClient):
+        async def get(self, *args: object, **kwargs: object) -> _FakeResponse:
+            sent.update(kwargs)
+            return await super().get(*args, **kwargs)
+
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **_kw: _RecordingAsyncClient(response=_FakeResponse(200))
+    )
+    monkeypatch.setattr(settings, "MEM0_DEFAULT_PROVIDER", "openai")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", SecretStr("sk-probe-test"))
+    # when
+    await readiness_module.probe_embedding_api()
+    # then
+    assert sent["headers"] == {"Authorization": "Bearer sk-probe-test"}
 
 
 @pytest.mark.asyncio

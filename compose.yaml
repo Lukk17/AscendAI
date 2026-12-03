@@ -89,8 +89,8 @@ services:
       - OCR_RESULT_S3_ENDPOINT=${OBJECT_STORE_S3_ENDPOINT:-http://host.docker.internal:4566}
       - OCR_RESULT_S3_PUBLIC_ENDPOINT=${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}
       - OCR_RESULT_S3_BUCKET=ocr-results
-      - OCR_RESULT_S3_ACCESS_KEY=${OCR_RESULT_S3_ACCESS_KEY:-admin}
-      - OCR_RESULT_S3_SECRET_KEY=${OCR_RESULT_S3_SECRET_KEY:-password}
+      - OCR_RESULT_S3_ACCESS_KEY_FILE=/run/secrets/ocr_result_s3_access_key
+      - OCR_RESULT_S3_SECRET_KEY_FILE=/run/secrets/ocr_result_s3_secret_key
       # SSRF guard: the host-published object store (Floci) is reached via
       # the host-bound localhost address (host.docker.internal) per ADR-001.
       - ALLOWED_PRIVATE_HOSTS=host.docker.internal,localhost,127.0.0.1
@@ -98,8 +98,15 @@ services:
       # MCP_FILE_URI_ROOT to the in-container path to enable.
       # - MCP_FILE_URI_ROOT=/var/lib/apps/ascend-ocr/uploads
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4317}
-      - REDIS_URL=${REDIS_URL:-redis://host.docker.internal:6379/0}
+      - REDIS_URL_FILE=/run/secrets/redis_url
       - OTEL_SERVICE_NAME=ascend-ocr
+    secrets:
+      - source: redis_url${REDIS_URL:+_from_env}
+        target: redis_url
+      - source: ocr_result_s3_access_key${OCR_RESULT_S3_ACCESS_KEY:+_from_env}
+        target: ocr_result_s3_access_key
+      - source: ocr_result_s3_secret_key${OCR_RESULT_S3_SECRET_KEY:+_from_env}
+        target: ocr_result_s3_secret_key
     networks:
       default:
         aliases:
@@ -207,18 +214,18 @@ services:
       - QDRANT_PORT=6333
       # Per-provider routing - each provider hits its own endpoint with its own key.
       - LMSTUDIO_BASE_URL=http://host.docker.internal:1234/v1
-      - LMSTUDIO_API_KEY=sk_local
+      - LMSTUDIO_API_KEY_FILE=/run/secrets/lmstudio_api_key
       - OPENAI_BASE_URL=https://api.openai.com/v1
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_API_KEY_FILE=/run/secrets/openai_api_key
       - GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_API_KEY_FILE=/run/secrets/gemini_api_key
       - MEM0_INFER_MEMORY=false
       # - MEM0_INFER_MEMORY=true
       - MEM0_DEFAULT_PROVIDER=lmstudio
       # - MEM0_DEFAULT_PROVIDER=openai
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - LOG_FORMAT=${LOG_FORMAT:-json}
-      - REDIS_URL=${REDIS_URL:-redis://host.docker.internal:6379/0}
+      - REDIS_URL_FILE=/run/secrets/redis_url
       - RATE_LIMIT_DEFAULT=${MEMORY_RATE_LIMIT_DEFAULT:-6000/minute}
       - READINESS_PROBE_TIMEOUT_SECONDS=${READINESS_PROBE_TIMEOUT_SECONDS:-3}
       - STARTUP_PROBE_TIMEOUT_SECONDS=${STARTUP_PROBE_TIMEOUT_SECONDS:-2}
@@ -227,6 +234,15 @@ services:
       - OTEL_SDK_DISABLED=${OTEL_SDK_DISABLED:-false}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4317}
       - OTEL_SERVICE_NAME=ascend-memory
+    secrets:
+      - source: redis_url${REDIS_URL:+_from_env}
+        target: redis_url
+      - source: lmstudio_api_key${LMSTUDIO_API_KEY:+_from_env}
+        target: lmstudio_api_key
+      - source: openai_api_key${OPENAI_API_KEY:+_from_env}
+        target: openai_api_key
+      - source: gemini_api_key${GEMINI_API_KEY:+_from_env}
+        target: gemini_api_key
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -304,8 +320,8 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       - HF_HOME=/hf-cache
-      - HF_TOKEN=${HF_TOKEN}
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - HF_TOKEN_FILE=/run/secrets/hf_token
+      - OPENAI_API_KEY_FILE=/run/secrets/openai_api_key
       # SSRF guard: the host-published object store (Floci) is reached via
       # the host-bound localhost address (host.docker.internal); allow
       # the loopback aliases.
@@ -316,7 +332,7 @@ services:
       - API_PORT=${AUDIO_SCRIBE_API_PORT:-7017}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - LOG_FORMAT=${LOG_FORMAT:-json}
-      - REDIS_URL=${REDIS_URL:-redis://host.docker.internal:6379/0}
+      - REDIS_URL_FILE=/run/secrets/redis_url
       - RATE_LIMIT_DEFAULT=${AUDIO_SCRIBE_RATE_LIMIT_DEFAULT:-600/minute}
       - RATE_LIMIT_TRANSCRIBE=${RATE_LIMIT_TRANSCRIBE:-60/minute}
       - READINESS_PROBE_TIMEOUT_SECONDS=${READINESS_PROBE_TIMEOUT_SECONDS:-3}
@@ -328,6 +344,13 @@ services:
       - OTEL_SDK_DISABLED=${OTEL_SDK_DISABLED:-false}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4317}
       - OTEL_SERVICE_NAME=ascend-audio-scribe
+    secrets:
+      - source: redis_url${REDIS_URL:+_from_env}
+        target: redis_url
+      - source: openai_api_key${OPENAI_API_KEY:+_from_env}
+        target: openai_api_key
+      - source: hf_token${HF_TOKEN:+_from_env}
+        target: hf_token
     volumes:
       - "${HF_CACHE_ROOT:-hf-cache}:/hf-cache"
       - "${ASCEND_AUDIO_SCRIBE_MEDIA_ROOT:-ascend-audio-scribe-media}:/audio"
@@ -539,6 +562,36 @@ services:
       default:
         aliases:
           - postgres-exporter
+
+secrets:
+  redis_url:
+    file: ./infra/web-hunter-secret-defaults/redis-url
+  redis_url_from_env:
+    environment: REDIS_URL
+  openai_api_key:
+    file: ./infra/web-hunter-secret-defaults/empty
+  openai_api_key_from_env:
+    environment: OPENAI_API_KEY
+  gemini_api_key:
+    file: ./infra/web-hunter-secret-defaults/empty
+  gemini_api_key_from_env:
+    environment: GEMINI_API_KEY
+  hf_token:
+    file: ./infra/web-hunter-secret-defaults/empty
+  hf_token_from_env:
+    environment: HF_TOKEN
+  lmstudio_api_key:
+    file: ./infra/web-hunter-secret-defaults/lmstudio-api-key
+  lmstudio_api_key_from_env:
+    environment: LMSTUDIO_API_KEY
+  ocr_result_s3_access_key:
+    file: ./infra/web-hunter-secret-defaults/floci-access-key
+  ocr_result_s3_access_key_from_env:
+    environment: OCR_RESULT_S3_ACCESS_KEY
+  ocr_result_s3_secret_key:
+    file: ./infra/web-hunter-secret-defaults/floci-secret-key
+  ocr_result_s3_secret_key_from_env:
+    environment: OCR_RESULT_S3_SECRET_KEY
 
 volumes:
   prometheus-data:

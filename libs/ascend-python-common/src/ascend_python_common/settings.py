@@ -1,13 +1,16 @@
 import os
 from pathlib import Path
-from typing import Annotated, Literal
-from urllib.parse import urlsplit
+from typing import Annotated, ClassVar, Literal, Self
 
 from limits import parse as parse_rate_limit
-from pydantic import BeforeValidator, Field, field_validator, model_validator
+from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from ascend_python_common.redis_url import MISSING_REDIS_URL_REFUSAL, require_readable_redis_url
+from ascend_python_common.secret_files import read_secret_files
+from ascend_python_common.secret_masking import secret_masker
 from ascend_python_common.uri_guard import FetchPolicy
+from ascend_python_common.url_parts import parsed_url, url_origin
 
 
 def _csv_to_tuple(value: object) -> object:
@@ -32,12 +35,17 @@ LogLevel = Annotated[
 
 
 def _check_rate_limit(value: object) -> object:
-    if isinstance(value, str):
-        try:
-            parse_rate_limit(value)
-        except ValueError as exc:
-            raise ValueError(f"invalid rate limit {value!r}") from exc
+    if isinstance(value, str) and not _is_rate_limit(value):
+        raise ValueError(f"invalid rate limit {value!r}")
     return value
+
+
+def _is_rate_limit(value: str) -> bool:
+    try:
+        parse_rate_limit(value)
+    except ValueError:
+        return False
+    return True
 
 
 RateLimit = Annotated[str, BeforeValidator(_check_rate_limit)]
@@ -45,25 +53,6 @@ RateLimit = Annotated[str, BeforeValidator(_check_rate_limit)]
 
 _HTTP_URL = "an absolute http or https URL"
 _BASE_HTTP_URL = "an absolute http or https URL with no user part, path, query or fragment"
-
-
-def url_origin(url: str) -> str:
-    """Scheme, host and port of a URL, safe for a log line or an error message.
-
-    Returns an empty string when the value has no host or holds an @ after its host, so a value that only
-    looks like a URL, or a user part the parser took for the host, is never shown.
-    """
-    parts = urlsplit(url)
-    if not parts.hostname or any("@" in part for part in (parts.path, parts.query, parts.fragment)):
-        return ""
-    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
-    try:
-        port = parts.port
-    except ValueError:
-        port = None
-    authority = host if port is None else f"{host}:{port}"
-
-    return f"{parts.scheme}://{authority}" if parts.scheme else f"//{authority}"
 
 
 def require_http_url(setting: str, url: str, *, base_only: bool) -> None:
@@ -75,8 +64,10 @@ def require_http_url(setting: str, url: str, *, base_only: bool) -> None:
     Raises:
         ValueError: naming the setting and the rule that failed.
     """
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https"):
+    parts = parsed_url(url)
+    if parts is None:
+        problem = "it does not parse"
+    elif parts.scheme not in ("http", "https"):
         problem = "the scheme is not http or https"
     elif not parts.hostname:
         problem = "it has no host"
@@ -84,6 +75,8 @@ def require_http_url(setting: str, url: str, *, base_only: bool) -> None:
         problem = "it has a user part"
     elif base_only and (parts.path or "?" in url or "#" in url):
         problem = "it has a path, query or fragment"
+    elif not url_origin(url):
+        problem = "its host cannot be told from a user part"
     else:
         return
     shape = _BASE_HTTP_URL if base_only else _HTTP_URL
@@ -97,6 +90,8 @@ class ServiceSettings(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,
     )
+    secret_settings: ClassVar[tuple[str, ...]] = ("REDIS_URL",)
+    missing_redis_url_refusal: ClassVar[str] = MISSING_REDIS_URL_REFUSAL
 
     API_HOST: str = Field(default="0.0.0.0")
     API_PORT: int = Field(ge=1, le=65535)
@@ -110,6 +105,13 @@ class ServiceSettings(BaseSettings):
     READINESS_PROBE_TIMEOUT_SECONDS: float = Field(default=3.0, gt=0)
     STARTUP_PROBE_TIMEOUT_SECONDS: float = Field(default=2.0, gt=0)
     SECURITY_HSTS_MAX_AGE_SECONDS: int = Field(default=63072000, ge=0)
+    REDIS_URL: SecretStr = Field(default=SecretStr("redis://127.0.0.1:6379/0"))
+    REDIS_URL_FILE: str = Field(
+        default="",
+        description=(
+            "Path of a file holding REDIS_URL, read once when the settings load. Set only one of the two."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -117,6 +119,23 @@ class ServiceSettings(BaseSettings):
         if "MCP_ALLOWED_HOSTS" in os.environ:
             raise ValueError("MCP_ALLOWED_HOSTS is set; use ALLOWED_PRIVATE_HOSTS instead")
         return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_secret_files(cls, data: dict[str, object]) -> dict[str, object]:
+        return read_secret_files(data, cls.secret_settings)
+
+    @model_validator(mode="after")
+    def _mask_its_secrets(self) -> Self:
+        values = (getattr(self, name) for name in type(self).model_fields)
+        secret_masker.register(value.get_secret_value() for value in values if isinstance(value, SecretStr))
+        return self
+
+    @field_validator("REDIS_URL")
+    @classmethod
+    def _validate_redis_url(cls, value: SecretStr) -> SecretStr:
+        require_readable_redis_url(value.get_secret_value(), cls.missing_redis_url_refusal)
+        return value
 
     @field_validator("MCP_ALLOWED_HOST_HEADERS")
     @classmethod
@@ -156,3 +175,14 @@ class McpFetchSettings:
             file_root=root,
             max_redirect_hops=self.FETCH_MAX_REDIRECT_HOPS,
         )
+
+
+__all__ = [
+    "CsvTuple",
+    "LogLevel",
+    "McpFetchSettings",
+    "RateLimit",
+    "ServiceSettings",
+    "require_http_url",
+    "url_origin",
+]

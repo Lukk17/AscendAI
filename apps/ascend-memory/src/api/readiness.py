@@ -3,7 +3,7 @@ import logging
 import httpx
 from ascend_python_common.readiness import ProbeResult
 
-from src.config.config import PROVIDER_CONFIGS, settings
+from src.config.config import PROVIDER_CONFIGS, provider_settings_value, settings
 from src.service.memory_client import get_memory_client
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ async def probe_embedding_api() -> ProbeResult:
 
     cfg = PROVIDER_CONFIGS[provider]
     base_url = getattr(settings, cfg["base_url_setting"], "")
-    api_key = getattr(settings, cfg["api_key_setting"], "")
+    api_key = provider_settings_value(cfg["api_key_setting"])
 
     if not base_url:
         return ProbeResult(status="error")

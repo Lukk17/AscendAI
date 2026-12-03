@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -5,6 +6,7 @@ import pytest
 from ascend_python_common.rate_limit import McpRateLimitMiddleware, build_limiter
 from httpx import ASGITransport, AsyncClient
 
+import src.main as main_module
 from src.config.config import Settings
 from src.config.config import settings as service_settings
 from src.main import create_app
@@ -23,7 +25,9 @@ def test_rate_limit_default_is_6000_per_minute(monkeypatch: pytest.MonkeyPatch) 
 async def test_request_after_limit_answers_429_rate_limited(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
     monkeypatch.setattr(service_settings, "RATE_LIMIT_DEFAULT", "3/minute")
-    monkeypatch.setattr(service_settings, "REDIS_URL", "memory://")
+    monkeypatch.setattr(
+        main_module, "definition", replace(main_module.definition, rate_limit_storage_uri="memory://")
+    )
     limited_app = create_app()
     transport = ASGITransport(app=limited_app, raise_app_exceptions=False)
     # when

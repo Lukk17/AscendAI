@@ -18,6 +18,8 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from mcp.server.streamable_http import MCP_SESSION_ID_HEADER, SESSION_ID_PATTERN
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from ascend_python_common.secret_masking import mask_or_withhold
+
 _UNBOUND_CORRELATION_ID: Final[str] = "-"
 _HEADER_ENCODING: Final[str] = "latin-1"
 _SESSION_DIGEST_HEX_LENGTH: Final[int] = 16
@@ -208,7 +210,7 @@ class _NeverRaisingLogFilter(logging.Filter, ABC):
                 LogFilterFailureWarning(
                     f"{type(self).__name__} failed on a record of {record.name}, "
                     "the line is kept as it stands:\n"
-                    f"{traceback.format_exc()}"
+                    f"{mask_or_withhold(traceback.format_exc())}"
                 ),
                 stacklevel=2,
             )

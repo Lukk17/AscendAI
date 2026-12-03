@@ -20,4 +20,4 @@ def test_rate_limit_storage_uri_equals_redis_url() -> None:
     # when
     storage_uri = definition.rate_limit_storage_uri
     # then
-    assert storage_uri == service_settings.REDIS_URL.get_secret_value()
+    assert storage_uri == service_settings.REDIS_URL

@@ -107,6 +107,9 @@ works against Tempo's HTTP API from inside the compose network:
 docker compose exec grafana wget -qO- http://tempo:3200/api/traces/<traceId>
 ```
 
+The four Python services write an exception to the log and to the span with its text and its traceback. Every secret
+setting in that text, such as an API key or the password of `REDIS_URL`, and the user part of any URL show as `****`.
+
 ## Metrics Inventory
 
 Every custom metric emitted by the application services. Micrometer converts dot-separated names to underscore-separated Prometheus metric names and appends `_total` to counters. The L3 cache hit rate divides cache-read tokens by the input series of `gen_ai_client_token_usage_total`, not by a dedicated total counter.

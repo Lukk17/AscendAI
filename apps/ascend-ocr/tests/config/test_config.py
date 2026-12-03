@@ -565,8 +565,8 @@ class TestResultStoreSettings:
         # Then
         assert settings.OCR_RESULT_S3_ENDPOINT == "http://localhost:4566"
         assert settings.OCR_RESULT_S3_BUCKET == "ocr-results"
-        assert settings.OCR_RESULT_S3_ACCESS_KEY == ""
-        assert settings.OCR_RESULT_S3_SECRET_KEY == ""
+        assert settings.OCR_RESULT_S3_ACCESS_KEY.get_secret_value() == ""
+        assert settings.OCR_RESULT_S3_SECRET_KEY.get_secret_value() == ""
 
     def test_the_public_endpoint_follows_the_endpoint_when_it_is_not_set(
         self, monkeypatch: pytest.MonkeyPatch
@@ -599,8 +599,24 @@ class TestResultStoreSettings:
         settings = Settings()
 
         # Then
-        assert settings.OCR_RESULT_S3_ACCESS_KEY == "admin"
-        assert settings.OCR_RESULT_S3_SECRET_KEY == "password"
+        assert settings.OCR_RESULT_S3_ACCESS_KEY.get_secret_value() == "admin"
+        assert settings.OCR_RESULT_S3_SECRET_KEY.get_secret_value() == "password"
+
+    @pytest.mark.parametrize("name", ["OCR_RESULT_S3_ACCESS_KEY", "OCR_RESULT_S3_SECRET_KEY"])
+    def test_a_credential_is_read_from_its_secret_file_and_never_printed(
+        self, name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Given
+        secret_file = tmp_path / "key"
+        secret_file.write_text("store-key-from-file\n", encoding="utf-8")
+        monkeypatch.setenv(f"{name}_FILE", str(secret_file))
+
+        # When
+        settings = Settings()
+
+        # Then
+        assert getattr(settings, name).get_secret_value() == "store-key-from-file"
+        assert "store-key-from-file" not in repr(settings)
 
     @pytest.mark.parametrize("endpoint", ["localhost:4566", "ftp://store/", "/not-a-url", "http://a b"])
     def test_an_endpoint_that_is_not_an_absolute_http_url_is_rejected(

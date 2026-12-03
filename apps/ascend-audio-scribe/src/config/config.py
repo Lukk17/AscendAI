@@ -1,12 +1,22 @@
+from typing import ClassVar
+
 from ascend_python_common.settings import CsvTuple, McpFetchSettings, RateLimit, ServiceSettings
-from pydantic import Field
+from pydantic import Field, SecretStr
 
 
 class Settings(ServiceSettings, McpFetchSettings):
     """Centralized application settings. Reads from environment variables automatically."""
 
-    OPENAI_API_KEY: str | None = None
-    HF_TOKEN: str | None = None
+    secret_settings: ClassVar[tuple[str, ...]] = (
+        *ServiceSettings.secret_settings,
+        "OPENAI_API_KEY",
+        "HF_TOKEN",
+    )
+
+    OPENAI_API_KEY: SecretStr = SecretStr("")
+    OPENAI_API_KEY_FILE: str = Field(default="", description="Path of a file holding OPENAI_API_KEY")
+    HF_TOKEN: SecretStr = SecretStr("")
+    HF_TOKEN_FILE: str = Field(default="", description="Path of a file holding HF_TOKEN")
 
     API_PORT: int = Field(default=7017, ge=1, le=65535, description="Service port")
     MCP_ALLOWED_HOST_HEADERS: CsvTuple = Field(
@@ -83,11 +93,6 @@ class Settings(ServiceSettings, McpFetchSettings):
     )
     RATE_LIMIT_TRANSCRIBE: RateLimit = Field(
         default="60/minute", description="Stricter limit on transcription routes and tools"
-    )
-
-    REDIS_URL: str = Field(
-        default="redis://127.0.0.1:6379/0",
-        description="Shared storage for the rate limit windows, one budget per caller",
     )
 
 

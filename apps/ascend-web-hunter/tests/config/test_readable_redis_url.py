@@ -16,16 +16,16 @@ from unittest.mock import patch
 import pytest
 import redis
 import redis.asyncio
+from ascend_python_common.redis_url import (
+    PLAIN_QUERY_KEYS,
+    TLS_QUERY_KEYS,
+    require_readable_redis_url,
+)
 from pydantic import ValidationError
 from redis.asyncio.connection import URL_QUERY_ARGUMENT_PARSERS as ASYNC_QUERY_PARSERS
 from redis.connection import URL_QUERY_ARGUMENT_PARSERS as SYNC_QUERY_PARSERS
 
 from src.config.config import Settings
-from src.storage.readable_redis_url import (
-    PLAIN_QUERY_KEYS,
-    TLS_QUERY_KEYS,
-    require_readable_redis_url,
-)
 from tests.storage.real_redis_clients import (
     ACCEPTED_REDIS_URL_IDS,
     ACCEPTED_REDIS_URLS,

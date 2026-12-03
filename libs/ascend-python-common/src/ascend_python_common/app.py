@@ -9,6 +9,7 @@ from typing import Any, Final
 from fastapi import APIRouter, FastAPI
 from fastmcp import FastMCP
 from prometheus_fastapi_instrumentator import Instrumentator
+from pydantic import SecretStr
 from slowapi import Limiter
 from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Match
@@ -87,7 +88,7 @@ def _ensure_library_middlewares(
 class ServiceDefinition:
     name: str
     distribution: str
-    settings: ServiceSettings
+    settings: ServiceSettings = field(repr=False)
     mcp: FastMCP
     routers: Sequence[APIRouter | Any] = ()
     error_registry: ErrorRegistry = field(default_factory=ErrorRegistry)
@@ -95,8 +96,12 @@ class ServiceDefinition:
     advisory_probes: Mapping[str, ProbeCallable] = field(default_factory=dict)
     lifespan: AbstractAsyncContextManager[None] | None = None
     tool_rate_limits: dict[str, str] | None = None
-    rate_limit_storage_uri: str = DEFAULT_STORAGE_URI
+    rate_limit_storage_uri: SecretStr | str = DEFAULT_STORAGE_URI
     startup_banner: Callable[[], list[str]] | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.rate_limit_storage_uri, str):
+            object.__setattr__(self, "rate_limit_storage_uri", SecretStr(self.rate_limit_storage_uri))
 
 
 class _CorrelatedFastAPI(FastAPI):

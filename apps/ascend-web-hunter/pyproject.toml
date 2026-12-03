@@ -4,7 +4,7 @@ version = "0.0.16"
 description = "AscendAI Web Search & Scraping Service"
 requires-python = ">=3.12"
 dependencies = [
-    "ascend-python-common==2.1.1",
+    "ascend-python-common==2.2.0",
     "httpx==0.28.1",
     "trafilatura>=2.0.0",
     "playwright==1.60.0",
@@ -33,7 +33,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "ascend-python-common[dev]==2.1.1",
+    "ascend-python-common[dev]==2.2.0",
     "boto3-stubs[s3]==1.42.6",
     "fakeredis==2.40.0",
     "lupa==2.8",

@@ -61,7 +61,7 @@ def hf_transcript(
     files. No pydub decode of the full source.
     """
 
-    hf_token = settings.HF_TOKEN
+    hf_token = settings.HF_TOKEN.get_secret_value()
     if not hf_token:
         raise ValueError("HF_TOKEN is not configured on the server.")
 

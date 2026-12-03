@@ -4,10 +4,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Final, Literal
+from typing import Annotated, ClassVar, Final, Literal
 
 from ascend_python_common.settings import McpFetchSettings, RateLimit, ServiceSettings
-from pydantic import BeforeValidator, Field, model_validator
+from pydantic import BeforeValidator, Field, SecretStr, model_validator
 from pydantic_settings import NoDecode, SettingsConfigDict
 
 
@@ -146,6 +146,11 @@ class Settings(ServiceSettings, McpFetchSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+    secret_settings: ClassVar[tuple[str, ...]] = (
+        *ServiceSettings.secret_settings,
+        "OCR_RESULT_S3_ACCESS_KEY",
+        "OCR_RESULT_S3_SECRET_KEY",
+    )
 
     API_HOST: str = Field(default="0.0.0.0")
     API_PORT: int = Field(default=7022)
@@ -186,8 +191,6 @@ class Settings(ServiceSettings, McpFetchSettings):
 
     RATE_LIMIT_DEFAULT: RateLimit = Field(default="600/minute")
     RATE_LIMIT_OCR: RateLimit = Field(default="60/minute")
-
-    REDIS_URL: str = Field(default="redis://127.0.0.1:6379/0")
 
     OTEL_EXPORTER_OTLP_ENDPOINT: str | None = Field(default=None)
 
@@ -243,8 +246,10 @@ class Settings(ServiceSettings, McpFetchSettings):
     # Its own bucket rather than the agent's knowledge-base, whose contents the agent's
     # manual ingestion lists and indexes as source documents.
     OCR_RESULT_S3_BUCKET: str = Field(default="ocr-results", pattern=S3_BUCKET_NAME_PATTERN)
-    OCR_RESULT_S3_ACCESS_KEY: str = Field(default="")
-    OCR_RESULT_S3_SECRET_KEY: str = Field(default="")
+    OCR_RESULT_S3_ACCESS_KEY: SecretStr = Field(default=SecretStr(""))
+    OCR_RESULT_S3_ACCESS_KEY_FILE: str = Field(default="")
+    OCR_RESULT_S3_SECRET_KEY: SecretStr = Field(default=SecretStr(""))
+    OCR_RESULT_S3_SECRET_KEY_FILE: str = Field(default="")
 
     @model_validator(mode="after")
     def _default_public_endpoint_to_endpoint(self) -> "Settings":

@@ -103,6 +103,7 @@ entirely, `resolve_provider()` (`src/service/memory_client.py:25`) falls back to
 - `OPENAI_API_KEY` - API key for the `openai` provider (required when `provider=openai` is used)
 - `OPENAI_BASE_URL` - Endpoint for the `openai` provider (default: `https://api.openai.com/v1`)
 - `GEMINI_BASE_URL` / `GEMINI_API_KEY` - Endpoint and key for the `gemini` provider
+- `LMSTUDIO_API_KEY_FILE`, `OPENAI_API_KEY_FILE`, `GEMINI_API_KEY_FILE` - Path of a file holding the key, with the rules of `REDIS_URL_FILE`. The three keys are secret values. `compose.yaml` hands them over as compose secret files under `/run/secrets/` and never as variables, with the key `sk_local` for LM Studio and no key for the others when they are unset (default: unset)
 - `MEM0_LLM_MODEL` - Model mem0 uses for its own extraction LLM (default: `meta-llama-3.1-8b-instruct`). Unlike the
   embedding model, dims, and collection above, this one really is environment-configurable, but it's one value
   shared across all three providers' `llm` block (`src/service/memory_client.py:130-137`), not a per-provider entry.
@@ -119,7 +120,8 @@ entirely, `resolve_provider()` (`src/service/memory_client.py:25`) falls back to
 - `READINESS_PROBE_TIMEOUT_SECONDS` - Budget of each readiness probe (default: `3`)
 - `STARTUP_PROBE_TIMEOUT_SECONDS` - Time each startup banner check may take (default: `2`)
 - `SECURITY_HSTS_MAX_AGE_SECONDS` - `max-age` of the `strict-transport-security` response header (default: `63072000`)
-- `REDIS_URL` - Shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-memory` (default: `redis://127.0.0.1:6379/0`)
+- `REDIS_URL` - Shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-memory` (default: `redis://127.0.0.1:6379/0`). A secret value. It must be a `redis://` or `rediss://` URL redis-py reads whole, with the rules of `ascend-web-hunter`, or the service refuses to start. `compose.yaml` hands it over as a compose secret file and never as a variable, with the default `redis://host.docker.internal:6379/0` when it is unset
+- `REDIS_URL_FILE` - Path of a file holding `REDIS_URL`, read once when the settings load. One final line feed is dropped. Setting both is refused, and so is a file that is no regular file of at most 65536 bytes of UTF-8 text, naming the setting and never the value or the path. `compose.yaml` sets it to `/run/secrets/redis_url` (default: unset)
 - `MCP_ALLOWED_HOST_HEADERS` - Host names the `/mcp` endpoint accepts in the `Host` header, inbound check on the MCP endpoint only (default: `ascend-memory,localhost,127.0.0.1`). This service has no `ALLOWED_PRIVATE_HOSTS` (it fetches no caller URI).
 
 `API_HOST`, `API_PORT`, `LOG_LEVEL`, `LOG_FORMAT`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SDK_DISABLED`, and `RATE_LIMIT_DEFAULT` are defined in the

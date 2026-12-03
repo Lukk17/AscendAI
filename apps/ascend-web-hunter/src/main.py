@@ -256,7 +256,7 @@ def _service_definition() -> ServiceDefinition:
         lifespan=service_lifespan(),
         tool_rate_limits=tool_rate_limits(),
         startup_banner=partial(build_service_banner, rest_routers()),
-        rate_limit_storage_uri=settings.REDIS_URL.get_secret_value(),
+        rate_limit_storage_uri=settings.REDIS_URL,
     )
 
 

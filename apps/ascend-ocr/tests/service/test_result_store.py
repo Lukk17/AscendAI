@@ -2,6 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from botocore.exceptions import ClientError
+from pydantic import SecretStr
 
 from src.config.config import settings
 from src.model.ocr_models import OcrJsonResponse, OcrPageResult, OcrTextLine
@@ -94,8 +95,8 @@ class TestClientConstruction:
     ) -> None:
         # Given
         monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://store.example:4566")
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_ACCESS_KEY", "configured-key")
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_SECRET_KEY", "configured-secret")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_ACCESS_KEY", SecretStr("configured-key"))
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_SECRET_KEY", SecretStr("configured-secret"))
         monkeypatch.setenv("AWS_ACCESS_KEY_ID", "ambient-key")
         monkeypatch.setenv("AWS_ENDPOINT_URL", "http://ambient.example")
 

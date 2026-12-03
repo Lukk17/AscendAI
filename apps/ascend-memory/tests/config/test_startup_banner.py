@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from ascend_python_common.startup_banner import FAILED, BannerCheck
+from pydantic import SecretStr
 
 from src.config.config import settings
 from src.config.startup_banner import (
@@ -57,7 +58,7 @@ def test_banner_key_lines_show_configured_state_without_key_value(
 ) -> None:
     # given
     monkeypatch.setattr(settings, "MEM0_DEFAULT_PROVIDER", "lmstudio")
-    monkeypatch.setattr(settings, "LMSTUDIO_API_KEY", "super-secret-key-xyz")
+    monkeypatch.setattr(settings, "LMSTUDIO_API_KEY", SecretStr("super-secret-key-xyz"))
     monkeypatch.setattr(settings, "LMSTUDIO_BASE_URL", "http://localhost:1234/v1")
     with patch.object(urllib.request, "urlopen", return_value=_Resp200()):
         # when
@@ -72,7 +73,7 @@ def test_banner_key_lines_show_not_configured_when_key_missing(
 ) -> None:
     # given
     monkeypatch.setattr(settings, "MEM0_DEFAULT_PROVIDER", "openai")
-    monkeypatch.setattr(settings, "OPENAI_API_KEY", "")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", SecretStr(""))
     with patch.object(urllib.request, "urlopen", return_value=_Resp200()):
         # when
         text = "\n".join(build_service_banner())

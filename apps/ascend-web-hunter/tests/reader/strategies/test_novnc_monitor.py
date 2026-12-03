@@ -132,15 +132,17 @@ async def test_monitor_breaks_early_when_url_changes() -> None:
     factory, browser, ctx, page = _build_playwright_factory(page_url="http://test.com/dashboard")
     _script_login(ctx, page)
     flow = _make_flow("http://test.com?login=1", "login")
+    finish = AsyncMock()
 
     # when
     with (
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=factory),
         patch(
             "src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state",
-            new=AsyncMock(),
+            new=AsyncMock(return_value=WindowReplay()),
         ) as mock_save,
         patch("src.reader.strategies.novnc_strategy.cookie_manager.clear_session") as mock_clear,
+        patch.object(novnc_flow_registry, "finish", new=finish),
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_TIMEOUT_SECONDS", 60),
         patch(
             "src.reader.strategies.novnc_strategy.ChallengeDetector.is_login_redirect_url",
@@ -151,7 +153,8 @@ async def test_monitor_breaks_early_when_url_changes() -> None:
         await _monitor_for_cookies(flow)
 
     # then
-    mock_save.assert_awaited()
+    mock_save.assert_awaited_once()
+    finish.assert_awaited_once_with(flow, "resolved")
     mock_clear.assert_not_called()
     browser.close.assert_awaited()
 
@@ -162,14 +165,16 @@ async def test_monitor_handles_goto_failure_and_still_polls() -> None:
     factory, browser, ctx, page = _build_playwright_factory(page_url="http://test.com/done", goto_error=True)
     _script_login(ctx, page)
     flow = _make_flow("http://test.com?login=1", "login")
+    finish = AsyncMock()
 
     # when
     with (
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=factory),
         patch(
             "src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state",
-            new=AsyncMock(),
+            new=AsyncMock(return_value=WindowReplay()),
         ),
+        patch.object(novnc_flow_registry, "finish", new=finish),
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_TIMEOUT_SECONDS", 60),
         patch(
             "src.reader.strategies.novnc_strategy.ChallengeDetector.is_login_redirect_url",
@@ -180,6 +185,8 @@ async def test_monitor_handles_goto_failure_and_still_polls() -> None:
         await _monitor_for_cookies(flow)
 
     # then
+    page.goto.assert_awaited_once()
+    finish.assert_awaited_once_with(flow, "resolved")
     browser.close.assert_awaited()
 
 
@@ -190,14 +197,16 @@ async def test_monitor_swallows_transient_cookie_sync_error() -> None:
     factory, browser, context, page = _build_playwright_factory(page_url="http://test.com/done")
     _script_login(context, page, first_state_error=True)
     flow = _make_flow("http://test.com?login=1", "login")
+    finish = AsyncMock()
 
     # when
     with (
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=factory),
         patch(
             "src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state",
-            new=AsyncMock(),
+            new=AsyncMock(return_value=WindowReplay()),
         ),
+        patch.object(novnc_flow_registry, "finish", new=finish),
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_TIMEOUT_SECONDS", 60),
         patch(
             "src.reader.strategies.novnc_strategy.ChallengeDetector.is_login_redirect_url",
@@ -208,6 +217,8 @@ async def test_monitor_swallows_transient_cookie_sync_error() -> None:
         await _monitor_for_cookies(flow)
 
     # then
+    assert context.cookies.await_count == 3
+    finish.assert_awaited_once_with(flow, "resolved")
     browser.close.assert_awaited()
 
 
@@ -233,14 +244,16 @@ async def test_monitor_browser_close_failure_is_tolerated() -> None:
     _script_login(ctx, page)
     browser.close = AsyncMock(side_effect=RuntimeError("close failed"))
     flow = _make_flow("http://test.com?login=1", "login")
+    finish = AsyncMock()
 
-    # when / then
+    # when
     with (
         patch("src.reader.strategies.novnc_strategy.async_playwright", return_value=factory),
         patch(
             "src.reader.strategies.novnc_strategy.cookie_manager.save_storage_state",
-            new=AsyncMock(),
+            new=AsyncMock(return_value=WindowReplay()),
         ),
+        patch.object(novnc_flow_registry, "finish", new=finish),
         patch("src.reader.strategies.novnc_strategy.settings.NOVNC_TIMEOUT_SECONDS", 60),
         patch(
             "src.reader.strategies.novnc_strategy.ChallengeDetector.is_login_redirect_url",
@@ -249,6 +262,10 @@ async def test_monitor_browser_close_failure_is_tolerated() -> None:
         patch("src.reader.strategies.novnc_strategy.asyncio.sleep", new=AsyncMock()),
     ):
         await _monitor_for_cookies(flow)
+
+    # then
+    browser.close.assert_awaited()
+    finish.assert_awaited_once_with(flow, "resolved")
 
 
 @pytest.mark.asyncio

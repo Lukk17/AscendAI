@@ -9,6 +9,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools.base import ToolResult
 from httpx import ASGITransport, AsyncClient, Response
 from mcp.types import TextContent
+from pydantic import SecretStr
 
 from src.api.mcp.mcp_server import mcp
 from src.config.config import Settings
@@ -62,7 +63,7 @@ def limited_app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     # given - a budget of two submissions shared by both surfaces
     monkeypatch.setattr(service_settings, "RATE_LIMIT_DEFAULT", "10/minute")
     monkeypatch.setattr(service_settings, "RATE_LIMIT_OCR", "2/minute")
-    monkeypatch.setattr(service_settings, "REDIS_URL", "memory://")
+    monkeypatch.setattr(service_settings, "REDIS_URL", SecretStr("memory://"))
     # when
     return create_app()
 

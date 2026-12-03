@@ -1,7 +1,7 @@
-from typing import TypedDict
+from typing import ClassVar, TypedDict
 
 from ascend_python_common.settings import CsvTuple, RateLimit, ServiceSettings
-from pydantic import Field
+from pydantic import Field, SecretStr
 
 
 class ProviderConfig(TypedDict):
@@ -51,6 +51,13 @@ PROVIDER_CONFIGS: dict[str, ProviderConfig] = {
 
 
 class Settings(ServiceSettings):
+    secret_settings: ClassVar[tuple[str, ...]] = (
+        *ServiceSettings.secret_settings,
+        "LMSTUDIO_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+    )
+
     API_PORT: int = Field(default=7020, ge=1, le=65535, description="Port for the FastAPI server")
     MCP_ALLOWED_HOST_HEADERS: CsvTuple = Field(
         default=("ascend-memory", "localhost", "127.0.0.1"),
@@ -62,37 +69,35 @@ class Settings(ServiceSettings):
         description="Default rate limit for REST routes and MCP tools",
     )
 
-    REDIS_URL: str = Field(
-        default="redis://127.0.0.1:6379/0",
-        description="Shared storage for the rate limit windows, one budget per caller",
-    )
-
     LMSTUDIO_BASE_URL: str = Field(
         default="http://localhost:1234/v1",
         description="LM Studio OpenAI-compatible base URL",
     )
-    LMSTUDIO_API_KEY: str = Field(
-        default="sk_local",
+    LMSTUDIO_API_KEY: SecretStr = Field(
+        default=SecretStr("sk_local"),
         description="LM Studio API key (placeholder, LM Studio doesn't validate)",
     )
+    LMSTUDIO_API_KEY_FILE: str = Field(default="", description="Path of a file holding LMSTUDIO_API_KEY")
 
     OPENAI_BASE_URL: str = Field(
         default="https://api.openai.com/v1",
         description="Real OpenAI base URL",
     )
-    OPENAI_API_KEY: str = Field(
-        default="",
+    OPENAI_API_KEY: SecretStr = Field(
+        default=SecretStr(""),
         description="Real OpenAI API key (required for provider=openai)",
     )
+    OPENAI_API_KEY_FILE: str = Field(default="", description="Path of a file holding OPENAI_API_KEY")
 
     GEMINI_BASE_URL: str = Field(
         default="https://generativelanguage.googleapis.com/v1beta/openai/",
         description="Gemini OpenAI-compatible base URL",
     )
-    GEMINI_API_KEY: str = Field(
-        default="",
+    GEMINI_API_KEY: SecretStr = Field(
+        default=SecretStr(""),
         description="Gemini API key (required for provider=gemini)",
     )
+    GEMINI_API_KEY_FILE: str = Field(default="", description="Path of a file holding GEMINI_API_KEY")
 
     QDRANT_HOST: str = Field(default="localhost", description="Qdrant Host")
     QDRANT_PORT: int = Field(default=6333, ge=1, le=65535, description="Qdrant Port")
@@ -144,4 +149,5 @@ def provider_settings_value(setting_name: str, settings_obj: Settings = settings
     """Resolve the env-var-backed value (base_url or api_key) for a provider.
     Returns the raw value; callers decide whether empty is valid."""
 
-    return str(getattr(settings_obj, setting_name))
+    value = getattr(settings_obj, setting_name)
+    return value.get_secret_value() if isinstance(value, SecretStr) else str(value)
