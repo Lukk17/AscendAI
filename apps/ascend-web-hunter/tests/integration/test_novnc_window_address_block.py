@@ -44,6 +44,7 @@ _BLOCKED_ADDRESSES: Final[tuple[str, ...]] = (
     "chrome://newtab",
     "chrome-untrusted://lens/",
     "devtools://devtools/bundled/inspector.html",
+    "chrome-extension://nkeimhogjdpnpccoofpliimaahmaaome/background.html",
 )
 _BLOCKED_BY_POLICY: Final[str] = "ERR_BLOCKED_BY_ADMINISTRATOR"
 _OPEN_PAGE: Final[str] = "data:text/html,<p>window works</p>"
@@ -99,7 +100,15 @@ def test_the_installed_policy_is_the_one_the_repository_ships() -> None:
 
     # then
     assert installed == {
-        "URLBlocklist": ["file://*", "chrome://*", "chrome-untrusted://*", "view-source:*", "devtools://*"],
+        "URLBlocklist": [
+            "file://*",
+            "chrome://*",
+            "chrome-untrusted://*",
+            "chrome-extension://*",
+            "view-source:*",
+            "devtools://*",
+        ],
+        "URLAllowlist": ["chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai"],
         "AllowFileSelectionDialogs": False,
         "PrintingEnabled": False,
         "ExtensionInstallBlocklist": ["*"],

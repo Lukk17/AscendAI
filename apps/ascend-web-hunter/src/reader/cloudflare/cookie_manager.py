@@ -635,6 +635,16 @@ def _merge_storage_states(
     return {"cookies": cookies, "origins": origins}
 
 
+def _merge_valid_states(
+    auth_state: dict[str, Any] | None, waf_state: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """The states `_merge_storage_states` merges, None when there is neither."""
+    if auth_state is None and waf_state is None:
+        return None
+
+    return _merge_storage_states(auth_state, waf_state)
+
+
 def _restorable_cookies_only(storage_state: dict[str, Any] | None) -> dict[str, Any] | None:
     """*storage_state* without the cookies `is_restorable_cookie` refuses, *storage_state* unchanged."""
     if storage_state is None:
@@ -911,22 +921,26 @@ class CookieManager:
         return auth_state
 
     @classmethod
-    def _valid_storage_state(
-        cls, record: dict[str, Any], domain: str, family: BrowserFamily | None
-    ) -> dict[str, Any] | None:
-        """The valid auth state merged with the valid WAF cookies, of *family* only when one is named."""
+    def _valid_waf_state(cls, record: dict[str, Any], family: BrowserFamily | None) -> dict[str, Any] | None:
+        """The state of the WAF entry of *record* while it is valid, of *family* only when one is named."""
         waf_entry = record.get("waf")
+        if not cls._waf_entry_is_valid(waf_entry):
+            return None
+        if family is not None and cls._entry_family(waf_entry) != family:
+            return None
+        waf_state: dict[str, Any] | None = waf_entry.get("storage_state")
 
-        auth_state = cls._valid_auth_state(record, domain)
-        waf_state: dict[str, Any] | None = None
+        return waf_state
 
-        if cls._waf_entry_is_valid(waf_entry) and (family is None or cls._entry_family(waf_entry) == family):
-            waf_state = waf_entry.get("storage_state")
-
-        if auth_state is None and waf_state is None:
+    @classmethod
+    def _replayed_auth_state(cls, record: dict[str, Any], domain: str) -> dict[str, Any] | None:
+        """The valid auth state of *record* without the cookies no browser restores, None when no login state
+        is left in it."""
+        auth_state = _restorable_cookies_only(cls._valid_auth_state(record, domain))
+        if auth_state is None or not holds_login_state(auth_state, domain):
             return None
 
-        return _merge_storage_states(auth_state, waf_state)
+        return auth_state
 
     async def get_storage_state(
         self,
@@ -946,7 +960,9 @@ class CookieManager:
         if record is None:
             return None
 
-        return self._valid_storage_state(record, domain, None)
+        return _merge_valid_states(
+            self._valid_auth_state(record, domain), self._valid_waf_state(record, None)
+        )
 
     async def get_replay(
         self,
@@ -965,7 +981,7 @@ class CookieManager:
         computed off the event loop. A failed Redis call, which logs one error, replays nothing, so the read
         goes on without the stored session. Inside `recording_replayed_logins` the digest of the login it
         replays is recorded too, empty for none, which includes a stored auth entry it leaves out because its
-        lifetime ended or it holds no login state.
+        lifetime ended or it holds no login state, also once the cookies no browser restores are dropped.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
@@ -984,12 +1000,14 @@ class CookieManager:
         auth_digest = None
         if with_auth_digest or replayed is not None:
             auth_digest = await asyncio.to_thread(_basis_of, record.get("auth"))
+        auth_state = self._replayed_auth_state(record, domain)
         if replayed is not None:
-            replays_login = self._valid_auth_state(record, domain) is not None
-            replayed.append((auth_digest or "") if replays_login else "")
+            replayed.append((auth_digest or "") if auth_state is not None else "")
 
         return StoredReplay(
-            storage_state=_restorable_cookies_only(self._valid_storage_state(record, domain, family)),
+            storage_state=_merge_valid_states(
+                auth_state, _restorable_cookies_only(self._valid_waf_state(record, family))
+            ),
             user_agent=clearance_agent or self._agent_of_family(record.get("auth"), family),
             auth_digest=auth_digest if with_auth_digest else None,
         )

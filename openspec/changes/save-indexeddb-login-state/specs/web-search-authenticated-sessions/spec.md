@@ -648,7 +648,7 @@ The read cache SHALL key every entry by the digest of the stored auth state of t
 
 ### Requirement: A page a tier read without the login of its cache key is not cached
 
-A read SHALL store its answer in the read cache only when every stored session replay of the tier that answered named the login of its cache key. A tier that replayed nothing, whose replay failed on Redis, or whose replay left out a stored login whose lifetime ended or one that holds no login state, SHALL count as having replayed no login.
+A read SHALL store its answer in the read cache only when every stored session replay of the tier that answered named the login of its cache key. A tier that replayed nothing, whose replay failed on Redis, or whose replay left out a stored login whose lifetime ended or one that holds no login state once the cookies no browser restores are dropped, SHALL count as having replayed no login. A read that answers with a routed document SHALL be cached only under the key of no login.
 
 #### Scenario: A tier whose replay failed on Redis
 
@@ -661,6 +661,11 @@ A read SHALL store its answer in the read cache only when every stored session r
 - **WHEN** login A is stored, the read reads the digest of A for its key, and the lifetime of A ends before the tier that answers replays it
 - **THEN** the replay records no login
 - **AND** nothing is stored in the read cache under the key of A
+
+#### Scenario: A routed document of a site with a stored login
+
+- **WHEN** login A is stored and a read of the site answers with a PDF that was fetched without the stored cookies
+- **THEN** nothing is stored in the read cache under the key of A
 
 ### Requirement: A new NoVNC login drops what the site held at the login wall
 

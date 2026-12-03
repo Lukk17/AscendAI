@@ -2,14 +2,18 @@
 loop."""
 
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from itertools import chain, repeat
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from playwright.async_api import Error as PlaywrightError
 
+from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare import cookie_manager as cookie_manager_module
 from src.reader.cloudflare.cookie_manager import (
@@ -123,6 +127,48 @@ async def test_a_replay_for_a_recording_read_that_drops_the_stored_auth_records_
     manager = _fresh()
     await _stored_login(manager)
     change_stored_auth(field, value)
+
+    # when
+    with recording_replayed_logins() as replayed:
+        replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert replayed == [""]
+    assert replay.storage_state is None
+
+
+async def test_a_login_that_expires_during_a_replay_is_recorded_and_replayed_alike() -> None:
+    # given
+    manager = _fresh()
+    await _stored_login(manager)
+    now = time.time()
+    moments = chain([now], repeat(now + settings.SESSION_AUTH_TTL_SECONDS + 1))
+
+    # when
+    with (
+        patch.object(cookie_manager_module, "time", SimpleNamespace(time=lambda: next(moments))),
+        recording_replayed_logins() as replayed,
+    ):
+        replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert replayed == [storage_state_digest(_LOGIN)]
+    assert replay.storage_state is not None
+    assert replay.storage_state["cookies"] == [_COOKIE]
+
+
+@pytest.mark.parametrize(
+    "origins",
+    [[], [{"origin": "https://login.provider.test", "localStorage": [{"name": "session", "value": "p"}]}]],
+    ids=["cookies-only", "with-an-origin-of-another-site"],
+)
+async def test_a_login_whose_every_cookie_a_replay_drops_is_neither_recorded_nor_replayed(
+    origins: list[dict[str, Any]],
+) -> None:
+    # given
+    manager = _fresh()
+    await _stored_login(manager)
+    change_stored_auth("storage_state", {"cookies": [{**_COOKIE, "value": "a;b"}], "origins": origins})
 
     # when
     with recording_replayed_logins() as replayed:

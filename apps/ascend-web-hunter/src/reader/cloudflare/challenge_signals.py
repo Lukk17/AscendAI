@@ -129,26 +129,27 @@ class _Catalogue:
 def load_catalogue(path: str | Path = _CATALOGUE_PATH) -> _Catalogue:
     """Load the challenge catalogue, failing loudly on a missing or malformed file."""
     catalogue_path = Path(path)
+    if not catalogue_path.exists():
+        raise FileNotFoundError(f"challenge catalogue not found at {catalogue_path}")
+    catalogue: _Catalogue | None = None
+    problem = ""
     try:
-        raw = json.loads(catalogue_path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise FileNotFoundError(f"challenge catalogue not found at {catalogue_path}") from None
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f"challenge catalogue at {catalogue_path} is malformed: {exc}") from exc
-    try:
-        vendors = raw["vendors"]
-        phrases = raw["phrases"]
-        login_title_patterns = tuple(raw["login_title_patterns"])
-        login_path_segments = frozenset(raw["login_path_segments"])
-        login_return_parameters = frozenset(name.casefold() for name in raw["login_return_parameters"])
-    except (KeyError, TypeError, AttributeError) as exc:
-        raise ValueError(f"challenge catalogue at {catalogue_path} is malformed: {exc}") from exc
+        catalogue = _parsed_catalogue(json.loads(catalogue_path.read_text(encoding="utf-8")))
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
+        problem = str(exc)
+    if catalogue is None:
+        raise ValueError(f"challenge catalogue at {catalogue_path} is malformed: {problem}")
+
+    return catalogue
+
+
+def _parsed_catalogue(raw: dict[str, Any]) -> _Catalogue:
     return _Catalogue(
-        vendors=vendors,
-        phrases=phrases,
-        login_title_patterns=login_title_patterns,
-        login_path_segments=login_path_segments,
-        login_return_parameters=login_return_parameters,
+        vendors=raw["vendors"],
+        phrases=raw["phrases"],
+        login_title_patterns=tuple(raw["login_title_patterns"]),
+        login_path_segments=frozenset(raw["login_path_segments"]),
+        login_return_parameters=frozenset(name.casefold() for name in raw["login_return_parameters"]),
     )
 
 

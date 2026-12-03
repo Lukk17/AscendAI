@@ -14,6 +14,7 @@ _AWS_KEY_VARIABLES: Final[tuple[str, ...]] = (
     "AWS_SECRET_ACCESS_KEY",
     "AWS_SESSION_TOKEN",
     "AWS_SECURITY_TOKEN",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN",
 )
 _ROLE_CHAIN_VARIABLES: Final[dict[str, str]] = {
     "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI": "/v2/credentials/role-of-the-task",

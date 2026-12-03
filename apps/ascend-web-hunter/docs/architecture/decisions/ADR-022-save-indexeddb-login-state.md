@@ -139,6 +139,13 @@ reach the service as compose secret files like the other secrets, a secret file 
 bytes after its symbolic links are followed, and the settings refuse to load while an AWS key variable boto3 reads is
 in the environment. ADR-012 records the x11vnc hardening and the wider address block of the NoVNC window from the same
 review, and ADR-020 that a download link names the access key ID of the object store.
+Amended a thirty-fifth time on 2026-12-03 after the security review of commit `6ea6ae4`: in D10 the replay of a stored
+session reads the validity of the login once and records it only when the state it replays still holds login state, a
+routed document is never cached under a login, `PROXY_URL` and `CRAWL_PROXY_URL` load in one form only, the fetch of a
+routed document and of a download uses the proxy of its path, `AWS_CONTAINER_AUTHORIZATION_TOKEN` joins the refused
+variables, and a settings or storage error carries no cause and no context. Xvfb keeps `-ac`, a decided non-change.
+ADR-012 records the extension address block, the x11vnc flag and the folder listings the edge proxy refuses from the
+same review.
 
 ## Context
 
@@ -780,7 +787,13 @@ page without the login and the read stored it under the key of the stored login,
 answered with the page of nobody. Since the thirty-fourth amendment a replay that leaves the stored auth entry out,
 because its lifetime ended between the session check of the read and the replay or it holds no cookie, localStorage key
 or IndexedDB record of login state, records no login as well, so the page that tier read logged out is not cached under
-the key of that entry. A read of a site whose stored auth entry holds no login state is therefore never cached. A session import or clear drops the cached reads of the site in
+the key of that entry. A read of a site whose stored auth entry holds no login state is therefore never cached.
+Since the thirty-fifth amendment `get_replay` reads the validity of the auth entry once and builds the replayed state
+from that one answer. Before, it read the clock twice, so a login whose lifetime ended in between was recorded and not
+replayed. It also drops the cookies no browser restores first, and an entry that holds no login state after that is not
+replayed and records no login. A read that answers with a routed document, the PDF, image or audio file at the address
+or the main PDF of the page, is cached only under the key of no login, because that file is fetched without the stored
+cookies. A session import or clear drops the cached reads of the site in
 every `WebReader` of the process with `purge_domain_everywhere`, so the REST and the MCP reader of one container no
 longer depend on the purge message to each other, and the message still reaches the other containers. The purge
 subscriber reads through its own Redis client built with `health_check_interval`
@@ -800,10 +813,27 @@ or a folder with the message of a file they cannot read, and open nothing that i
 the startup. `PROXY_URL` and `CRAWL_PROXY_URL` follow the same rules through `PROXY_URL_FILE` and
 `CRAWL_PROXY_URL_FILE`, are `SecretStr`, and are unwrapped only where the proxy provider builds the proxy of a tier and
 where the browser tunnel opens its chained listeners, whose errors name the proxy host only. The settings also refuse
-to load while `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` or `AWS_SECURITY_TOKEN` is in the
-process environment, naming the variable only, because boto3 reads them from there when the object store keys are
+to load while `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN` or, since the
+thirty-fifth amendment, `AWS_CONTAINER_AUTHORIZATION_TOKEN` is in the process environment, naming the variable only,
+because boto3 reads them from there when the object store keys are
 empty and every process the service starts would inherit them. With both keys empty boto3 still takes the role-based
-credential chain, container credentials and instance metadata. The readiness probe
+credential chain, container credentials and instance metadata. Since the thirty-fifth amendment both proxies load in
+one form only, checked by `src/config/proxy_url.py`: `http://` or `https://` in lowercase, a host, a port from 1 to
+65535, nothing after the port, and a user name and password of unreserved or percent-encoded characters, with no encoded
+control character. Before, `urlsplit` read a part of a password with an unencoded `/` as the port, and the `ValueError`
+that showed it reached the log through asyncio, and curl repeated a whole socks5 address in its error text. Measured on
+2026-12-03, curl also skips the proxy and connects directly when the user name or password holds an encoded control
+character. A socks proxy is refused, because the browser tunnel cannot chain one and every browser tier would fail. The
+refusal names the setting only. `src/fetch/byte_fetch.py`, which fetches routed documents and the direct step of a
+download, sends the proxy of its path, the crawl proxy inside a crawl read and `PROXY_URL` otherwise. Before, it
+connected directly. An error of the settings, of the blocklist file, of the challenge phrase file and of a download list
+cursor is raised after its `except` block, so it has no cause and no context that could hold the value.
+
+Xvfb keeps its `-ac` flag, which turns the access control of the X screen off. This is a decided non-change. Every
+program of the container runs as the same user, and a program of that user can read the cookie file an access control
+would rely on, so removing the flag protects nothing.
+
+The readiness probe
 pings through the client of the cookie manager instead of building a client per probe, and logs only the exception
 type. The startup banner takes the host and port of its Redis check from redis-py's `parse_url`, so a bracketed IPv6
 host with a zone is checked at the address redis-py connects to.

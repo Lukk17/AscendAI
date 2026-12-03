@@ -83,14 +83,34 @@ Every browser the service launches SHALL start with an environment of only `DISP
 - **WHEN** a human opens `chrome-untrusted://lens/` in a NoVNC window inside the image
 - **THEN** the browser refuses it with `ERR_BLOCKED_BY_ADMINISTRATOR`
 
+### Requirement: A NoVNC window opens no extension page but the PDF viewer
+
+The managed Chromium policy SHALL block every `chrome-extension://` address except the one of the built-in PDF viewer.
+
+#### Scenario: A page of a component extension
+
+- **WHEN** a human opens `chrome-extension://nkeimhogjdpnpccoofpliimaahmaaome/background.html` in a NoVNC window inside the image
+- **THEN** the browser refuses it with `ERR_BLOCKED_BY_ADMINISTRATOR`
+- **AND** a PDF a page opens still renders in the built-in PDF viewer
+
 ### Requirement: x11vnc takes no command from the NoVNC screen
 
-x11vnc SHALL run with `-safer -nocmds`, so no program that reaches the X screen can query or steer it or make it open a connection.
+x11vnc SHALL run with `-norc -safer -nocmds`, so it reads no `~/.x11vncrc` and no program that reaches the X screen can query or steer it or make it open a connection.
 
 #### Scenario: A remote control query from the screen
 
 - **WHEN** a program on the NoVNC screen runs `x11vnc -query ping` or sets the `VNC_CONNECT` property of the root window to an address it listens on
 - **THEN** x11vnc answers no query and opens no connection
+
+### Requirement: The edge proxy answers no folder listing of the NoVNC files
+
+The edge proxy SHALL pass no NoVNC path that ends in `/` to the NoVNC server of a copy, on its `/novnc/<host name>/` routes and on its NoVNC listener, and SHALL still serve every file and the WebSocket the NoVNC client needs.
+
+#### Scenario: A folder of the NoVNC client
+
+- **WHEN** a caller requests `/novnc/<host name>/app/`, or `/app/` on the NoVNC listener
+- **THEN** the answer is 404 and lists no file
+- **AND** `vnc.html` still loads and connects
 
 ### Requirement: The NoVNC desktop starts no program and its programs hold no service secret
 
@@ -131,9 +151,23 @@ Both compose files SHALL hand `REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT
 - **THEN** the container holds only `PROXY_URL_FILE` in its environment
 - **AND** no log line and no error holds `pa55word`, and a dump of the settings shows `PROXY_URL` as `**********`
 
+### Requirement: A proxy URL loads in one form and every fetch uses it
+
+The settings SHALL refuse a `PROXY_URL` or `CRAWL_PROXY_URL` that is not empty and not an `http://` or `https://` URL with a host and a port, nothing after the port, and a user name and password of unreserved or percent-encoded characters, with a message that names the setting and never its value. The fetch of a routed document and the direct fetch of a download SHALL use the proxy of their path, the crawl proxy inside a crawl read and `PROXY_URL` otherwise.
+
+#### Scenario: A password with an unencoded slash
+
+- **WHEN** the service starts with `PROXY_URL` set to `http://user:pa55/word@proxy.internal:3128`
+- **THEN** it stops at startup with a message that names `PROXY_URL` and holds neither `pa55` nor `word@`
+
+#### Scenario: A routed document through the proxy
+
+- **WHEN** `PROXY_URL` is set and a read routes a PDF address
+- **THEN** the PDF is fetched through the proxy
+
 ### Requirement: An AWS key variable stops the service
 
-The settings SHALL refuse to load while `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` or `AWS_SECURITY_TOKEN` is in the process environment, even empty, with a message that names the variable and never its value, and SHALL keep the role-based credential chain when both store keys are empty.
+The settings SHALL refuse to load while `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN` or `AWS_CONTAINER_AUTHORIZATION_TOKEN` is in the process environment, even empty, with a message that names the variable and never its value, and SHALL keep the role-based credential chain when both store keys are empty.
 
 #### Scenario: A secret access key in the environment
 

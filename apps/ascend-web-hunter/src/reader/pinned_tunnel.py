@@ -496,7 +496,13 @@ class PinnedTunnel:
         self._connections.add(task)
         try:
             await self._serve(proxy_url, site_cap, reader, writer)
-        except (OSError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
+        except (
+            OSError,
+            TimeoutError,
+            ValueError,
+            asyncio.IncompleteReadError,
+            asyncio.LimitOverrunError,
+        ) as exc:
             logger.debug("pinned_tunnel: connection ended early: %s", type(exc).__name__)
         finally:
             self._connections.discard(task)

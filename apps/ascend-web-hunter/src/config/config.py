@@ -5,9 +5,10 @@ from typing import Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ascend_python_common.settings import CsvTuple, RateLimit, ServiceSettings, require_http_url
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 
 from src.config.display import check_display_pair, parse_display_size
+from src.config.proxy_url import require_proxy_url
 from src.config.secret_files import read_secret_files, refuse_aws_key_variables
 from src.download.families import DOWNLOAD_MODULE, FILE_FAMILIES
 from src.session.profile_pattern import PROFILE_PATTERN, is_valid_profile
@@ -452,8 +453,8 @@ class Settings(ServiceSettings):
     PROXY_URL: SecretStr = Field(
         default=SecretStr(""),
         description=(
-            "Optional outbound proxy URL for all fetch tiers (e.g. socks5://user:pass@host:port). "
-            "Empty string (the default) disables proxy egress entirely."
+            "Optional outbound proxy URL for all fetch tiers, http:// or https:// with a host and a port "
+            "(e.g. http://user:pass@host:port). Empty string (the default) disables proxy egress entirely."
         ),
     )
     PROXY_URL_FILE: str = Field(
@@ -1013,6 +1014,12 @@ class Settings(ServiceSettings):
         require_readable_redis_url(value.get_secret_value())
         return value
 
+    @field_validator("PROXY_URL", "CRAWL_PROXY_URL")
+    @classmethod
+    def _validate_proxy_url(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
+        require_proxy_url(str(info.field_name), value.get_secret_value())
+        return value
+
     @field_validator("SESSION_DEFAULT_PROFILE")
     @classmethod
     def _validate_session_default_profile(cls, value: str) -> str:
@@ -1109,10 +1116,8 @@ class Settings(ServiceSettings):
     @field_validator("DOWNLOAD_BUDGET_TIME_ZONE")
     @classmethod
     def _validate_download_budget_time_zone(cls, value: str) -> str:
-        try:
-            ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
-            raise ValueError(f"DOWNLOAD_BUDGET_TIME_ZONE {value!r} is not a known time zone") from exc
+        if not _is_time_zone(value):
+            raise ValueError(f"DOWNLOAD_BUDGET_TIME_ZONE {value!r} is not a known time zone")
         return value
 
     @model_validator(mode="after")
@@ -1153,7 +1158,18 @@ def _parsed_display_size(setting: str, value: str) -> tuple[int, int]:
     try:
         return parse_display_size(value)
     except ValueError as exc:
-        raise ValueError(f"{setting} {exc}") from exc
+        refusal = f"{setting} {exc}"
+
+    raise ValueError(refusal)
+
+
+def _is_time_zone(name: str) -> bool:
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+
+    return True
 
 
 settings = Settings()

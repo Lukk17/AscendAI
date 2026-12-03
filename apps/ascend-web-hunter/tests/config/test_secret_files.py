@@ -20,7 +20,7 @@ _SECRET_VALUES: Final[dict[str, str]] = {
     "OBJECT_STORE_S3_SECRET_KEY": "hunter2-secret-key",
     "EXTRACTION_LLM_API_KEY": "hunter2-llm-key",
     "PROXY_URL": "http://proxy-user:hunter2-proxy@proxy.internal:8080",
-    "CRAWL_PROXY_URL": "socks5://crawl-user:hunter2-crawl-proxy@crawl-proxy.internal:1080",
+    "CRAWL_PROXY_URL": "http://crawl-user:hunter2-crawl-proxy@crawl-proxy.internal:3128",
 }
 _SECRET_NAMES: Final[tuple[str, ...]] = tuple(sorted(_SECRET_VALUES))
 _FILE_SUFFIX: Final[str] = "_FILE"

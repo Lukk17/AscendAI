@@ -13,6 +13,7 @@
 		@novnc {
 			path_regexp novnc ^/novnc/(ascend-web-hunter|[0-9a-f]{12})/
 			not header X-Web-Hunter-Edge-Hop *
+			not path */
 		}
 		handle @novnc {
 			uri path_regexp ^/novnc/[^/]+ ""
@@ -47,6 +48,10 @@
 
 :7900 {
 	log
+	@listing path */
+	handle @listing {
+		respond 404
+	}
 	import novnc
 	import copies 7900 {$WEB_HUNTER_EDGE_STREAM_TIMEOUT_SECONDS:900}s
 }

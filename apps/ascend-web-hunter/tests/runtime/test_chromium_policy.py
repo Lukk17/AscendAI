@@ -14,12 +14,35 @@ def _policy() -> dict[str, Any]:
     return policy
 
 
-def test_the_policy_blocks_the_pages_of_the_browser_its_untrusted_pages_and_local_files() -> None:
+def test_the_policy_blocks_the_pages_of_the_browser_its_untrusted_pages_extensions_and_local_files() -> None:
     # when
     blocked = _policy()["URLBlocklist"]
 
     # then
-    assert blocked == ["file://*", "chrome://*", "chrome-untrusted://*", "view-source:*", "devtools://*"]
+    assert blocked == [
+        "file://*",
+        "chrome://*",
+        "chrome-untrusted://*",
+        "chrome-extension://*",
+        "view-source:*",
+        "devtools://*",
+    ]
+
+
+def test_the_policy_opens_only_the_built_in_pdf_viewer_among_the_extension_pages() -> None:
+    # when
+    allowed = _policy()["URLAllowlist"]
+
+    # then
+    assert allowed == ["chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai"]
+
+
+def test_the_policy_keeps_the_debugging_pipe_playwright_and_patchright_drive_the_browser_with() -> None:
+    # when
+    policy = _policy()
+
+    # then
+    assert "DeveloperToolsAvailability" not in policy
 
 
 def test_the_policy_offers_no_guest_profile_and_no_new_person() -> None:

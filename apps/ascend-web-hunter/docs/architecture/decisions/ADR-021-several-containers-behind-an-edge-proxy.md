@@ -150,6 +150,9 @@ The six fixes:
   is now on `web-hunter-edge` only, with the alias `ngrok-ascend-web-hunter` there, so only the copies, which read the
   tunnel address from `PUBLIC_VNC_URL=http://ngrok-ascend-web-hunter:4040/api/tunnels`, the proxy and later the gateway
   of D8 reach it. `web-hunter-edge` is a normal bridge network, so Ngrok keeps its way out to the internet.
+- G, folder listings (2026-12-03). websockify lists a folder of the NoVNC client for a path that ends in `/`, so no
+  listener of the proxy passes such a path to the NoVNC server of a copy, see the fifth amendment of 2026-12-03 of
+  [ADR-012](ADR-012-connect-time-address-pinning.md).
 
 ## Consequences
 

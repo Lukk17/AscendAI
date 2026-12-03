@@ -70,12 +70,17 @@ class BlocklistLoader:
                 "image (see the Dockerfile's `COPY src/ src/`); a missing file means the image was "
                 "built without it, not a state to fall back from at runtime."
             )
+        parsed: tuple[AdblockRules, int] | None = None
+        failure = ""
         try:
-            rules, count = self._parse_file(self.blocklist_path)
+            parsed = self._parse_file(self.blocklist_path)
         except Exception as e:
+            failure = type(e).__name__
+        if parsed is None:
             raise RuntimeError(
-                f"Blocklist file at {self.blocklist_path} exists but could not be read or parsed"
-            ) from e
+                f"Blocklist file at {self.blocklist_path} exists but could not be read or parsed: {failure}"
+            )
+        rules, count = parsed
 
         self._state = BlocklistState(rule_count=count, loaded_at=datetime.now(UTC))
         logger.info(f"Loaded {count} blocklist rules from {self.blocklist_path}.")

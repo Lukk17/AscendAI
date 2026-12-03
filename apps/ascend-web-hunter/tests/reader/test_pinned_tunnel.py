@@ -1169,6 +1169,31 @@ async def test_a_socks_proxy_cannot_be_chained_and_answers_502(
     assert "crawl-proxy" in caplog.text
 
 
+async def test_a_proxy_url_whose_password_reads_as_a_port_closes_the_connection_and_logs_no_part_of_it(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    server = "http://user:hunter2/tunnel-secret@127.0.0.1:39999"
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(server))
+    tunnel = PinnedTunnel(lambda: _POLICY)
+    await tunnel.start()
+    chain_port = int(tunnel.chained_proxy({"server": server})["server"].rsplit(":", 1)[1])
+    reader, writer = await asyncio.open_connection("127.0.0.1", chain_port)
+
+    # when
+    with caplog.at_level(logging.DEBUG):
+        await _send_connect(writer, "127.0.0.1:443")
+        answer = await _read_status_line(reader)
+        await _close(writer)
+        await tunnel.stop()
+
+    # then
+    assert answer == b""
+    assert "connection ended early: ValueError" in caplog.text
+    assert "hunter2" not in caplog.text
+    assert "tunnel-secret" not in caplog.text
+
+
 async def test_a_chained_https_proxy_is_reached_over_tls(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
     server = "https://proxy.example:8443"

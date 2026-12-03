@@ -641,9 +641,13 @@ class WebReader:
             await tier_memory.record(url, name)
 
     def _cache_result(self, key: ReadCacheKey | None, fmt: str, result: dict[str, Any]) -> None:
-        """Cache a whole successful read: never a screenshot, never a read whose routing failed."""
-        if fmt != "screenshot" and "routing_error" not in result:
-            self._cache_put(key, result)
+        """Cache a whole successful read: never a screenshot, never a read whose routing failed, and a routed
+        document, which is fetched without the stored login, never under one."""
+        if fmt == "screenshot" or "routing_error" in result:
+            return
+        if "route" in result and key is not None and key.login_digest:
+            return
+        self._cache_put(key, result)
 
     @staticmethod
     async def _screenshot_result(name: str, strategy: BaseStrategy, url: str) -> dict[str, Any] | None:

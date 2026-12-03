@@ -589,6 +589,16 @@ after the last of them. The later three add their own lines.
   under that login. x11vnc runs with `-safer -nocmds`, so a program on the NoVNC screen can neither query nor steer
   it nor make it connect out, and the window's Chromium policy blocks `chrome-untrusted://` pages, which opened the
   Lens page before, and turns the guest profile and a new person off. ADR-012, ADR-020 and ADR-022 D10 record it.
+- `PROXY_URL` and `CRAWL_PROXY_URL` load only as an `http://` or `https://` URL with a host and a port, nothing after
+  it, and reserved characters of the user name and password percent-encoded. A socks proxy, a missing port or a
+  trailing `/` now stops the service at startup, with a message that never shows the value. Before, a password with an
+  unencoded `/` and a socks5 address could reach the log. The fetch of a routed PDF, image or audio file and the direct
+  fetch of a download now use the proxy of their path instead of connecting directly. The service also refuses
+  `AWS_CONTAINER_AUTHORIZATION_TOKEN` in its environment. A stored login that holds only cookies no browser restores is
+  no longer replayed or counted as a login, and a routed document is never cached under a login. Settings errors carry
+  no inner error. The window's Chromium policy blocks `chrome-extension://` pages except the built-in PDF viewer, x11vnc
+  reads no `~/.x11vncrc`, and the edge proxy answers no folder listing of the NoVNC files. ADR-012, ADR-021 and ADR-022
+  D10 record it.
 
 ## [0.0.15] - <release date>
 

@@ -1,5 +1,13 @@
 {
-  "URLBlocklist": ["file://*", "chrome://*", "chrome-untrusted://*", "view-source:*", "devtools://*"],
+  "URLBlocklist": [
+    "file://*",
+    "chrome://*",
+    "chrome-untrusted://*",
+    "chrome-extension://*",
+    "view-source:*",
+    "devtools://*"
+  ],
+  "URLAllowlist": ["chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai"],
   "AllowFileSelectionDialogs": false,
   "PrintingEnabled": false,
   "ExtensionInstallBlocklist": ["*"],

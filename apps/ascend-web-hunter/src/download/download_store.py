@@ -123,16 +123,17 @@ def decode_cursor(cursor: str) -> tuple[float, str]:
     Raises:
         ValueError: when the cursor is not one this service wrote.
     """
+    decoded: tuple[float, str] | None = None
     try:
         raw = base64.urlsafe_b64decode(cursor.encode("ascii")).decode("ascii")
         score_text, _, item_id = raw.partition(_CURSOR_SEPARATOR)
-        score = float(score_text)
-    except (UnicodeError, binascii.Error, ValueError) as failure:
-        raise ValueError("cursor is not a cursor this service returned") from failure
-    if not is_download_id(item_id):
+        decoded = float(score_text), item_id
+    except (UnicodeError, binascii.Error, ValueError):
+        pass
+    if decoded is None or not is_download_id(decoded[1]):
         raise ValueError("cursor is not a cursor this service returned")
 
-    return score, item_id
+    return decoded
 
 
 @dataclass(frozen=True)

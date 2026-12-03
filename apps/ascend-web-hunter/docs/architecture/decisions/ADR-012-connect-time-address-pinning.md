@@ -164,7 +164,7 @@ Decision:
   never adds the two headers and the override carried its `Cookie` and `Host` to another origin.
 - Customer proxy. A context proxy from `proxy_provider.for_playwright()` is reached through its own tunnel listener, so
   the same refusal check applies to the target before anything is sent to the proxy. Only http and https proxies can
-  be chained. A socks proxy answers 502 with a warning.
+  be chained. A socks proxy answers 502 with a warning. Since the fifth amendment of 2026-12-03 the settings refuse one.
 - WebSockets. Chromium closes them in `route_web_socket`. In Camoufox a main-world init script makes the page's
   `WebSocket` constructor throw, because `route_web_socket` and the Firefox preferences did not stop them.
 - NoVNC. The human window launches Patchright, with its driver lifecycle, window placement and context settings kept,
@@ -391,6 +391,27 @@ reached the container as variables.
   `supervisord.conf` of `a09b55e` and passed with the new one, and `tests/integration/test_novnc_window_address_block.py`,
   whose policy test and `chrome-untrusted://lens/` test failed under the policy of `a09b55e` and passed under the new one.
   Task 6.2 of `openspec/changes/save-indexeddb-login-state/tasks.md` runs both inside the rebuilt image.
+
+## Amendment, 2026-12-03 (security review of commit `6ea6ae4`): the window opens no extension page and the edge proxy lists no folder
+
+The window still opened the pages of the component extensions, x11vnc would read a `~/.x11vncrc`, and websockify still
+listed the folders of `/usr/share/novnc/` to everyone who reached the NoVNC address.
+
+- `URLBlocklist` adds `chrome-extension://*` and `URLAllowlist` names
+  `chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai`, the built-in PDF viewer, which replaces the open
+  `chrome-extension://` of the amendment above. Measured in throwaway containers of the image built on 2026-11-23: with
+  the block alone the PDF viewer is refused, with the allowlist a PDF renders in Playwright's and Patchright's Chromium,
+  and `chrome-extension://nkeimhogjdpnpccoofpliimaahmaaome/background.html` fails with `ERR_BLOCKED_BY_ADMINISTRATOR`.
+- `DeveloperToolsAvailability` stays out of the policy. Measured in the same containers: with the value `2` added and
+  nothing else changed, Playwright's Chromium started its process and the launch did not finish within 7 minutes, also
+  with `RemoteDebuggingAllowed` true. The service starts its browsers the same way.
+  `devtools://*` stays blocked.
+- supervisord starts x11vnc with `-norc`, so it reads no `~/.x11vncrc`, a file a program of the service user could write.
+- The edge proxy answers no NoVNC path that ends in `/` from websockify: the `/novnc/<host name>/` routes leave such a
+  path out, and the listener on port 7900 answers it 404. The NoVNC links of the service name `vnc.html`, and the client
+  loads no path that ends in `/`. Measured with the websockify of the image behind a throwaway Caddy: 30 requests got a
+  folder listing with the old file and none with the new one, while `vnc.html`, the client files and the WebSocket still
+  answered on both listeners.
 
 ## Context
 

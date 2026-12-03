@@ -13,7 +13,8 @@ The body streams in chunks with ``stream=True``: a declared ``Content-Length``
 above *max_bytes* is refused before one body byte is read, also when the
 server closes before sending a body and curl fails the transfer, and a body
 that passes the limit mid-stream is stopped and its partial file deleted.
-libcurl decoding is off, so a compressed body is inflated here and the limit
+Every hop goes through the proxy ``proxy_provider`` serves the calling path: CRAWL_PROXY_URL inside a crawl
+fetch, PROXY_URL otherwise. libcurl decoding is off, so a compressed body is inflated here and the limit
 counts the inflated bytes, and a compressed file that stops before its
 content coding ends is a failure. The SHA-256 of the written bytes is computed
 while they are written. A caller may check the first bytes and refuse them,
@@ -55,6 +56,7 @@ from src.fetch.pinned_fetch import (
     stopping_hops,
 )
 from src.observability.safe_address import address_without_query
+from src.proxy.proxy_provider import proxy_provider
 from src.session.stored_cookies import StoredCookies
 
 logger = logging.getLogger(__name__)
@@ -148,6 +150,15 @@ class _Spool:
             raise _StopStream
 
 
+def _hop_extra() -> dict[str, object]:
+    extra: dict[str, object] = {"stream": True}
+    proxies = proxy_provider.for_curl_cffi()
+    if proxies is not None:
+        extra["proxies"] = proxies
+
+    return extra
+
+
 def _discard_spool(path: Path) -> None:
     path.unlink(missing_ok=True)
 
@@ -227,7 +238,7 @@ async def _stream(
                 headers or {},
                 cookies or StoredCookies(),
                 timeout_seconds,
-                {"stream": True},
+                _hop_extra(),
                 cookies_stay_on_site(url),
             )
             last_url = url

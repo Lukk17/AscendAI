@@ -13,6 +13,7 @@ import pytest
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import cookie_manager, storage_state_digest
+from src.reader.document_router import RouteResult
 from src.reader.web_reader import WebReader
 from tests.reader.cloudflare.stored_session_records import change_stored_auth
 
@@ -192,6 +193,50 @@ async def test_a_page_read_with_no_stored_login_is_cached_whatever_the_tier_repl
     # then
     assert len(reader._memory_cache) == 1
     assert next(iter(reader._memory_cache)).login_digest == ""
+
+
+@pytest.mark.parametrize(("logged_in", "cached"), [(True, 0), (False, 1)], ids=["login", "no-login"])
+async def test_a_routed_document_fetched_without_the_stored_login_is_cached_only_without_one(
+    logged_in: bool, cached: int
+) -> None:
+    # given
+    reader = WebReader()
+    if logged_in:
+        await cookie_manager.import_login(_URL, _login("alice"), "ua", None)
+
+    # when
+    with patch(
+        "src.reader.web_reader.route_document",
+        new=AsyncMock(return_value=RouteResult("pdf", "document without a login", None)),
+    ):
+        answer = await reader.read(_URL)
+
+    # then
+    assert answer["content"] == "document without a login"
+    assert len(reader._memory_cache) == cached
+
+
+@pytest.mark.parametrize(("logged_in", "cached"), [(True, 0), (False, 1)], ids=["login", "no-login"])
+async def test_a_page_answered_by_its_main_pdf_is_cached_only_without_a_stored_login(
+    logged_in: bool, cached: int
+) -> None:
+    # given
+    reader = WebReader()
+    if logged_in:
+        await cookie_manager.import_login(_URL, _login("alice"), "ua", None)
+
+    async def execute(name: str, _strategy: Any, url: str, **_kwargs: Any) -> dict[str, Any]:
+        await _replay_like_a_tier(url, None)
+
+        return {"content": "linked document", "status": "success", "mode": name, "route": "pdf"}
+
+    # when
+    with patch.object(reader, "_execute_strategy", side_effect=execute):
+        answer = await reader.read(_URL)
+
+    # then
+    assert answer["content"] == "linked document"
+    assert len(reader._memory_cache) == cached
 
 
 async def test_a_read_whose_login_lookup_fails_answers_and_caches_nothing() -> None:

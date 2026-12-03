@@ -53,6 +53,14 @@ def test_x11vnc_takes_no_remote_control_and_runs_no_external_command() -> None:
     assert "-nocmds" in command
 
 
+def test_x11vnc_reads_no_configuration_file_of_its_home() -> None:
+    # when
+    command = _program_command("x11vnc")
+
+    # then
+    assert "-norc" in command
+
+
 def test_websockify_reaches_x11vnc_over_the_loopback_address() -> None:
     # when
     command = _program_command("novnc")

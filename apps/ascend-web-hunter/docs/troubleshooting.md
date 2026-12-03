@@ -124,8 +124,12 @@ or the path:
 - `AWS_ACCESS_KEY_ID is set, remove it and give the store keys through OBJECT_STORE_S3_ACCESS_KEY_FILE and
   OBJECT_STORE_S3_SECRET_KEY_FILE`: the environment of the service holds `AWS_ACCESS_KEY_ID`, which boto3 would read
   when the store keys are empty and every process of the container would inherit. The same line names
-  `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` or `AWS_SECURITY_TOKEN`. Remove the variable, even an empty one, and
-  put the keys into the two secret files, or leave both keys empty to use the role-based credential chain.
+  `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_SECURITY_TOKEN` or `AWS_CONTAINER_AUTHORIZATION_TOKEN`. Remove the
+  variable, even an empty one, and put the keys into the two secret files, or leave both keys empty to use the role-based credential chain.
+- `PROXY_URL is not an http:// or https:// proxy URL with a host and a port and nothing after it, percent-encode
+  reserved characters in the user name and password`: the value has another scheme such as `socks5://`, no port, a
+  path, a trailing `/`, or a user name or password with a character such as `/`, `@` or `!` that is not
+  percent-encoded. The same line names `CRAWL_PROXY_URL`.
 
 Each line about a secret reads the same for the other five settings. A file may end with one line feed, which is dropped. Under
 compose an unset variable mounts its default file, so leave the variable empty in `.env` rather than writing the

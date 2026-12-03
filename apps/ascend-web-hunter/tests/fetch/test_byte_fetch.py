@@ -19,7 +19,9 @@ import pytest
 from ascend_python_common.uri_guard import FetchPolicy
 from curl_cffi.requests.exceptions import RequestException
 from curl_cffi.requests.headers import Headers
+from pydantic import SecretStr
 
+from src.config.config import settings
 from src.fetch.byte_fetch import (
     DocumentTooLargeError,
     FetchedFile,
@@ -28,6 +30,7 @@ from src.fetch.byte_fetch import (
     stream_to_file,
 )
 from src.fetch.pinned_fetch import stopping_hops
+from src.proxy.proxy_provider import crawl_proxy, proxy_provider
 from src.reader.document_router import _download
 from tests.stored_cookie_values import site_cookies
 
@@ -682,3 +685,116 @@ async def test_a_teardown_failure_after_the_body_was_written_is_a_failed_downloa
     assert isinstance(result, FetchRefusal)
     assert result.kind is RefusalKind.TRANSPORT
     assert _tmpdir_is_empty(tmp_path)
+
+
+_PROXY = "http://proxy-user:hunter2-read-proxy@read-proxy.internal:3128"
+_CRAWL_PROXY = "http://crawl-user:hunter2-crawl-proxy@crawl-proxy.internal:3128"
+
+
+class _RecordingHopSession(_HopSession):
+    def __init__(self, *answers: Any) -> None:
+        super().__init__(*answers)
+        self.sent_kwargs: list[dict[str, Any]] = []
+
+    async def get(self, _url: str, **_kwargs: Any) -> Any:
+        self.sent_kwargs.append(_kwargs)
+
+        return await super().get(_url, **_kwargs)
+
+
+@pytest.fixture
+def _both_proxies(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(proxy_provider, "_url", _PROXY)
+    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", SecretStr(_CRAWL_PROXY))
+
+
+@pytest.mark.usefixtures("_both_proxies")
+async def test_a_fetch_of_a_read_or_a_download_goes_through_proxy_url_on_every_hop() -> None:
+    # given
+    session = _RecordingHopSession(
+        _hop_answer(302, {"Location": "/landing"}), _hop_answer(200, {}, _SMALL_BODY)
+    )
+
+    # when
+    with patch("src.fetch.byte_fetch.requests.AsyncSession", return_value=session):
+        result = await stream_to_file("http://127.0.0.1:1/start", _CAP_BYTES, policy=_policy())
+
+    # then
+    assert isinstance(result, FetchedFile)
+    result.path.unlink()
+    assert [sent.get("proxies") for sent in session.sent_kwargs] == [{"http": _PROXY, "https": _PROXY}] * 2
+
+
+@pytest.mark.usefixtures("_both_proxies")
+async def test_a_fetch_of_a_crawl_goes_through_crawl_proxy_url() -> None:
+    # given
+    session = _RecordingHopSession(_hop_answer(200, {}, _SMALL_BODY))
+
+    # when
+    with patch("src.fetch.byte_fetch.requests.AsyncSession", return_value=session), crawl_proxy():
+        result = await stream_to_file("http://127.0.0.1:1/doc", _CAP_BYTES, policy=_policy())
+
+    # then
+    assert isinstance(result, FetchedFile)
+    result.path.unlink()
+    assert session.sent_kwargs[0]["proxies"] == {"http": _CRAWL_PROXY, "https": _CRAWL_PROXY}
+
+
+@pytest.mark.usefixtures("_both_proxies")
+async def test_a_routed_document_of_a_crawl_page_goes_through_crawl_proxy_url() -> None:
+    # given
+    session = _RecordingHopSession(_hop_answer(200, {}, _SMALL_BODY))
+
+    # when
+    with (
+        patch("src.fetch.byte_fetch.requests.AsyncSession", return_value=session),
+        patch("src.reader.document_router.web_hunter_fetch_policy", return_value=_policy()),
+        crawl_proxy(),
+    ):
+        path = await _download("http://127.0.0.1:1/report.pdf")
+
+    # then
+    assert path is not None
+    path.unlink()
+    assert session.sent_kwargs[0]["proxies"] == {"http": _CRAWL_PROXY, "https": _CRAWL_PROXY}
+
+
+async def test_a_fetch_without_a_proxy_sends_no_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.setattr(proxy_provider, "_url", None)
+    session = _RecordingHopSession(_hop_answer(200, {}, _SMALL_BODY))
+
+    # when
+    with patch("src.fetch.byte_fetch.requests.AsyncSession", return_value=session):
+        result = await stream_to_file("http://127.0.0.1:1/doc", _CAP_BYTES, policy=_policy())
+
+    # then
+    assert isinstance(result, FetchedFile)
+    result.path.unlink()
+    assert "proxies" not in session.sent_kwargs[0]
+
+
+@pytest.mark.usefixtures("_both_proxies")
+async def test_a_proxy_failure_logs_and_answers_no_part_of_the_proxy_url(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    session = MagicMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=False)
+    session.curl_options = {}
+    session.get = AsyncMock(side_effect=RequestException(f"proxy {_PROXY} refused the tunnel"))
+
+    # when
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch("src.fetch.byte_fetch.requests.AsyncSession", return_value=session),
+    ):
+        result = await stream_to_file("http://127.0.0.1:1/doc", _CAP_BYTES, policy=_policy())
+
+    # then
+    assert isinstance(result, FetchRefusal)
+    assert result.kind is RefusalKind.TRANSPORT
+    assert "hunter2-read-proxy" not in caplog.text
+    assert "read-proxy.internal" not in caplog.text
+    assert "hunter2-read-proxy" not in repr(result)
