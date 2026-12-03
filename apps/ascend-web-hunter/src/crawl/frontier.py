@@ -10,7 +10,11 @@ ascend-web-hunter instances share one frontier with no lost update:
   claimable or pops one URL atomically with the in-flight counter, the crawl
   delay and the page budget held for all instances together. Claims in
   flight count against the page budget. When the page budget is reached and
-  no claim is left, or the last URL fails by expiry, it ends the job.
+  no claim is left, or the last URL fails by expiry, it ends the job. A
+  claimed URL is answered with the times its claim was taken back before.
+- ``RENEW_SCRIPT`` moves the lease of a claim later only while the claim
+  exists and was not taken back since it was answered, so it neither revives
+  a claim nor extends the one another worker holds on the same URL.
 - ``FINISH_SCRIPT`` removes the claim, written with its domain or in the
   older ``{depth}\\t{url}`` form, appends the page line, counts the
   page, queues only unseen links and ends the job when no queue and no claim
@@ -216,9 +220,26 @@ if state == 'waiting' then
 end
 job['updated_at'] = ARGV[9]
 redis.call('SETEX', KEYS[1], retention, cjson.encode(job))
-return {'claimed', url, depth}
+return {'claimed', url, depth, exps[url] or 0}
 """
 )
+
+RENEW_SCRIPT = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return {'gone'}
+end
+if redis.call('ZSCORE', KEYS[2], ARGV[1]) == false then
+  return {'stale'}
+end
+local exps = cjson.decode(raw)['claim_expiries'] or {}
+local url = string.match(ARGV[1], '^%d+\t[^\t]+\t(.*)$')
+if (exps[url] or 0) ~= tonumber(ARGV[2]) then
+  return {'stale'}
+end
+redis.call('ZADD', KEYS[2], ARGV[3], ARGV[1])
+return {'renewed'}
+"""
 
 FINISH_SCRIPT = (
     _END_JOB
@@ -515,6 +536,14 @@ class Frontier:
             job_id,
             domain,
             robots_skip_factor,
+        )
+        return [str(item) for item in raw]
+
+    async def renew(
+        self, *, job_key: str, claims_key: str, entry: str, claim_expiries: int, lease_end_ms: int
+    ) -> list[str]:
+        raw = await self._client.eval(
+            RENEW_SCRIPT, 2, job_key, claims_key, entry, claim_expiries, lease_end_ms
         )
         return [str(item) for item in raw]
 

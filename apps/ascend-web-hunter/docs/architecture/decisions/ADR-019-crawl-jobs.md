@@ -90,7 +90,12 @@ receives the call, so it reaches every instance through the shared record
 with no messaging between instances. A claim whose lease
 (`CRAWL_CLAIM_LEASE_SECONDS`, 120) passes is requeued by the next claim of
 any instance; a URL that expires `CRAWL_CLAIM_MAX_EXPIRIES` times (2) counts
-as failed. Each instance runs `CRAWL_WORKER_CONCURRENCY` (4) worker tasks.
+as failed. While a worker reads a page it renews the claim three times per
+lease, so only the claim of a stopped worker, or of one that cannot reach
+Redis, expires. A worker owns a claim as long as the claim exists and the
+expiry count of its URL in the job record is the one the claim script
+answered, so a late renewal neither revives a claim that was taken back nor
+extends the claim of another worker. Each instance runs `CRAWL_WORKER_CONCURRENCY` (4) worker tasks.
 robots.txt stays a per-instance memory cache, which is correct because every
 instance reads the same file. It keeps one verdict per job, profile and
 origin, the disallow-all of an unreachable file included, and never one from

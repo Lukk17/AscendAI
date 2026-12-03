@@ -16,7 +16,8 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final, NamedTuple, Protocol, cast
@@ -68,6 +69,7 @@ logger = logging.getLogger(__name__)
 
 _MS_PER_SECOND: Final[int] = 1000
 _NOT_MODIFIED: Final[int] = 304
+_RENEWALS_PER_LEASE: Final[int] = 3
 
 
 class ProbeFn(Protocol):
@@ -274,10 +276,46 @@ class Worker:
         if status != "claimed":
             return False
         url = answer[1]
-        if head_url is None or origin_of(url) != origin_of(head_url):
-            await self._extend_delay(tenant_id, job_id, record, domain, url, now_ms, delay_ms)
-        await self._process_claim(tenant_id, job_id, member, record, domain, url, int(answer[2]))
+        depth = int(answer[2])
+        async with self._renewed_claim(
+            tenant_id, job_id, member, claim_entry(depth, domain, url), int(answer[3])
+        ):
+            if head_url is None or origin_of(url) != origin_of(head_url):
+                await self._extend_delay(tenant_id, job_id, record, domain, url, now_ms, delay_ms)
+            await self._process_claim(tenant_id, job_id, member, record, domain, url, depth)
         return True
+
+    @asynccontextmanager
+    async def _renewed_claim(
+        self, tenant_id: str, job_id: str, member: str, entry: str, claim_expiries: int
+    ) -> AsyncIterator[None]:
+        renewal = asyncio.create_task(
+            self._renew_claim(tenant_id, job_id, member, entry, claim_expiries), name="crawl-claim-renewal"
+        )
+        try:
+            yield
+        finally:
+            renewal.cancel()
+            await asyncio.wait([renewal])
+
+    async def _renew_claim(
+        self, tenant_id: str, job_id: str, member: str, entry: str, claim_expiries: int
+    ) -> None:
+        held = True
+        while held:
+            await asyncio.sleep(settings.CRAWL_CLAIM_LEASE_SECONDS / _RENEWALS_PER_LEASE)
+            try:
+                answer = await self._frontier.renew(
+                    job_key=job_key(tenant_id, job_id),
+                    claims_key=claims_key(tenant_id, job_id),
+                    entry=entry,
+                    claim_expiries=claim_expiries,
+                    lease_end_ms=self._clock_ms() + int(settings.CRAWL_CLAIM_LEASE_SECONDS * _MS_PER_SECOND),
+                )
+            except Exception as exc:
+                logger.warning("crawl: claim renewal failed for %s: %s", member, type(exc).__name__)
+                continue
+            held = answer[0] == "renewed"
 
     async def _peek_queue_head(self, tenant_id: str, job_id: str, domain: str) -> str | None:
         head = await self._client.lindex(queue_key(tenant_id, job_id, domain), 0)

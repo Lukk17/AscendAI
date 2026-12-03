@@ -1,9 +1,9 @@
 import asyncio
 import base64
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from itertools import pairwise
-from typing import Any
+from typing import Any, NamedTuple
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,7 +16,7 @@ from src.crawl import worker as worker_module
 from src.crawl.fetcher import CRAWL_USER_AGENT, ConditionalProbe, RobotsFetch
 from src.crawl.frontier import ALL_PAGES_FAILED_ERROR, Frontier, claim_entry
 from src.crawl.job_service import CrawlJobService
-from src.crawl.keys import RUNNABLE_KEY, job_key, next_fetch_key, runnable_member, seen_key
+from src.crawl.keys import RUNNABLE_KEY, claims_key, job_key, next_fetch_key, runnable_member, seen_key
 from src.crawl.models import CrawlRequest, JobRecord
 from src.crawl.result_store import RecrawlStore, ResultStore, page_object_key, recrawl_scope
 from src.crawl.robots import ROBOTS_SKIP_REASON, RobotsStore, SitemapAllowance, _CachedRules
@@ -1116,6 +1116,165 @@ async def test_max_two_pages_read_at_once(monkeypatch: pytest.MonkeyPatch) -> No
     assert active["peak"] == 2
     assert first.done()
     assert second.done()
+
+
+class HeldReader(FakeReader):
+    """A reader whose first read waits until the test releases it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def read_linked_page(self, url: str, *args: Any, **kwargs: Any) -> PageResult:
+        result = await super().read_linked_page(url)
+        if len(self.calls) == 1:
+            self.started.set()
+            await self.release.wait()
+        return result
+
+
+class HeldPage(NamedTuple):
+    """One page a worker is still reading, and a clock two workers share."""
+
+    first: asyncio.Task[bool]
+    first_worker: WorkerHarness
+    second_worker: WorkerHarness
+    reader: HeldReader
+    job_id: str
+    ticks: dict[str, int]
+    redis: FakeRedis
+
+    async def lease_end(self) -> float | None:
+        entry = claim_entry(0, "example.com", "https://example.com/")
+        score: float | None = await self.redis.zscore(claims_key("acme", self.job_id), entry)
+        return score
+
+    async def pass_most_of_a_lease(self) -> None:
+        self.ticks["now"] += _SHORT_LEASE_MS - 1
+        renewed = self.ticks["now"] + _SHORT_LEASE_MS
+        for _ in range(_RENEWAL_POLLS):
+            if await self.lease_end() == renewed:
+                return
+            await asyncio.sleep(_RENEWAL_POLL_SECONDS)
+
+
+_SHORT_LEASE_MS = 30
+_RENEWAL_POLLS = 200
+_RENEWAL_POLL_SECONDS = 0.005
+
+
+@pytest.fixture
+async def held_page(
+    redis: FakeRedis, results: FakeResults, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[HeldPage]:
+    monkeypatch.setattr(settings, "CRAWL_CLAIM_LEASE_SECONDS", _SHORT_LEASE_MS / 1000)
+    monkeypatch.setattr(settings, "CRAWL_DEFAULT_DELAY_SECONDS", 0)
+    reader = HeldReader()
+    first_worker = _make_worker(redis, reader, results, monkeypatch)
+    second_worker = _make_worker(redis, reader, results, monkeypatch)
+    ticks = {"now": NOW}
+    for shared in (first_worker, second_worker):
+        monkeypatch.setattr(shared, "_clock_ms", lambda: ticks["now"])
+    _, record = await _submit(redis, ["https://example.com/"])
+    first = asyncio.create_task(first_worker.run_once())
+    await asyncio.wait_for(reader.started.wait(), timeout=10)
+
+    yield HeldPage(first, first_worker, second_worker, reader, record.job_id, ticks, redis)
+
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+
+
+async def test_page_read_longer_than_its_lease_is_read_by_no_second_worker(held_page: HeldPage) -> None:
+    # given a page its worker reads for several leases while a second worker looks for work
+    for _ in range(4):
+        await held_page.pass_most_of_a_lease()
+        await held_page.second_worker.run_once()
+
+    # when the read ends
+    held_page.reader.release.set()
+    assert await held_page.first is True
+
+    # then the page was read once and counts as fetched once
+    record = await _stored(held_page.redis, held_page.job_id)
+    assert held_page.reader.calls == ["https://example.com/"]
+    assert (record.state, record.counts.fetched, record.counts.failed) == ("succeeded", 1, 0)
+
+
+async def test_claim_of_a_cancelled_worker_is_renewed_no_more_and_returns_after_its_lease(
+    held_page: HeldPage,
+) -> None:
+    # given a worker task cancelled while it reads a page
+    renewals = [task for task in asyncio.all_tasks() if task.get_name() == "crawl-claim-renewal"]
+    held_page.first.cancel()
+    await asyncio.gather(held_page.first, return_exceptions=True)
+    assert [task.cancelled() for task in renewals] == [True]
+
+    # when the lease ends and a second worker looks for work
+    held_page.ticks["now"] += _SHORT_LEASE_MS
+    claimed = await held_page.second_worker.run_once()
+
+    # then the second worker reads the page
+    assert claimed is True
+    assert (await _stored(held_page.redis, held_page.job_id)).counts.fetched == 1
+
+
+async def test_failed_renewal_is_logged_and_tried_again_and_the_page_is_kept(
+    held_page: HeldPage, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given a Redis that refuses the first renewal
+    renew = held_page.first_worker._frontier.renew
+    failures = [RuntimeError("down at redis://:hunter2@redis.internal:6379")]
+
+    async def flaky(**kwargs: Any) -> list[str]:
+        if failures:
+            raise failures.pop()
+        return await renew(**kwargs)
+
+    monkeypatch.setattr(held_page.first_worker._frontier, "renew", flaky)
+
+    # when the next renewal works and the read ends
+    with caplog.at_level("WARNING", logger="src.crawl.worker"):
+        await held_page.pass_most_of_a_lease()
+    renewed_until = await held_page.lease_end()
+    held_page.reader.release.set()
+    await held_page.first
+
+    # then the claim was renewed and the page is fetched
+    assert renewed_until == held_page.ticks["now"] + _SHORT_LEASE_MS
+    assert (await _stored(held_page.redis, held_page.job_id)).counts.fetched == 1
+    assert f"crawl: claim renewal failed for acme:{held_page.job_id}: RuntimeError" in caplog.messages
+    assert "hunter2" not in caplog.text
+
+
+async def test_renewal_brings_back_no_claim_of_a_cancelled_job(
+    held_page: HeldPage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given a job cancelled while a worker reads its page
+    answers: list[list[str]] = []
+    refused = asyncio.Event()
+    renew = held_page.first_worker._frontier.renew
+
+    async def recording(**kwargs: Any) -> list[str]:
+        answers.append(await renew(**kwargs))
+        refused.set()
+        return answers[-1]
+
+    svc = CrawlJobService()
+    svc._client = held_page.redis
+    await svc.cancel_job("acme", held_page.job_id)
+    monkeypatch.setattr(held_page.first_worker._frontier, "renew", recording)
+
+    # when the claim is due for renewal and the read ends
+    await asyncio.wait_for(refused.wait(), timeout=10)
+    held_page.reader.release.set()
+    await held_page.first
+
+    # then the renewal was refused once and the job stays cancelled without a claim
+    assert answers == [["stale"]]
+    assert await held_page.lease_end() is None
+    assert (await _stored(held_page.redis, held_page.job_id)).state == "cancelled"
 
 
 async def test_run_forever_waits_idle_between_sweeps(

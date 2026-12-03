@@ -208,7 +208,7 @@ async def test_first_claim_moves_job_to_running(frontier: Frontier, redis: FakeR
     answer = await frontier.claim(**_claim_kwargs(frontier))
 
     # then
-    assert answer == ["claimed", "https://example.com/", "0"]
+    assert answer == ["claimed", "https://example.com/", "0", "0"]
     assert (await _record(redis))["state"] == "running"
 
 
@@ -225,7 +225,7 @@ async def test_claim_heals_empty_map_patterns(frontier: Frontier, redis: FakeRed
     answer = await frontier.claim(**_claim_kwargs(frontier))
 
     # then the claim works and the record carries the list shape again
-    assert answer == ["claimed", "https://example.com/", "0"]
+    assert answer == ["claimed", "https://example.com/", "0", "0"]
     stored = await _record(redis)
     assert stored["request"]["include_patterns"] == []
     assert stored["request"]["exclude_patterns"] == []
@@ -244,7 +244,7 @@ async def test_claim_keeps_non_empty_patterns(frontier: Frontier, redis: FakeRed
     answer = await frontier.claim(**_claim_kwargs(frontier))
 
     # then the claim works and the lists are untouched
-    assert answer == ["claimed", "https://example.com/", "0"]
+    assert answer == ["claimed", "https://example.com/", "0", "0"]
     stored = await _record(redis)
     assert stored["request"]["include_patterns"] == ["/keep/*"]
     assert stored["request"]["exclude_patterns"] == ["*/secret/*"]
@@ -467,7 +467,7 @@ async def test_expired_claim_returns_url_to_front_and_lowers_inflight(
     answer = await frontier.claim(**_claim_kwargs(frontier, now_ms=NOW + 2000, lease_ms=1000))
 
     # then the same URL is claimed again and only one page is in flight
-    assert answer == ["claimed", "https://example.com/a", "0"]
+    assert answer == ["claimed", "https://example.com/a", "0", "1"]
     assert await redis.get(inflight_key(TENANT, JOB, "example.com")) == "1"
 
 
@@ -523,6 +523,71 @@ async def _submit_two_domains(frontier: Frontier) -> None:
     )
 
 
+async def _renew(frontier: Frontier, *, claim_expiries: int, lease_end_ms: int) -> list[str]:
+    return await frontier.renew(
+        job_key=job_key(TENANT, JOB),
+        claims_key=claims_key(TENANT, JOB),
+        entry=claim_entry(0, "example.com", "https://example.com/"),
+        claim_expiries=claim_expiries,
+        lease_end_ms=lease_end_ms,
+    )
+
+
+async def test_renewed_claim_is_taken_back_only_after_its_new_lease(frontier: Frontier) -> None:
+    # given a claim renewed before its lease of 1000 ms ended
+    await _submit(frontier)
+    answer = await frontier.claim(**_claim_kwargs(frontier, lease_ms=1000))
+    renewed = await _renew(frontier, claim_expiries=int(answer[3]), lease_end_ms=NOW + 1900)
+
+    # when another worker looks for work after the first lease and after the renewed one
+    during = await frontier.claim(**_claim_kwargs(frontier, now_ms=NOW + 1500))
+    after = await frontier.claim(**_claim_kwargs(frontier, now_ms=NOW + 1900))
+
+    # then only the end of the renewed lease gives the URL back
+    assert renewed == ["renewed"]
+    assert during == ["empty"]
+    assert after == ["claimed", "https://example.com/", "0", "1"]
+
+
+async def test_renewal_leaves_the_claim_another_worker_took_over_alone(
+    frontier: Frontier, redis: FakeRedis
+) -> None:
+    # given a claim whose lease ended and which a second worker claimed again
+    await _submit(frontier)
+    first = await frontier.claim(**_claim_kwargs(frontier, lease_ms=1000))
+    second = await frontier.claim(**_claim_kwargs(frontier, now_ms=NOW + 1000, lease_ms=1000))
+
+    # when both workers renew
+    refused = await _renew(frontier, claim_expiries=int(first[3]), lease_end_ms=NOW + 9000)
+    renewed = await _renew(frontier, claim_expiries=int(second[3]), lease_end_ms=NOW + 2500)
+
+    # then only the worker that holds the claim moves its lease
+    entry = claim_entry(0, "example.com", "https://example.com/")
+    assert refused == ["stale"]
+    assert renewed == ["renewed"]
+    assert await redis.zscore(claims_key(TENANT, JOB), entry) == NOW + 2500
+
+
+async def test_renewal_revives_no_claim_that_was_taken_back(frontier: Frontier, redis: FakeRedis) -> None:
+    # given a claim taken back into the queue, which the crawl delay keeps there
+    await _submit(frontier)
+    first = await frontier.claim(**_claim_kwargs(frontier, lease_ms=1000, delay_ms=5000))
+    waiting = await frontier.claim(**_claim_kwargs(frontier, now_ms=NOW + 1000))
+
+    # when its worker renews late
+    refused = await _renew(frontier, claim_expiries=int(first[3]), lease_end_ms=NOW + 9000)
+
+    # then the URL stays queued and has no claim
+    assert waiting[0] == "wait"
+    assert refused == ["stale"]
+    assert await redis.zcard(claims_key(TENANT, JOB)) == 0
+    assert await redis.llen(queue_key(TENANT, JOB, "example.com")) == 1
+
+
+async def test_renewal_on_missing_job_answers_gone(frontier: Frontier) -> None:
+    assert await _renew(frontier, claim_expiries=0, lease_end_ms=NOW) == ["gone"]
+
+
 async def test_claim_entry_records_the_claimed_domain(frontier: Frontier, redis: FakeRedis) -> None:
     # given
     await _submit(frontier, groups=_groups("https://example.com/a"))
@@ -546,7 +611,7 @@ async def test_expired_claim_returns_to_its_own_domain(frontier: Frontier, redis
     answer = await frontier.claim(**_claim_kwargs(frontier, now_ms=NOW + 2000, lease_ms=1000))
 
     # then the expired URL is back in the other.org queue with its counter lowered
-    assert answer == ["claimed", "https://example.com/a", "0"]
+    assert answer == ["claimed", "https://example.com/a", "0", "0"]
     assert await redis.lrange(queue_key(TENANT, JOB, "other.org"), 0, -1) == ["0\thttps://other.org/b"]
     assert await redis.get(inflight_key(TENANT, JOB, "other.org")) == "0"
     assert await redis.get(inflight_key(TENANT, JOB, "example.com")) == "1"
@@ -629,7 +694,7 @@ async def test_legacy_claim_entry_without_domain_returns_to_claiming_domain(
     answer = await frontier.claim(**_claim_kwargs(frontier))
 
     # then it is requeued and claimed again on the claiming domain
-    assert answer == ["claimed", "https://example.com/old", "0"]
+    assert answer == ["claimed", "https://example.com/old", "0", "1"]
     assert await redis.get(inflight_key(TENANT, JOB, "example.com")) == "1"
 
 

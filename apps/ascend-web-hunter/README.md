@@ -280,7 +280,7 @@ and `.env`. The most-used variables:
 | `CRAWL_DOMAIN_CONCURRENCY` | `2`                            | Pages of one domain read at once, all instances together |
 | `CRAWL_DEFAULT_DELAY_SECONDS` | `1`                         | Least time between two fetches of one domain |
 | `CRAWL_PROXY_URL` | empty                                    | Customer proxy for crawl fetches only |
-| `CRAWL_CLAIM_LEASE_SECONDS` | `120`                         | Lifetime of a page claim |
+| `CRAWL_CLAIM_LEASE_SECONDS` | `120`                         | Lifetime of a page claim, renewed while its worker reads the page |
 | `CRAWL_CLAIM_MAX_EXPIRIES` | `2`                           | Claim expiries after which a URL counts as failed |
 | `CRAWL_WORKER_CONCURRENCY` | `4`                           | Crawl worker tasks each instance starts |
 | `CRAWL_WORKER_IDLE_SECONDS` | `1`                           | Wait of a worker that found nothing to claim |

@@ -660,7 +660,7 @@ class Settings(ServiceSettings):
     CRAWL_CLAIM_LEASE_SECONDS: int = Field(
         default=120,
         ge=1,
-        description="Lifetime of a page claim.",
+        description="Lifetime of a page claim, renewed while its worker reads the page.",
     )
     CRAWL_CLAIM_MAX_EXPIRIES: int = Field(
         default=2,
