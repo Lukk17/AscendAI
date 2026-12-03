@@ -144,9 +144,12 @@ causes, in the order to check them:
 
 - The container runs without the seccomp profile. Both compose files set it with `security_opt`. A plain `docker run`
   needs `--security-opt seccomp=infra/web-hunter-seccomp/chromium-sandbox.json` from the repository root.
-- The host does not let unprivileged users create user namespaces. Ubuntu 23.10 and newer restrict them with the kernel
-  setting `kernel.apparmor_restrict_unprivileged_userns`, other systems with `user.max_user_namespaces` at `0` or
-  `kernel.unprivileged_userns_clone` at `0`.
+- The container runs with `--security-opt apparmor=unconfined`, or the service runs without Docker, on Ubuntu 23.10 or
+  newer. Ubuntu restricts user namespaces there with the kernel setting `kernel.apparmor_restrict_unprivileged_userns`. A
+  container under Docker's own AppArmor profile `docker-default`, which both compose files keep, is not restricted, so
+  leave that setting at `1` and remove `apparmor=unconfined`.
+- The host lets no unprivileged user create a user namespace: `user.max_user_namespaces` or
+  `kernel.unprivileged_userns_clone` is `0`, or `kernel.apparmor_restrict_unprivileged_userns_force` is `1`.
 - The service runs as root, which Chromium refuses.
 
 Setting `BROWSER_SANDBOX_ENABLED` to `false` starts the service without the sandbox and logs one warning. A page that

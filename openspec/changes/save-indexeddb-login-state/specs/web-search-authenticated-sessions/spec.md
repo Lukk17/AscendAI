@@ -667,6 +667,21 @@ A read SHALL store its answer in the read cache only when every stored session r
 - **WHEN** login A is stored and a read of the site answers with a PDF that was fetched without the stored cookies
 - **THEN** nothing is stored in the read cache under the key of A
 
+### Requirement: A page read with a partly restored login is not cached
+
+A read SHALL store nothing in the read cache when the browser of the tier that answered restored less than the replayed login, because an IndexedDB restore failed in that read or an earlier one. An origin of another site a replay leaves out above `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` is not part of the replayed login.
+
+#### Scenario: A browser that could not restore the whole login
+
+- **WHEN** login A is stored with IndexedDB and the browser of the tier that answers fails to restore it for a reason other than its data
+- **THEN** the read answers the page the tier read with the cookies and localStorage of A
+- **AND** nothing is stored in the read cache under the key of A
+
+#### Scenario: Origins of other sites above the cap
+
+- **WHEN** a replay leaves out origins of other sites above `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` and the browser restores the rest
+- **THEN** the answer is stored in the read cache under the key of that login
+
 ### Requirement: A new NoVNC login drops what the site held at the login wall
 
 A NoVNC save that replaces the login SHALL also keep no cookie, localStorage item or IndexedDB record of the site itself that the window held with the same identity and value at its last poll that still showed the login wall. One the login set or changed after that poll SHALL be kept.

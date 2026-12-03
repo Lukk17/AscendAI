@@ -17,7 +17,11 @@ import pytest
 from playwright.async_api import async_playwright
 
 from src.reader.browser_guard import BrowserFamily
-from src.reader.cloudflare.cookie_manager import PRODUCED_BY_NOVNC, cookie_manager
+from src.reader.cloudflare.cookie_manager import (
+    PRODUCED_BY_NOVNC,
+    cookie_manager,
+    recording_replayed_logins,
+)
 from src.reader.strategies.base_strategy import BaseStrategy
 from src.reader.strategies.crawlee_strategy import CrawleeStrategy
 from src.reader.strategies.patchright_strategy import PatchrightStrategy
@@ -134,11 +138,13 @@ async def test_a_read_goes_on_with_the_stored_cookies_and_local_storage_when_ind
     await _store_session(url, web_server)
 
     # when
-    page = str(await tier().get_html(url))
+    with recording_replayed_logins() as replayed:
+        page = str(await tier().get_html(url))
 
     # then
     assert "cookie session=signed-in" in page
     assert "stored-token" in page
+    assert "" in replayed
 
 
 async def _store_session(url: str, origin: str) -> None:

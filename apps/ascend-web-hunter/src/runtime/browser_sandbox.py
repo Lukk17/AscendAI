@@ -7,6 +7,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from src.reader.browser_environment import browser_environment
+from src.unchained import raise_unchained
 
 _SANDBOX_FAILURE: Final[str] = "Chromium sandboxing failed!"
 _SANDBOX_REFUSAL: Final[str] = (
@@ -33,7 +34,7 @@ def naming_the_sandbox_setting() -> Iterator[None]:
         if _SANDBOX_FAILURE not in str(failure):
             raise
 
-        raise BrowserSandboxError(_SANDBOX_REFUSAL) from None
+        raise_unchained(BrowserSandboxError(_SANDBOX_REFUSAL))
 
 
 def require_browser_sandbox() -> None:

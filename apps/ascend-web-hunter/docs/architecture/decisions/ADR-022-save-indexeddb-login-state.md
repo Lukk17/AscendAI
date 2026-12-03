@@ -148,6 +148,9 @@ ADR-012 records the extension address block, the x11vnc flag and the folder list
 same review.
 Amended a thirty-sixth time on 2026-12-03: the new D16 runs every Chromium with its sandbox, under a seccomp profile both
 compose files set, so a process that runs a page cannot open the secret files under `/run/secrets/`.
+Amended a thirty-seventh time on 2026-12-03 after the review of commit `d6bfdd4`: in D10 a page read by a browser that
+restored less than its replayed login is not cached, and in D16 the refusal of a Chromium that cannot start its sandbox
+carries no cause and no context, and the sandbox is measured on two Ubuntu hosts with AppArmor.
 
 ## Context
 
@@ -795,7 +798,13 @@ from that one answer. Before, it read the clock twice, so a login whose lifetime
 replayed. It also drops the cookies no browser restores first, and an entry that holds no login state after that is not
 replayed and records no login. A read that answers with a routed document, the PDF, image or audio file at the address
 or the main PDF of the page, is cached only under the key of no login, because that file is fetched without the stored
-cookies. A session import or clear drops the cached reads of the site in
+cookies. Since the thirty-seventh amendment `restore_replay` also records no login, with `record_partial_restore`, when
+the browser runs with less than `replayed_storage_state`: after any failed IndexedDB restore, and on each read that
+replays a remembered failed state. Before, `get_replay` had already recorded the full login, so a page read without its
+IndexedDB login was cached under that login. The origins of other sites above `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`
+are not part of the replayed state, every replay of that login leaves the same ones out and the site's own login is
+whole, so such a read counts as a full replay and is cached. A state above `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE`
+loses IndexedDB only after a restore failed, so that read is not cached. A session import or clear drops the cached reads of the site in
 every `WebReader` of the process with `purge_domain_everywhere`, so the REST and the MCP reader of one container no
 longer depend on the purge message to each other, and the message still reaches the other containers. The purge
 subscriber reads through its own Redis client built with `health_check_interval`
@@ -1097,7 +1106,22 @@ itself, and can read every secret file. So can the network service process, the 
 GPU process while it draws in software, because Chromium then starts no GPU sandbox. A page that breaks out of its
 renderer into one of these processes reads the secrets. `--gpu-sandbox-start-early` puts the GPU process into its sandbox
 but turns WebGL off, which a site can see, so it is not used. Closing the rest needs a browser that runs as another user
-than the service. No host with AppArmor was measured.
+than the service.
+
+Ubuntu 23.10 and newer restrict unprivileged user namespaces through AppArmor
+(`kernel.apparmor_restrict_unprivileged_userns` is `1`). The restriction does not reach a container under Docker's
+`docker-default` profile. Measured on 2026-12-03 in throwaway virtual machines, Ubuntu 26.04.1 with Docker Engine 29.4.2,
+the versions of the GitHub runner `ubuntu-latest`, and Ubuntu 24.04.5 with Docker Engine 28.0.4 and 29.10.1, with the
+`headless-shell` build of Chromium as user 10001 under `chromium-sandbox.json`:
+
+- Under `docker-default`, with the setting at `1`, Chromium started and its renderer had its own user namespace, a second
+  seccomp filter and an empty root folder, the same as with the setting at `0`.
+- With `apparmor=unconfined` and the setting at `1` it stopped with `No usable sandbox!`, and it started with the setting
+  at `0`.
+
+The kernel restricts unconfined processes, and a confined one only when its profile was written for an AppArmor version
+that controls user namespaces. `docker-default` is not, so no host setting and no step of `.github/workflows/e2e.yaml` is
+needed. The service image itself and the Azure kernel of the runner were not run there.
 
 ## Consequences
 
@@ -1235,11 +1259,13 @@ than the service. No host with AppArmor was measured.
   `EXTRACTION_LLM_BASE_URL` is unset, so a custom extraction endpoint never receives the MiniMax key.
 - A read of a site whose stored auth entry holds no login state, or whose login expired between its session check and
   the tier replay, is not cached.
+- A read of a site whose stored IndexedDB failed to restore is not cached while that process remembers the failure, at
+  most one hour.
 - Every NoVNC window of a container draws on one display and x11vnc runs with `-shared`, so a person helping in one
   window sees every other window open at that moment, and the sites and profiles they show. This is fine while one
   operator owns every profile, and it needs a display per window once profiles belong to different people.
-- A container without the seccomp profile `chromium-sandbox.json`, or a host that lets no unprivileged user create a user
-  namespace, stops the service at start while `BROWSER_SANDBOX_ENABLED` is `true`.
+- A container without the seccomp profile `chromium-sandbox.json`, one with `apparmor=unconfined` on Ubuntu 23.10 or newer,
+  or a host that lets no unprivileged user create a user namespace, stops the service at start while `BROWSER_SANDBOX_ENABLED` is `true`.
 - The profile is a copy of one Docker version's default, so a system call a later Docker default allows stays refused until
   the copy is renewed. The profile allows `clone` and `unshare` to every process of the container, which gives the kernel's
   user namespace code to a process that is already taken over.

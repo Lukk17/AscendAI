@@ -46,6 +46,7 @@ from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import (
     CookieManager,
     cookie_manager,
+    record_partial_restore,
     replay_origins,
     storage_state_digest,
 )
@@ -339,7 +340,8 @@ async def restore_replay[ResultT](
     at once with the IndexedDB of the origins that restored then, or without IndexedDB. A result made after
     the read is cancelled is handed to *discard* too. Everything works on `replayed_storage_state` of
     *storage_state*, the digest of the remembered failures included, so a state already replayed passes
-    unchanged and logs nothing. A removal of the stored IndexedDB moves *basis*, see `ReplayBasis`.
+    unchanged and logs nothing. A removal of the stored IndexedDB moves *basis*, see `ReplayBasis`. A restore
+    of less than `replayed_storage_state` calls `record_partial_restore`, so its read is not cached.
 
     Raises:
         PlaywrightError: when the restore fails for another reason, or fails again without IndexedDB.
@@ -353,6 +355,8 @@ async def restore_replay[ResultT](
     )
     remembered = failed_restores.holds(record, digest) if digest is not None else None
     if digest is not None and remembered is not None:
+        record_partial_restore()
+
         return await _restored_as_remembered(restore, storage_state, record, digest, remembered, discard)
     try:
         return await _restored(restore, storage_state, discard)
@@ -360,6 +364,7 @@ async def restore_replay[ResultT](
         if not _is_indexed_db_failure(error):
             raise
         failure = error
+    record_partial_restore()
     if digest is None:
         digest = await asyncio.to_thread(storage_state_digest, storage_state)
     failed_restores.remember(record, digest)

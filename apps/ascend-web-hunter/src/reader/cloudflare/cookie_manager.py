@@ -771,13 +771,21 @@ _replayed_logins: ContextVar[list[str] | None] = ContextVar("cookie_manager_repl
 @contextmanager
 def recording_replayed_logins() -> Iterator[list[str]]:
     """Collect the `_basis_of` digest of the stored login each `get_replay` of this context replays, empty
-    for a replay of no stored login, of a stored auth entry it left out and for a failed Redis read."""
+    for a replay of no stored login, of a stored auth entry it left out and for a failed Redis read, and one
+    empty entry for each `record_partial_restore`."""
     replayed: list[str] = []
     token = _replayed_logins.set(replayed)
     try:
         yield replayed
     finally:
         _replayed_logins.reset(token)
+
+
+def record_partial_restore() -> None:
+    """Record, inside `recording_replayed_logins`, that a browser runs with less than its replayed login."""
+    replayed = _replayed_logins.get()
+    if replayed is not None:
+        replayed.append("")
 
 
 class _RedisFailedError(Exception):

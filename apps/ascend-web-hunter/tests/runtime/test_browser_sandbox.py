@@ -50,7 +50,8 @@ def test_a_chromium_that_cannot_start_its_sandbox_is_refused_with_one_line_that_
 
     # then
     assert "\n" not in str(refused.value)
-    assert refused.value.__suppress_context__
+    assert refused.value.__cause__ is None
+    assert refused.value.__context__ is None
 
 
 def test_another_launch_failure_is_not_blamed_on_the_sandbox(chromium: MagicMock) -> None:

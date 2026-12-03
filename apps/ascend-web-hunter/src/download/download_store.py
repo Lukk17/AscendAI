@@ -26,7 +26,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager, context
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final, NoReturn
+from typing import Any, Final
 from urllib.parse import quote
 
 import redis.asyncio as redis
@@ -42,6 +42,7 @@ from src.download.sniffing import stored_type
 from src.observability.metrics import DOWNLOAD_EXPIRY_RULE_APPLIED, DOWNLOADS_EXPIRED_TOTAL
 from src.storage.object_store import ObjectStore
 from src.storage.redis_url import redis_from_url
+from src.unchained import raise_unchained
 
 logger = logging.getLogger(__name__)
 
@@ -241,16 +242,7 @@ def _guarded(what: str) -> Iterator[None]:
     if failure_type is None:
         return
     logger.warning("download store: the %s failed: %s", what, failure_type)
-    _raise_unchained(StorageUnavailableError(what))
-
-
-def _raise_unchained(error: StorageUnavailableError) -> NoReturn:
-    """Raise *error* with no cause and no context, even from the exit of a ``with`` block."""
-    try:
-        raise error
-    except StorageUnavailableError:
-        error.__context__ = None
-        raise
+    raise_unchained(StorageUnavailableError(what))
 
 
 class DownloadStore:

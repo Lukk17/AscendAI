@@ -290,12 +290,16 @@ async def test_a_chromium_that_cannot_start_its_sandbox_names_the_setting() -> N
     factory, pw = _make_playwright_factory(MagicMock())
     pw.chromium.launch.side_effect = PlaywrightError("Browser logs:\nChromium sandboxing failed!")
 
-    # when / then
+    # when
     with (
         patch("src.runtime.browser_pool.async_playwright", return_value=factory),
-        pytest.raises(BrowserSandboxError, match="BROWSER_SANDBOX_ENABLED"),
+        pytest.raises(BrowserSandboxError, match="BROWSER_SANDBOX_ENABLED") as refused,
     ):
         await BrowserPool().start()
+
+    # then
+    assert refused.value.__cause__ is None
+    assert refused.value.__context__ is None
 
 
 @pytest.mark.parametrize(("modules", "with_folder"), [(("web-download",), True), ((), False)])

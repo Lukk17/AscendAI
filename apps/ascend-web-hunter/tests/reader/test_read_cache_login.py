@@ -9,12 +9,14 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from playwright.async_api import Error as PlaywrightError
 
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import cookie_manager, storage_state_digest
 from src.reader.document_router import RouteResult
 from src.reader.web_reader import WebReader
+from src.session.replay_context import new_replay_context
 from tests.reader.cloudflare.stored_session_records import change_stored_auth
 
 _URL = "https://app.example.com/inbox"
@@ -176,6 +178,99 @@ async def test_a_page_whose_tier_replay_dropped_the_stored_login_is_not_cached_u
     # then
     assert "logged out" in answer["content"]
     assert reader._memory_cache == {}
+
+
+_DATABASE = {"name": "app", "version": 1, "stores": []}
+_RESTORE_FAILURE = (
+    "Browser.new_context: Error setting storage state:\nError: Unable to restore IndexedDB: "
+    "Internal error opening backing store for indexedDB.open."
+)
+
+
+def _login_with_indexed_db() -> dict[str, Any]:
+    return {
+        **_login("alice"),
+        "origins": [{"origin": "https://app.example.com", "localStorage": [], "indexedDB": [_DATABASE]}],
+    }
+
+
+@contextmanager
+def _browser_restores(reader: WebReader, *outcomes: object) -> Iterator[None]:
+    new_context = AsyncMock(side_effect=outcomes)
+
+    async def restore(url: str) -> None:
+        replay = await cookie_manager.get_replay(url, None, family=BrowserFamily.CHROMIUM)
+        await new_replay_context(new_context, url, None, replay.storage_state, family=BrowserFamily.CHROMIUM)
+
+    async def execute(name: str, _strategy: Any, url: str, **_kwargs: Any) -> dict[str, Any]:
+        await restore(url)
+
+        return {"content": "page of a tier", "status": "success", "mode": name}
+
+    async def execute_html(_name: str, _strategy: Any, url: str, **_kwargs: Any) -> str:
+        await restore(url)
+
+        return _ARTICLE.format(account="page of a tier")
+
+    with (
+        patch.object(reader, "_execute_strategy", side_effect=execute),
+        patch.object(reader, "_execute_html_strategy", side_effect=execute_html),
+    ):
+        yield
+
+
+@pytest.mark.parametrize("links", [False, True], ids=["read", "read-with-links"])
+async def test_a_page_whose_browser_could_not_restore_the_whole_login_is_not_cached(links: bool) -> None:
+    # given
+    reader = WebReader()
+    await cookie_manager.import_login(_URL, _login_with_indexed_db(), "ua", None)
+
+    # when
+    with _browser_restores(reader, PlaywrightError(_RESTORE_FAILURE), "context"):
+        answer = await _read(reader, links)
+
+    # then
+    assert "page of a tier" in answer["content"]
+    assert reader._memory_cache == {}
+
+
+async def test_a_page_read_while_the_failed_restore_is_remembered_is_not_cached() -> None:
+    # given
+    reader = WebReader()
+    await cookie_manager.import_login(_URL, _login_with_indexed_db(), "ua", None)
+
+    # when
+    with _browser_restores(reader, PlaywrightError(_RESTORE_FAILURE), "context", "context"):
+        await reader.read(_URL)
+        answer = await reader.read(_URL)
+
+    # then
+    assert answer["content"] == "page of a tier"
+    assert reader._memory_cache == {}
+
+
+@pytest.mark.parametrize("other_site_origins", [0, 2], ids=["whole-state", "other-sites-above-the-cap"])
+async def test_a_page_whose_browser_restored_the_replayed_login_is_cached(
+    monkeypatch: pytest.MonkeyPatch, other_site_origins: int
+) -> None:
+    # given
+    monkeypatch.setattr(settings, "SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS", 1)
+    reader = WebReader()
+    login = _login_with_indexed_db()
+    login["origins"] += [
+        {"origin": f"https://frame{number}.example.net", "localStorage": [], "indexedDB": [_DATABASE]}
+        for number in range(other_site_origins)
+    ]
+    await cookie_manager.save_storage_state(
+        _URL, login, "ua", replaces_login=True, browser_family=BrowserFamily.CHROMIUM
+    )
+
+    # when
+    with _browser_restores(reader, "context"):
+        await reader.read(_URL)
+
+    # then
+    assert len(reader._memory_cache) == 1
 
 
 @pytest.mark.parametrize("links", [False, True], ids=["read", "read-with-links"])
