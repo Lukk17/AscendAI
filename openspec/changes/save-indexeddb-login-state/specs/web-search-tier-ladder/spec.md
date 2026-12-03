@@ -83,6 +83,25 @@ Every browser the service launches SHALL start with an environment of only `DISP
 - **WHEN** a human opens `chrome-untrusted://lens/` in a NoVNC window inside the image
 - **THEN** the browser refuses it with `ERR_BLOCKED_BY_ADMINISTRATOR`
 
+### Requirement: A process that runs a page cannot read the service secrets
+
+Every Chromium the service launches SHALL run with its sandbox while `BROWSER_SANDBOX_ENABLED` is `true`, the default. The service SHALL refuse to start, with one message that names the setting, while it is `true` and Chromium cannot start its sandbox, and SHALL log one warning at startup while it is `false`. Both compose files SHALL give the container the seccomp profile the sandbox needs and SHALL add no Linux capability for it.
+
+#### Scenario: A page process opens a secret file
+
+- **WHEN** a browser of the service runs a page inside a container of either compose file
+- **THEN** no process that runs the page reaches a file under `/run/secrets/`
+
+#### Scenario: A container without the seccomp profile
+
+- **WHEN** the container starts under the default seccomp profile of Docker with `BROWSER_SANDBOX_ENABLED` unset
+- **THEN** it stops with one message that names `BROWSER_SANDBOX_ENABLED`
+
+#### Scenario: The sandbox is turned off
+
+- **WHEN** the service starts with `BROWSER_SANDBOX_ENABLED` set to `false`
+- **THEN** it starts without the seccomp profile and logs one warning
+
 ### Requirement: A NoVNC window opens no extension page but the PDF viewer
 
 The managed Chromium policy SHALL block every `chrome-extension://` address except the one of the built-in PDF viewer.

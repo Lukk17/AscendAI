@@ -105,6 +105,7 @@ scoring ensemble result wins, with ties going to trafilatura. Changed by
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `PLAYWRIGHT_HEADLESS` | `false` | `false` runs the automatic browser tiers headed, which is the stealth posture. In the container they draw on the screen `AUTOMATIC_BROWSER_DISPLAY`, which no viewer shows. Set `true` only on a host with no display server, such as CI. The NoVNC windows are headed whatever its value |
+| `BROWSER_SANDBOX_ENABLED` | `true` | Run every Chromium with its sandbox, which keeps a page process away from the files of the container, `/run/secrets/` among them. A container needs the seccomp profile `infra/web-hunter-seccomp/chromium-sandbox.json`, which both compose files set with `security_opt`. While the setting is `true` and Chromium cannot start its sandbox, the service refuses to start with a message that names it. `false` turns the sandbox off and logs one warning at startup. Camoufox uses the sandbox of Firefox whatever the value. See [troubleshooting.md](troubleshooting.md#the-service-stops-at-start-because-of-the-browser-sandbox) |
 | `CAMOUFOX_ENABLED` | `true` | Route reads through the 4b-camoufox tier. Added by `enhance-web-search-tier-ladder`. |
 | `SELENIUM_BROWSER_CDP_URL` | `ws://localhost:4444/playwright` | CDP URL for remote browser (legacy naming) |
 | `SELENIUM_BROWSER_VNC_URL` | `http://localhost:7900` | Local NoVNC fallback |

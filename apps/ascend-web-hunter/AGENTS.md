@@ -154,6 +154,9 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 - Session persistence in Redis. Only a page read goes on as if no session was stored when Redis fails, and a read
   cache entry is keyed by the digest of the stored login it was read with and stored only when the tier that answered
   replayed that login, so a read never answers the page of another login or a page read without its login
+- Every Chromium runs with its sandbox while `BROWSER_SANDBOX_ENABLED` is `true` (default), so a process that runs a
+  page cannot open `/run/secrets/`. The main browser process runs outside the sandbox as the service user, see the
+  thirty-sixth amendment of [ADR-022](docs/architecture/decisions/ADR-022-save-indexeddb-login-state.md)
 - Every browser starts with a short list of environment variables (`src/reader/browser_environment.py`), never the
   service environment, and the image installs the managed Chromium policy `novnc/chromium-policy.json`, which blocks
   `file://`, `chrome://`, `chrome-untrusted://`, `chrome-extension://`, `view-source:` and `devtools://` addresses,
@@ -243,6 +246,7 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 
 `API_HOST`, `API_PORT`, `LOG_LEVEL`, `LOG_FORMAT`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SDK_DISABLED`, and `RATE_LIMIT_DEFAULT` are defined in the
 `ascend-python-common` `ServiceSettings` base class and subclassed in `src/config/config.py`.
+- `BROWSER_SANDBOX_ENABLED` - Run every Chromium with its sandbox, which keeps a page process away from the files of the container, `/run/secrets/` among them. A container needs the seccomp profile `../../infra/web-hunter-seccomp/chromium-sandbox.json`, which both compose files set. While it is `true` and Chromium cannot start its sandbox, the service refuses to start with a message that names the setting. `false` turns the sandbox off and logs one warning at startup (default: `true`)
 - `CAMOUFOX_ENABLED` - Route reads through the 4b-camoufox tier (default: `true`)
 - `TIER_MEMORY_TTL_SECONDS` - TTL in seconds for the per-domain tier memory (default: `86400`)
 - `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE` - Most origins whose IndexedDB a Chromium replay restores one at a time after a restore fails on the stored data. A stored session with more such origins replays without IndexedDB for that read and keeps it (default: `8`)
@@ -486,7 +490,9 @@ docker compose up -d
 copy of `../../infra/web-hunter-edge/Caddyfile`, and [`deploy-standalone/vnc/no-password`](deploy-standalone/vnc/no-password) is a
 byte-identical copy of `../../infra/web-hunter-vnc/no-password`, an empty file, and
 [`deploy-standalone/secret-defaults/empty`](deploy-standalone/secret-defaults/empty) is a byte-identical copy of
-`../../infra/web-hunter-secret-defaults/empty`, an empty file, so a `diff` of each pair is the whole check. The
+`../../infra/web-hunter-secret-defaults/empty`, an empty file, and
+[`deploy-standalone/seccomp/chromium-sandbox.json`](deploy-standalone/seccomp/chromium-sandbox.json) is a byte-identical copy of
+`../../infra/web-hunter-seccomp/chromium-sandbox.json`, so a `diff` of each pair is the whole check. The
 `redis-url` default files differ on purpose, because each names the Redis of its own stack. When you change one file of a pair,
 change the other in the same commit. The same applies to environment variables: a new variable in the scrapper stack goes into the root
 `.env.example`, into [`deploy-standalone/.env.example`](deploy-standalone/.env.example), and into the configuration table in

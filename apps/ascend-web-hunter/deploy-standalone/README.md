@@ -50,7 +50,7 @@ The service needs Redis. Left empty in `.env`, `REDIS_URL` takes the compose def
 
 ### Quick start
 
-Copy this whole directory to the host. It needs all eight files, including `searxng/settings.yml`, which SearXNG will not start without, `edge/Caddyfile`, which the edge proxy will not start without, the empty file `vnc/no-password`, which compose mounts as the VNC password while VNC_PASSWORD is empty, and the two files of `secret-defaults/`, which compose mounts as REDIS_URL, the object store keys and EXTRACTION_LLM_API_KEY while those are empty.
+Copy this whole directory to the host. It needs all nine files, including `searxng/settings.yml`, which SearXNG will not start without, `edge/Caddyfile`, which the edge proxy will not start without, `seccomp/chromium-sandbox.json`, which compose cannot create the ascend-web-hunter container without, the empty file `vnc/no-password`, which compose mounts as the VNC password while VNC_PASSWORD is empty, and the two files of `secret-defaults/`, which compose mounts as REDIS_URL, the object store keys and EXTRACTION_LLM_API_KEY while those are empty.
 
 Updating an existing deployment that still has the old `docker-compose.yaml` from before this bundle was renamed to `compose.yaml`? Delete that old file after copying the new one. Compose prefers `compose.yaml` and silently ignores `docker-compose.yaml` when both are present, so a leftover copy is not read, and edits made to it do nothing.
 
@@ -183,6 +183,7 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | CHALLENGE_WEIGHT_SERVED_PAGE | No | Weight of the served_page guard signal. Code default `-30` applies when unset. |
 | CHALLENGE_WEIGHT_PHRASE_TITLE | No | Weight of the phrase_title signal. Code default `60` applies when unset. |
 | CHALLENGE_WEIGHT_PHRASE_BODY | No | Weight of the phrase_body signal. Code default `30` applies when unset. |
+| BROWSER_SANDBOX_ENABLED | No | Run every Chromium with its sandbox, which keeps a page process away from the files of the container, `/run/secrets/` among them. The compose file gives the container the seccomp profile `seccomp/chromium-sandbox.json`, which the sandbox needs. While it is `true` and Chromium cannot start its sandbox, the service refuses to start with a message that names the setting. `false` turns the sandbox off and logs one warning at startup. Default `true` applies when unset. |
 | CAMOUFOX_ENABLED | No | Route reads through the 4b-camoufox tier. Code default `true` applies when unset. |
 | TIER_MEMORY_TTL_SECONDS | No | TTL in seconds for the per-domain tier memory. Code default `86400` applies when unset. |
 | SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE | No | Most origins whose IndexedDB a Chromium replay restores one at a time after a restore fails on the stored data. A stored session with more such origins replays without IndexedDB for that read and keeps it. Code default `8` applies when unset. |
@@ -443,7 +444,7 @@ The NoVNC desktop has no password unless VNC_PASSWORD is set, and the ngrok tunn
 
 REDIS_URL, OBJECT_STORE_S3_ACCESS_KEY, OBJECT_STORE_S3_SECRET_KEY, EXTRACTION_LLM_API_KEY, PROXY_URL, CRAWL_PROXY_URL and VNC_PASSWORD reach the container as compose secret files under `/run/secrets/`, which needs Docker Compose 2.6.0 or newer. The container sees only `REDIS_URL_FILE`, `OBJECT_STORE_S3_ACCESS_KEY_FILE`, `OBJECT_STORE_S3_SECRET_KEY_FILE`, `EXTRACTION_LLM_API_KEY_FILE`, `PROXY_URL_FILE`, `CRAWL_PROXY_URL_FILE` and `VNC_PASSWORD_FILE`, so neither `docker inspect` nor the service, its browser drivers and its browsers hold a secret in their environment. A secret file must be a regular file of at most 65536 bytes. The browser of a NoVNC window installs no extension: its managed policy sets `ExtensionInstallBlocklist` to `*`, blocks `chrome-untrusted://` pages and turns the guest profile and a new person off. x11vnc runs with `-safer -nocmds`, so no program on the NoVNC screen can steer it. Every NoVNC window of a container shares that one screen, so a person helping in one window sees the others.
 
-The ascend-web-hunter container runs as the unprivileged user `webhunter` (UID 10001) and adds no Linux capability. Every Chromium launch passes `--no-sandbox`, so Chromium's own sandbox is off and the container boundary is the only isolation around the untrusted web content it renders. That is worth knowing even though it is the usual way to run a browser in a container.
+The ascend-web-hunter container runs as the unprivileged user `webhunter` (UID 10001) and adds no Linux capability. Every Chromium runs with its own sandbox, so a process that runs a web page cannot open the secret files under `/run/secrets/`. The sandbox creates user namespaces, which Docker's default seccomp profile refuses, so the container runs with `seccomp/chromium-sandbox.json`, Docker's default profile plus the calls `clone` and `unshare`. The main process of each browser runs outside the sandbox as the same user `webhunter`, so a page that also breaks out of the sandbox can still read the secret files. If the host does not let unprivileged users create user namespaces, the service refuses to start with a message that names BROWSER_SANDBOX_ENABLED. Allow them on the host, or set BROWSER_SANDBOX_ENABLED to `false`, which leaves the container boundary as the only isolation around the web content.
 
 ---
 
@@ -456,6 +457,7 @@ The equivalent file in the repository root is `compose.ascend-web-hunter.yaml`. 
 | ascend-web-hunter image | Built from source with `build:` | Pulled, pinned to a published version tag |
 | Published address of port 7021 | `127.0.0.1` only, on the edge proxy `ascend-web-hunter-edge` | Every interface, on the edge proxy `ascend-web-hunter-edge` |
 | Caddyfile of the edge proxy | Mounted from `./infra/web-hunter-edge/Caddyfile` | Mounted from `./edge/Caddyfile`, a byte-identical copy |
+| Seccomp profile of ascend-web-hunter | `./infra/web-hunter-seccomp/chromium-sandbox.json` | `./seccomp/chromium-sandbox.json`, a byte-identical copy |
 | Empty password file of the `vnc_password` secret | `./infra/web-hunter-vnc/no-password` | `./vnc/no-password`, a byte-identical copy |
 | Empty default file of the key secrets | `./infra/web-hunter-secret-defaults/empty`, for EXTRACTION_LLM_API_KEY, PROXY_URL and CRAWL_PROXY_URL | `./secret-defaults/empty`, a byte-identical copy, for EXTRACTION_LLM_API_KEY, PROXY_URL, CRAWL_PROXY_URL and both object store keys |
 | Default file of the `redis_url` secret | `./infra/web-hunter-secret-defaults/redis-url`, holding `redis://host.docker.internal:6379/0` | `./secret-defaults/redis-url`, holding `redis://redis:6379/0` |
@@ -509,6 +511,12 @@ diff vnc/no-password ../../../infra/web-hunter-vnc/no-password
 
 ```bash
 diff secret-defaults/empty ../../../infra/web-hunter-secret-defaults/empty
+```
+
+`seccomp/chromium-sandbox.json` here is a copy of `infra/web-hunter-seccomp/chromium-sandbox.json` in the repository root, kept byte-identical the same way.
+
+```bash
+diff seccomp/chromium-sandbox.json ../../../infra/web-hunter-seccomp/chromium-sandbox.json
 ```
 
 Each command printing nothing means that pair matches. When you change one file of a pair, change the other in the same commit.

@@ -111,7 +111,7 @@ class CrawleeStrategy(BaseStrategy):
         playwright_kwargs: dict[str, Any] = {
             "headless": settings.PLAYWRIGHT_HEADLESS,
             "browser_launch_options": {
-                "chromium_sandbox": False,
+                "chromium_sandbox": settings.BROWSER_SANDBOX_ENABLED,
                 "args": list(chromium_guard_args()),
                 "env": browser_environment(os.environ),
             },

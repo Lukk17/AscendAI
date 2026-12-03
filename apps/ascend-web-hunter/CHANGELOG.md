@@ -599,6 +599,11 @@ after the last of them. The later three add their own lines.
   no inner error. The window's Chromium policy blocks `chrome-extension://` pages except the built-in PDF viewer, x11vnc
   reads no `~/.x11vncrc`, and the edge proxy answers no folder listing of the NoVNC files. ADR-012, ADR-021 and ADR-022
   D10 record it.
+- Every Chromium runs with its sandbox, so a page that takes over its renderer process cannot read `/run/secrets/`.
+  Before, every Chromium ran with `--no-sandbox`. Both compose files set the seccomp profile `chromium-sandbox.json`, and
+  a plain `docker run` needs it through `--security-opt`. The new `BROWSER_SANDBOX_ENABLED` (default `true`) stops the
+  service at startup when Chromium cannot start its sandbox, and `false` turns the sandbox off with one warning. The main
+  browser process still runs outside the sandbox as the service user. ADR-022 D16 records it.
 
 ## [0.0.15] - <release date>
 

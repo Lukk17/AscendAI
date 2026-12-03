@@ -231,6 +231,7 @@ services:
       - SEARXNG_X_FORWARDED_FOR=0.0.0.0
       - BLOCKLIST_URL=https://secure.fanboy.co.nz/fanboy-annoyance.txt
       - VALIDATION_MIN_WORDS=10
+      - BROWSER_SANDBOX_ENABLED=${BROWSER_SANDBOX_ENABLED:-true}
       - CAMOUFOX_ENABLED=${CAMOUFOX_ENABLED:-true}
       - TIER_MEMORY_TTL_SECONDS=${TIER_MEMORY_TTL_SECONDS:-86400}
       - SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE=${SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE:-8}
@@ -357,6 +358,8 @@ services:
         target: crawl_proxy_url
     tmpfs:
       - /run/vnc:uid=10001,gid=10001,mode=0700
+    security_opt:
+      - seccomp=./infra/web-hunter-seccomp/chromium-sandbox.json
     shm_size: "2gb"
     depends_on:
       searxng:

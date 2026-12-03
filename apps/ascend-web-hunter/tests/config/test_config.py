@@ -24,6 +24,19 @@ def test_settings_defaults() -> None:
     assert settings.SEARXNG_BASE_URL == "http://localhost:9020"
 
 
+def test_the_browser_sandbox_is_on_unless_the_setting_turns_it_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.delenv("BROWSER_SANDBOX_ENABLED", raising=False)
+    default = Settings(_env_file=None)  # type: ignore[call-arg]
+    monkeypatch.setenv("BROWSER_SANDBOX_ENABLED", "false")
+
+    # when
+    turned_off = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert (default.BROWSER_SANDBOX_ENABLED, turned_off.BROWSER_SANDBOX_ENABLED) == (True, False)
+
+
 def test_redis_url_default_uses_ipv4_loopback_not_localhost(monkeypatch: Any) -> None:
     # given
     monkeypatch.delenv("REDIS_URL", raising=False)

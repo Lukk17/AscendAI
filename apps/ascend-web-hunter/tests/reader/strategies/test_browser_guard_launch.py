@@ -34,7 +34,7 @@ async def test_patchright_launches_chromium_with_the_guard_arguments() -> None:
             pass
 
     # then
-    assert driver.chromium.launch.await_args.kwargs["args"] == ["--no-sandbox", *chromium_guard_args()]
+    assert driver.chromium.launch.await_args.kwargs["args"] == list(chromium_guard_args())
 
 
 @pytest.mark.asyncio

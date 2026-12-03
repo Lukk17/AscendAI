@@ -111,6 +111,11 @@ class _ServiceLifespan:
             raise RuntimeError("Blocklist was not loaded before startup")
         rule_count = blocklist_loader.state.rule_count
         logger.info("Blocklist ready: %s rules from %s", rule_count, blocklist_loader.blocklist_path)
+        if not settings.BROWSER_SANDBOX_ENABLED:
+            logger.warning(
+                "BROWSER_SANDBOX_ENABLED is false: Chromium runs without its sandbox, so a page that "
+                "exploits a browser bug can read every file of the service user, the secret files included"
+            )
         await browser_tunnel.start()
         await self._downloads.start()
         await browser_pool.start()

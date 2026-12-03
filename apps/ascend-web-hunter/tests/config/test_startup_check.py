@@ -1,15 +1,17 @@
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
 from importlib import import_module
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from pydantic import ValidationError
 
 from src.config.config import Settings, settings
 from src.config.startup_check import main
+from src.runtime.browser_sandbox import BrowserSandboxError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _REFUSED = "[ascend-web-hunter] The settings are refused, nothing is started:"
@@ -49,6 +51,12 @@ def _both_screens_set(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "AUTOMATIC_BROWSER_DISPLAY", ":98")
 
 
+@pytest.fixture(autouse=True)
+def sandbox_check() -> Iterator[MagicMock]:
+    with patch("src.config.startup_check.require_browser_sandbox") as check:
+        yield check
+
+
 @pytest.mark.usefixtures("_both_screens_set")
 def test_accepted_settings_pass_the_check_after_building_the_settings_module() -> None:
     # when
@@ -58,6 +66,36 @@ def test_accepted_settings_pass_the_check_after_building_the_settings_module() -
     # then
     assert exit_code == 0
     importer.assert_called_once_with("src.config.config")
+
+
+@pytest.mark.usefixtures("_both_screens_set")
+def test_a_container_whose_chromium_cannot_start_its_sandbox_fails_the_check(
+    sandbox_check: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # given
+    sandbox_check.side_effect = BrowserSandboxError("BROWSER_SANDBOX_ENABLED is true")
+
+    # when
+    exit_code = main()
+
+    # then
+    assert exit_code == 1
+    assert capsys.readouterr().err == f"{_REFUSED} BROWSER_SANDBOX_ENABLED is true\n"
+
+
+@pytest.mark.usefixtures("_both_screens_set")
+def test_the_check_starts_no_chromium_while_the_sandbox_is_off(
+    sandbox_check: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    monkeypatch.setattr(settings, "BROWSER_SANDBOX_ENABLED", False)
+
+    # when
+    exit_code = main()
+
+    # then
+    assert exit_code == 0
+    sandbox_check.assert_not_called()
 
 
 def test_both_screens_empty_fail_the_check_and_name_both_settings(
@@ -125,7 +163,7 @@ def test_an_unexpected_failure_fails_the_check_with_its_type_name_only(
 
 def test_the_module_run_as_a_program_exits_zero_on_accepted_settings(tmp_path: Path) -> None:
     # when
-    answer = _run_the_check(tmp_path, **_BOTH_SCREENS)
+    answer = _run_the_check(tmp_path, **_BOTH_SCREENS, BROWSER_SANDBOX_ENABLED="false")
 
     # then
     assert answer.returncode == 0, answer.stderr

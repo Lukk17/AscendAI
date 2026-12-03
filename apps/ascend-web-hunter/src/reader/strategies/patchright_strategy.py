@@ -91,7 +91,8 @@ class PatchrightStrategy(BaseStrategy):
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=settings.PLAYWRIGHT_HEADLESS,
-                args=["--no-sandbox", *chromium_guard_args()],
+                chromium_sandbox=settings.BROWSER_SANDBOX_ENABLED,
+                args=list(chromium_guard_args()),
                 env=browser_environment(os.environ),
             )
             try:

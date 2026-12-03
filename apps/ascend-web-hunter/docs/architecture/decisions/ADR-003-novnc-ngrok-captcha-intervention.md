@@ -112,7 +112,8 @@ so the next reviewer sees them without re-running the analysis.
 - **Chromium is launched with `--no-sandbox` and `--remote-debugging-port=9222`.** The CDP port is bound to all
   interfaces inside the container, meaning any sibling container on the same Docker network could drive
   Chromium. The operator runs the stack on a single host with no untrusted sibling containers and accepts the
-  exposure.
+  exposure. Since 2026-12-03 every Chromium runs with its sandbox, see the thirty-sixth amendment of
+  [ADR-022](ADR-022-save-indexeddb-login-state.md).
 - **The Ngrok tunnel itself has no OAuth or IP allowlist.** Tunnel URLs are randomised per restart but are
   guessable; the same trade-off as the `vnc_url` token applies.
 

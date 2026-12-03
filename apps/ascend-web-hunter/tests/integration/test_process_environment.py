@@ -1,13 +1,14 @@
 """No process of the running container that serves a request or drives a browser holds a secret of the service
-in its environment, because compose hands every secret to the container as a file.
+in its environment, because compose hands every secret to the container as a file, and no process that runs a
+page reaches those files, because the browser sandbox gives it an empty root folder.
 
-The test reads `/proc/<id>/environ` of the uvicorn process supervisord started and of every Playwright,
-Patchright and Camoufox driver and browser process while the automatic tiers and an intervention window run.
-Chromium writes its process titles over its command line and the memory `/proc/<id>/environ` shows, so for a
-Chromium process the read shows what is left there, and
-`tests/integration/test_novnc_window_address_block.py` proves the renderer environment itself. The test runs
+The environment test reads `/proc/<id>/environ` of the uvicorn process supervisord started and of every
+Playwright, Patchright and Camoufox driver and browser process while the automatic tiers and an intervention
+window run. Chromium writes its process titles over its command line and the memory `/proc/<id>/environ`
+shows, so for a Chromium process the read shows what is left there, and
+`tests/integration/test_novnc_window_address_block.py` proves the renderer environment itself. The tests run
 only inside the image, where supervisord starts the service with the configured environment of the container,
-and task 6.2 of `openspec/changes/save-indexeddb-login-state/tasks.md` runs it there.
+and task 6.2 of `openspec/changes/save-indexeddb-login-state/tasks.md` runs them there.
 
 Not part of the unit gate: excluded through `--ignore=tests/integration` in
 `pyproject.toml`, run alone as `python -m pytest tests/integration -q --no-cov`.
@@ -51,6 +52,10 @@ _CHROMIUM_PROGRAMS: Final[frozenset[str]] = frozenset(
 _FIREFOX_PROGRAMS: Final[frozenset[str]] = frozenset({"camoufox-bin"})
 _PATCHRIGHT_FOLDER: Final[str] = "/patchright/"
 _PLAYWRIGHT_FOLDER: Final[str] = "/playwright/"
+_CHROMIUM_PAGE_ARGUMENT: Final[str] = "--type=renderer"
+_FIREFOX_PAGE_ARGUMENT: Final[str] = "-isForBrowser"
+_SECRETS_FOLDER: Final[str] = "run/secrets"
+_OPEN_PAGE: Final[str] = "data:text/html,<p>sandbox works</p>"
 _KINDS: Final[tuple[str, ...]] = (
     "uvicorn",
     "playwright driver",
@@ -114,8 +119,36 @@ def _environment_names(pid: int) -> frozenset[str] | None:
     )
 
 
+def _runs_a_page(process: _Process) -> bool:
+    command = " ".join(process.arguments)
+
+    return (_kind(process) == "chromium browser" and _CHROMIUM_PAGE_ARGUMENT in command) or (
+        _kind(process) == "camoufox browser" and _FIREFOX_PAGE_ARGUMENT in command
+    )
+
+
+def _reaches_the_secret_files(process: Path) -> bool:
+    try:
+        (process / "root" / _SECRETS_FOLDER).stat()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+    return True
+
+
+def _is_sandboxed(pid: int) -> bool | None:
+    """Whether process *pid* has its own user namespace and no secret file, None when it already ended."""
+    process = Path(f"/proc/{pid}")
+    try:
+        own_namespace = (process / "ns/user").readlink() != Path("/proc/self/ns/user").readlink()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+
+    return own_namespace and not _reaches_the_secret_files(process)
+
+
 @asynccontextmanager
-async def _every_browser_running() -> AsyncIterator[None]:
+async def _every_browser_running() -> AsyncIterator[tuple[Any, ...]]:
     window = rect_for_slot(
         0,
         settings.NOVNC_DISPLAY_SIZE,
@@ -123,15 +156,15 @@ async def _every_browser_running() -> AsyncIterator[None]:
         settings.NOVNC_WINDOW_CASCADE_OFFSET_PX,
     )
     camoufox: Any = AsyncCamoufox
-    await browser_pool.get_browser()
+    shared_browser = await browser_pool.get_browser()
     async with (
-        PatchrightStrategy(lambda: "ua", url_validator)._launched_browser(),
-        camoufox(**_launch_kwargs()),
+        PatchrightStrategy(lambda: "ua", url_validator)._launched_browser() as patchright_browser,
+        camoufox(**_launch_kwargs()) as camoufox_browser,
         patchright() as window_driver,
     ):
         window_browser = await _launch_window_browser(window_driver.chromium, window)
         try:
-            yield
+            yield shared_browser, patchright_browser, camoufox_browser, window_browser
         finally:
             await window_browser.close()
 
@@ -155,3 +188,25 @@ async def test_no_service_driver_or_browser_process_holds_a_secret_of_the_servic
     assert all(held[kind] for kind in _KINDS), {kind: len(found) for kind, found in held.items()}
     leaks = {kind: [found for found in processes if found[1]] for kind, processes in held.items()}
     assert not any(leaks.values()), leaks
+
+
+async def test_no_process_that_runs_a_page_reaches_the_secret_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    monkeypatch.setenv("DISPLAY", settings.AUTOMATIC_BROWSER_DISPLAY)
+    assert _reaches_the_secret_files(Path("/proc/self"))
+    sandboxed: dict[str, list[tuple[int, bool]]] = {"chromium browser": [], "camoufox browser": []}
+
+    # when
+    async with _every_browser_running() as browsers:
+        for browser in browsers:
+            page = await browser.new_page()
+            await page.goto(_OPEN_PAGE)
+            assert await page.inner_text("p") == "sandbox works"
+        for process in filter(_runs_a_page, _processes()):
+            kind, answer = _kind(process), _is_sandboxed(process.pid)
+            if kind is not None and answer is not None:
+                sandboxed[kind].append((process.pid, answer))
+
+    # then
+    assert all(sandboxed.values()), sandboxed
+    assert all(answer for processes in sandboxed.values() for _, answer in processes), sandboxed

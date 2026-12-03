@@ -205,6 +205,13 @@ class Settings(ServiceSettings):
             "set True in environments without an X server."
         ),
     )
+    BROWSER_SANDBOX_ENABLED: bool = Field(
+        default=True,
+        description=(
+            "Run every Chromium with its sandbox on. Set False only on a host that does not allow "
+            "unprivileged user namespaces."
+        ),
+    )
 
     MAX_REQUESTS_PER_CRAWL: int = Field(default=5, description="Max requests for adaptive crawler")
     DYNAMIC_CONTENT_WAIT: int = Field(

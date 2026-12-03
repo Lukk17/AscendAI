@@ -516,3 +516,24 @@ async def test_a_failed_flow_shutdown_warning_names_the_failure_type_and_never_i
     # then
     assert "shutdown: failed to stop NoVNC flows: ConnectionError" in caplog.messages
     assert "hunter2" not in caplog.text
+
+
+@pytest.mark.parametrize(("enabled", "warnings"), [(True, 0), (False, 1)], ids=["sandbox-on", "sandbox-off"])
+async def test_the_start_warns_once_while_the_browser_sandbox_is_off(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, enabled: bool, warnings: int
+) -> None:
+    # given
+    from src import main as main_module
+    from src.config.config import settings
+
+    monkeypatch.setattr(settings, "BROWSER_SANDBOX_ENABLED", enabled)
+    lifespan = main_module.service_lifespan()
+
+    # when
+    with caplog.at_level(logging.WARNING, logger="uvicorn"):
+        await lifespan.__aenter__()
+        await lifespan.__aexit__(None, None, None)
+
+    # then
+    written = [record for record in caplog.records if "BROWSER_SANDBOX_ENABLED" in record.getMessage()]
+    assert [record.levelno for record in written] == [logging.WARNING] * warnings

@@ -969,8 +969,8 @@ async def _launch_window_browser(chromium: Any, window: WindowRect) -> Any:
     """Launch the Chromium of one intervention window at *window*, on NOVNC_DISPLAY when it is set."""
     return await chromium.launch(
         headless=False,
+        chromium_sandbox=settings.BROWSER_SANDBOX_ENABLED,
         args=[
-            "--no-sandbox",
             "--disable-dev-shm-usage",
             "--disable-gpu",
             "--remote-debugging-port=0",

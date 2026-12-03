@@ -77,6 +77,11 @@ Run the service (identical in both shells):
 python src/main.py
 ```
 
+Chromium runs with its sandbox (`BROWSER_SANDBOX_ENABLED`, default `true`), which macOS and Windows support without any
+setup. Linux must let unprivileged users create user namespaces, which Ubuntu 23.10 and newer restrict. When the sandbox
+cannot work, the service refuses to start, see
+[troubleshooting.md](troubleshooting.md#the-service-stops-at-start-because-of-the-browser-sandbox).
+
 Run the unit tests with the 100% branch-coverage gate (identical in both shells, the default run leaves out
 `tests/integration`):
 
@@ -129,8 +134,13 @@ docker compose stop ascend-web-hunter ascend-web-hunter-edge
 ```
 
 ```bash
-docker run -d --name ascend-web-hunter --network ascend-ai_default --add-host=host.docker.internal:host-gateway -p 7021:7021 -e SEARXNG_BASE_URL="http://searxng:8080" -e REDIS_URL="redis://host.docker.internal:6379/0" ascend-web-hunter:latest
+docker run -d --name ascend-web-hunter --network ascend-ai_default --security-opt seccomp=infra/web-hunter-seccomp/chromium-sandbox.json --add-host=host.docker.internal:host-gateway -p 7021:7021 -e SEARXNG_BASE_URL="http://searxng:8080" -e REDIS_URL="redis://host.docker.internal:6379/0" ascend-web-hunter:latest
 ```
+
+Run it from the repository root as well, because `--security-opt` names the seccomp profile by its path from there. The
+Chromium sandbox needs that profile, and without it the service refuses to start with a message that names
+`BROWSER_SANDBOX_ENABLED`. The IDE run configuration passes no profile and sets `BROWSER_SANDBOX_ENABLED` to `false`, so
+its browsers run without the sandbox. Open no untrusted page with it.
 
 That command puts `REDIS_URL` into the configured environment of the container, which every process of the
 container can read. A URL with a password, the object store keys, the extraction key and a proxy URL with a user
@@ -143,13 +153,13 @@ readable by user 10001, and replace `-e REDIS_URL=...` with a mount.
 Bash:
 
 ```bash
-docker run -d --name ascend-web-hunter --network ascend-ai_default --add-host=host.docker.internal:host-gateway -p 7021:7021 -e SEARXNG_BASE_URL="http://searxng:8080" -v "$PWD/redis-url:/run/secrets/redis_url:ro" -e REDIS_URL_FILE=/run/secrets/redis_url ascend-web-hunter:latest
+docker run -d --name ascend-web-hunter --network ascend-ai_default --security-opt seccomp=infra/web-hunter-seccomp/chromium-sandbox.json --add-host=host.docker.internal:host-gateway -p 7021:7021 -e SEARXNG_BASE_URL="http://searxng:8080" -v "$PWD/redis-url:/run/secrets/redis_url:ro" -e REDIS_URL_FILE=/run/secrets/redis_url ascend-web-hunter:latest
 ```
 
 PowerShell:
 
 ```powershell
-docker run -d --name ascend-web-hunter --network ascend-ai_default --add-host=host.docker.internal:host-gateway -p 7021:7021 -e SEARXNG_BASE_URL="http://searxng:8080" -v "${PWD}/redis-url:/run/secrets/redis_url:ro" -e REDIS_URL_FILE=/run/secrets/redis_url ascend-web-hunter:latest
+docker run -d --name ascend-web-hunter --network ascend-ai_default --security-opt seccomp=infra/web-hunter-seccomp/chromium-sandbox.json --add-host=host.docker.internal:host-gateway -p 7021:7021 -e SEARXNG_BASE_URL="http://searxng:8080" -v "${PWD}/redis-url:/run/secrets/redis_url:ro" -e REDIS_URL_FILE=/run/secrets/redis_url ascend-web-hunter:latest
 ```
 
 Publishing is done by the [Release workflow](../../../.github/workflows/README.md) rather than by hand. It builds

@@ -160,8 +160,9 @@ Three things differ from the development stack in a way worth knowing before dep
   Prometheus metrics on `/metrics` are unaffected and still exposed.
 - SearXNG and Redis publish no ports. They are reachable only from inside the stack.
 
-The bundle carries its own copy of [infra/searxng/settings.yml](../infra/searxng/settings.yml), kept byte-identical so a `diff` is
-the entire sync check. Changing one means changing the other in the same commit.
+The bundle carries its own copies of [infra/searxng/settings.yml](../infra/searxng/settings.yml) and of the seccomp profile
+[infra/web-hunter-seccomp/chromium-sandbox.json](../infra/web-hunter-seccomp/chromium-sandbox.json), kept byte-identical so a
+`diff` is the entire sync check. Changing one means changing the other in the same commit.
 
 ---
 

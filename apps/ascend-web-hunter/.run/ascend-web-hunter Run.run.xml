@@ -27,6 +27,10 @@
               <option name="value" value="http://searxng:8080" />
             </DockerEnvVarImpl>
             <DockerEnvVarImpl>
+              <option name="name" value="BROWSER_SANDBOX_ENABLED" />
+              <option name="value" value="false" />
+            </DockerEnvVarImpl>
+            <DockerEnvVarImpl>
               <option name="name" value="REDIS_URL" />
               <option name="value" value="redis://host.docker.internal:6379/0" />
             </DockerEnvVarImpl>

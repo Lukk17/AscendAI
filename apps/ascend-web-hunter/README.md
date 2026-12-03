@@ -197,6 +197,7 @@ and `.env`. The most-used variables:
 | :------------------- | :--------------------------------- | :--------------------------------------------------- |
 | `API_PORT`           | `7021`                             | Service port                                         |
 | `SEARXNG_BASE_URL`   | `http://localhost:9020`            | SearXNG meta-search instance                         |
+| `BROWSER_SANDBOX_ENABLED` | `true`                        | Run every Chromium with its sandbox                    |
 | `CAMOUFOX_ENABLED` | `true`                               | Route reads through the 4b-camoufox tier               |
 | `TIER_MEMORY_TTL_SECONDS` | `86400`                       | TTL in seconds for the per-domain tier memory          |
 | `NETWORKIDLE_POLL_MS` | `1000`                          | Page-quiet poll interval in milliseconds for browser tiers |

@@ -146,6 +146,8 @@ routed document and of a download uses the proxy of its path, `AWS_CONTAINER_AUT
 variables, and a settings or storage error carries no cause and no context. Xvfb keeps `-ac`, a decided non-change.
 ADR-012 records the extension address block, the x11vnc flag and the folder listings the edge proxy refuses from the
 same review.
+Amended a thirty-sixth time on 2026-12-03: the new D16 runs every Chromium with its sandbox, under a seccomp profile both
+compose files set, so a process that runs a page cannot open the secret files under `/run/secrets/`.
 
 ## Context
 
@@ -1060,6 +1062,43 @@ both threw on `new URL`, and `HttpUrl` and `AnyUrl` refused it, measured on 2026
 in both. Session establish keeps the full check. Task 4.8 of the archived change `add-ascend-python-common` had moved
 all seven checks of that time to the library guard, and its tests for status and clear now assert that no check runs.
 
+### D16, every Chromium runs with its sandbox
+
+Playwright, Patchright and Crawlee start Chromium with `--no-sandbox` unless the launch asks for the sandbox, so until
+2026-12-03 a page that took over its renderer process through a Chromium bug could read `/run/secrets/`. Every Chromium
+launch now passes `chromium_sandbox` with the value of `BROWSER_SANDBOX_ENABLED`, default `true`. The browser download
+step uses the same launches. Camoufox is a Firefox and has its own sandbox, which it used before as well.
+
+The sandbox makes user namespaces, which the default seccomp profile of Docker refuses to a container without
+`SYS_ADMIN`. Both compose files therefore set the profile `chromium-sandbox.json`, kept in `infra/web-hunter-seccomp/`
+with a byte-identical copy in `deploy-standalone/seccomp/`. It is the default profile of Docker Engine 29.10.1, the file
+`vendor/github.com/moby/profiles/seccomp/default.json` of the moby repository at the tag `docker-v29.10.1`, with one rule
+added that allows `clone` and `unshare` and nothing else. `SYS_ADMIN` is not used.
+
+`docker-entrypoint.sh` already runs `python -m src.config.startup_check`. While the setting is `true` that check starts
+one sandboxed Chromium and closes it, and refuses to start the container with one message that names the setting when
+Chromium cannot start its sandbox. A native run has no entrypoint, so the shared browser pool raises the same message
+when the service starts. With `false` the service starts without the sandbox and logs one warning.
+
+Measured on 2026-12-03 with Docker Engine 29.10.1, in throwaway containers of the image built on 2026-11-23 with the new
+code and configuration mounted and a dummy value in `/run/secrets/redis_url`:
+
+- Chromium starts its sandbox under the profile. It fails under the default profile, with only `clone` or only `unshare`
+  added, and as root.
+- The open of `/run/secrets/redis_url` was made inside each browser process, by a debugger that made the process call
+  `open` itself. With the sandbox off every Chromium renderer of the pool, of Patchright and of a NoVNC window opened the
+  file. With the sandbox on every one of them got `EPERM`, and so did the storage service process. Each renderer then has
+  its own user namespace, an empty root folder and a second seccomp filter.
+- Every page process of Camoufox got `EACCES`, with the profile and without it. Camoufox starts and reads pages under the
+  profile with the launch options of the service.
+
+What stays open: the main process of each browser runs outside the sandbox as the user `webhunter`, like the service
+itself, and can read every secret file. So can the network service process, the first zygote, the crash handler, and the
+GPU process while it draws in software, because Chromium then starts no GPU sandbox. A page that breaks out of its
+renderer into one of these processes reads the secrets. `--gpu-sandbox-start-early` puts the GPU process into its sandbox
+but turns WebGL off, which a site can see, so it is not used. Closing the rest needs a browser that runs as another user
+than the service. No host with AppArmor was measured.
+
 ## Consequences
 
 - A login kept in IndexedDB, Firebase Authentication among them, survives into later reads, and the session status
@@ -1199,6 +1238,12 @@ all seven checks of that time to the library guard, and its tests for status and
 - Every NoVNC window of a container draws on one display and x11vnc runs with `-shared`, so a person helping in one
   window sees every other window open at that moment, and the sites and profiles they show. This is fine while one
   operator owns every profile, and it needs a display per window once profiles belong to different people.
+- A container without the seccomp profile `chromium-sandbox.json`, or a host that lets no unprivileged user create a user
+  namespace, stops the service at start while `BROWSER_SANDBOX_ENABLED` is `true`.
+- The profile is a copy of one Docker version's default, so a system call a later Docker default allows stays refused until
+  the copy is renewed. The profile allows `clone` and `unshare` to every process of the container, which gives the kernel's
+  user namespace code to a process that is already taken over.
+- The start of a container takes about half a second longer, for the Chromium the startup check starts.
 
 ## Alternatives considered
 

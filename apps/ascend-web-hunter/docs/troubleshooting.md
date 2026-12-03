@@ -137,6 +137,23 @@ default into it. A native run without Docker reads the plain variables and needs
 
 ---
 
+### The service stops at start because of the browser sandbox
+
+The log holds one line that starts with `BROWSER_SANDBOX_ENABLED is true, but Chromium cannot start its sandbox`. The
+causes, in the order to check them:
+
+- The container runs without the seccomp profile. Both compose files set it with `security_opt`. A plain `docker run`
+  needs `--security-opt seccomp=infra/web-hunter-seccomp/chromium-sandbox.json` from the repository root.
+- The host does not let unprivileged users create user namespaces. Ubuntu 23.10 and newer restrict them with the kernel
+  setting `kernel.apparmor_restrict_unprivileged_userns`, other systems with `user.max_user_namespaces` at `0` or
+  `kernel.unprivileged_userns_clone` at `0`.
+- The service runs as root, which Chromium refuses.
+
+Setting `BROWSER_SANDBOX_ENABLED` to `false` starts the service without the sandbox and logs one warning. A page that
+takes over its browser process can then read every secret file of the container.
+
+---
+
 ### CAPTCHA flow never completes
 
 The NoVNC monitor task captures cookies for `NOVNC_TIMEOUT_SECONDS` (default 600 seconds). If the user takes

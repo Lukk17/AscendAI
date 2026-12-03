@@ -1,4 +1,4 @@
-"""Refuse a container start whose settings the service refuses, before supervisord passes them on."""
+"""Refuse a container start the service could not work with, before supervisord starts anything."""
 
 import sys
 from importlib import import_module
@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Final
 from pydantic import ValidationError
 
 from src.config.display import check_display_pair
+from src.runtime.browser_sandbox import BrowserSandboxError, require_browser_sandbox
 
 if TYPE_CHECKING:
     from src.config.config import Settings
@@ -16,7 +17,7 @@ _REFUSED_EXIT_CODE: Final[int] = 1
 
 
 def main() -> int:
-    """Build the settings the service builds at startup and require both screens. Returns the exit code."""
+    """Build the settings the service builds, require both screens and the sandbox. Returns the exit code."""
     try:
         loaded: Settings = import_module(_SETTINGS_MODULE).settings
         check_display_pair(loaded.NOVNC_DISPLAY, loaded.AUTOMATIC_BROWSER_DISPLAY, allow_unset=False)
@@ -26,6 +27,12 @@ def main() -> int:
         return _refuse(str(exc))
     except Exception as exc:
         return _refuse(type(exc).__name__)
+
+    try:
+        if loaded.BROWSER_SANDBOX_ENABLED:
+            require_browser_sandbox()
+    except BrowserSandboxError as exc:
+        return _refuse(str(exc))
 
     return 0
 

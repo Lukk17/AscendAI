@@ -124,7 +124,8 @@ Every viewer then shares one mouse and one keyboard: what one person types or cl
 cannot stop.
 
 `docker-entrypoint.sh` checks the settings with `python -m src.config.startup_check` before supervisord starts, so a
-pair that names one screen twice, or two empty names, never reaches Xvfb. The fluxbox of the automatic screen keeps
+pair that names one screen twice, or two empty names, never reaches Xvfb. While `BROWSER_SANDBOX_ENABLED` is `true` it
+also starts one Chromium with its sandbox and stops the container when that fails. The fluxbox of the automatic screen keeps
 its settings under `/home/webhunter/.automatic-screen`, apart from the other one. The memory cost of the second Xvfb and fluxbox is not measured
 yet. See the 2026-11-18 amendment of
 [ADR-013](../decisions/ADR-013-concurrent-human-intervention-windows.md).
