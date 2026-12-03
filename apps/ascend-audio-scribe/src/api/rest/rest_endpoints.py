@@ -10,16 +10,18 @@ problem-document responses. SSE streams use the typed events in
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import shutil
 import tempfile
 import time
+from email.utils import formatdate
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from src.adapters.download_file_manager import (
     cleanup_expired,
@@ -125,9 +127,25 @@ def _file_response(file_path: str, filename: str) -> FileResponse:
     )
 
 
+def _transcript_response(transcript_text: str, filename: str) -> Response:
+    """Answer with the transcript as a file download, without writing it to disk."""
+
+    body = transcript_text.encode("utf-8")
+    return Response(
+        content=body,
+        media_type=MARKDOWN_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Accept-Ranges": "bytes",
+            "Last-Modified": formatdate(usegmt=True),
+            "ETag": f'"{hashlib.md5(body, usedforsecurity=False).hexdigest()}"',
+        },
+    )
+
+
 def _coerce_response_text(response_text: Any) -> str:
     """Backend functions return either `str` (text mode) or `list[dict]`
-    (with-timestamps mode). For the file-response path we always store a
+    (with-timestamps mode). For the transcript file we always need a
     string - JSON-serialise the list when needed."""
 
     if isinstance(response_text, str):
@@ -205,7 +223,7 @@ async def transcribe_local_endpoint(
     language: LanguageForm = None,
     with_timestamps: WithTimestampsForm = False,
     stream: StreamForm = False,
-) -> FileResponse | StreamingResponse:
+) -> Response:
     _ = request
     lang = _resolve_language(language)
 
@@ -228,9 +246,9 @@ async def transcribe_local_endpoint(
             )
         ]
         transcript_text = _build_transcript_text(all_segments, with_timestamps)
-        _, file_path = store_transcript(transcript_text, TRANSCRIPT_LOCAL_FILENAME)
+        response = _transcript_response(transcript_text, TRANSCRIPT_LOCAL_FILENAME)
         record_transcription(PROVIDER_LOCAL, "ok", time.monotonic() - started, audio_duration_s)
-        return _file_response(file_path, TRANSCRIPT_LOCAL_FILENAME)
+        return response
     except Exception:
         record_transcription(PROVIDER_LOCAL, "error", time.monotonic() - started, audio_duration_s)
         raise
@@ -287,7 +305,7 @@ async def transcribe_openai_endpoint(
     model: ModelForm = "whisper-1",
     language: LanguageForm = None,
     stream: StreamForm = False,
-) -> FileResponse | StreamingResponse:
+) -> Response:
     _ = request
     if not settings.OPENAI_API_KEY:
         raise ValueError("OPENAI_API_KEY is not configured on the server.")
@@ -312,9 +330,9 @@ async def transcribe_openai_endpoint(
             language=lang,
         )
         transcript_text = _coerce_response_text(response_text)
-        _, file_path = store_transcript(transcript_text, TRANSCRIPT_OPENAI_FILENAME)
+        response = _transcript_response(transcript_text, TRANSCRIPT_OPENAI_FILENAME)
         record_transcription(PROVIDER_OPENAI, "ok", time.monotonic() - started, audio_duration_s)
-        return _file_response(file_path, TRANSCRIPT_OPENAI_FILENAME)
+        return response
     except Exception:
         record_transcription(PROVIDER_OPENAI, "error", time.monotonic() - started, audio_duration_s)
         raise
@@ -382,7 +400,7 @@ async def transcribe_hf_endpoint(
     model: ModelForm = "openai/whisper-large-v3",
     hf_provider: HfProviderForm = "hf-inference",
     stream: StreamForm = False,
-) -> FileResponse | StreamingResponse:
+) -> Response:
     _ = request
     if not settings.HF_TOKEN:
         raise ValueError("HF_TOKEN is not configured on the server.")
@@ -406,9 +424,9 @@ async def transcribe_hf_endpoint(
             provider=hf_provider,
         )
         transcript_text = _coerce_response_text(response_text)
-        _, file_path = store_transcript(transcript_text, TRANSCRIPT_HF_FILENAME)
+        response = _transcript_response(transcript_text, TRANSCRIPT_HF_FILENAME)
         record_transcription(PROVIDER_HF, "ok", time.monotonic() - started, audio_duration_s)
-        return _file_response(file_path, TRANSCRIPT_HF_FILENAME)
+        return response
     except Exception:
         record_transcription(PROVIDER_HF, "error", time.monotonic() - started, audio_duration_s)
         raise
@@ -471,7 +489,7 @@ async def transcribe_audacity_endpoint(
     language: LanguageForm = None,
     hf_provider: HfProviderForm = "hf-inference",
     stream: StreamForm = False,
-) -> FileResponse | StreamingResponse:
+) -> Response:
     _ = request
     if not file.filename or not file.filename.lower().endswith(".zip"):
         raise ValueError("File must be a .zip containing an Audacity project.")
@@ -497,9 +515,9 @@ async def transcribe_audacity_endpoint(
         transcription_text = await transcribe_and_merge_tracks(
             tracks=tracks, provider=provider, model=model, language=lang, hf_provider=hf_provider
         )
-        _, file_path = store_transcript(transcription_text, TRANSCRIPT_AUDACITY_FILENAME)
+        response = _transcript_response(transcription_text, TRANSCRIPT_AUDACITY_FILENAME)
         record_transcription(provider, "ok", time.monotonic() - started, audio_duration_s)
-        return _file_response(file_path, TRANSCRIPT_AUDACITY_FILENAME)
+        return response
     except Exception:
         record_transcription(provider, "error", time.monotonic() - started, audio_duration_s)
         raise

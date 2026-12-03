@@ -69,7 +69,7 @@ flowchart LR
     Runner -->|bru run| Req[(Bruno request<br/>docs/api/request/AscendAI/transcribe/testing/...)]
     Req -->|HTTP POST multipart or /mcp| Scribe[ascend-audio-scribe :7017]
     Scribe -->|HTTPS POST| Provider[(OpenAI / Hugging Face API)]
-    Scribe -->|.md FileResponse or JSON-RPC result| Verify{Behaviour assertions}
+    Scribe -->|.md file or JSON-RPC result| Verify{Behaviour assertions}
     Verify -->|HTTP status<br/>canary phrase substring<br/>JSON-RPC result shape| Result[✅ / ❌]
     Result --> Record
 ```
@@ -104,7 +104,7 @@ constraints:
 | Constraint | Tests | Why |
 | :--- | :--- | :--- |
 | **External API quota** | 2, 3, 5 | Each call consumes paid OpenAI or Hugging Face quota. Run sequentially if the project is on a low rate-limit tier; otherwise parallel is fine. |
-| **No cross-test interference** | 1-5 | Each test owns its own `.md` file in `/tmp` (random UUID). Two tests cannot collide on the same transcript download URL even running in parallel. |
+| **No cross-test interference** | 1-5 | No test writes a transcript file: `stream=false` and the MCP tools answer with the transcript directly. Two tests cannot collide even running in parallel. |
 | **Read-only platform contract** | 6 | Health, readiness, the problem bodies, the MCP `initialize`, the refused tool call and the two guard refusals are all reads or request-boundary refusals. No transcription, no provider call and no `/tmp` write. Safe in parallel with everything. |
 
 Recommended layout: run test 1 first (offline, fail-fast on validator bugs without burning quota), then tests 2-3 in

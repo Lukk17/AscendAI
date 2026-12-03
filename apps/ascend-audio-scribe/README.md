@@ -354,6 +354,12 @@ PowerShell:
 curl.exe -X POST "http://localhost:7017/api/v1/transcribe/hf" -H "Content-Type: multipart/form-data" -F "file=@$env:USERPROFILE\Desktop\audio.wav" -F "model=openai/whisper-large-v3"
 ```
 
+#### Where the transcript is kept
+
+- `stream=false` (the default). The transcript is the answer itself. The service builds it in memory and never writes it to disk.
+- `stream=true`. The transcript is a temporary file behind the `download_url` of the final event. The link can be used more than once for `DOWNLOAD_FILE_TTL_SECONDS` (default `300`). After that it answers `404`, and a cleanup that runs every `DOWNLOAD_CLEANUP_INTERVAL_SECONDS` (default `75`) deletes the file.
+- MCP tools. The transcript is in the tool result and is never written to disk.
+
 ---
 
 ### MCP Server Mode

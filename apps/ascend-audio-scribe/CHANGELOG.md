@@ -25,6 +25,10 @@ workflow does not read; if the two ever disagree, this file wins for release pur
   library. `compose.yaml` no longer sets `OTEL_RESOURCE_ATTRIBUTES` by hand, so the two cannot drift.
 
 ### Fixed
+- A transcription answered directly (`stream=false`) no longer leaves its transcript on disk until the download cleanup.
+  The answer is built in memory and no file is written, so nothing is left when the client disconnects or sending fails.
+  The status, headers, file name, content type and body are the same. A `Range` header on these `POST` routes is now
+  ignored, as RFC 9110 requires. Streamed transcriptions (`stream=true`) keep their download file until it expires.
 - Successful answers of rate limited routes no longer carry a `Retry-After` header, through
   `ascend-python-common==2.1.0`. A `Retry-After` a refusal sets on purpose is kept exactly as set. The
   `rate_limited` refusal answers the real seconds until the window resets as `Retry-After`, no longer a fixed

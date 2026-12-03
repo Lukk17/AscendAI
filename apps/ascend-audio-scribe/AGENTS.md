@@ -73,7 +73,7 @@ docker build -t ascend-audio-scribe:latest .
 **Entry point**: `src/main.py` builds the FastAPI app with `create_service_app` from `ascend-python-common`, passing a `ServiceDefinition` with the service name, settings, MCP server, REST router, error registry, the `ffmpeg` and `tempdir` readiness probes, the transcript-cleanup lifespan, `ForceJSONUTF8Middleware`, per-tool transcribe rate limits, and the banner content. REST routes and the MCP server share the same port (7017).
 
 **Dual API surface**:
-- REST API (`src/api/rest/rest_endpoints.py`): File upload endpoints at `/api/v1/transcribe/{local,openai,hf,audacity}`. Supports SSE streaming (`stream=true`) and direct `.md` FileResponse download (`stream=false`).
+- REST API (`src/api/rest/rest_endpoints.py`): File upload endpoints at `/api/v1/transcribe/{local,openai,hf,audacity}`. Supports SSE streaming (`stream=true`) and a direct `.md` file answer (`stream=false`), which is built in memory and never written to disk.
 - MCP Server (`src/api/mcp/mcp_server.py`): FastMCP tools exposed at `/mcp` (Streamable HTTP), accepting `audio_uri` (file:// or http://)
 
 **Orchestration layer**: `src/scribe.py` is a thin facade that delegates to the three transcription backends. REST and MCP endpoints both call through this layer. Supports optional `progress_callback` for SSE streaming.
@@ -88,7 +88,7 @@ docker build -t ascend-audio-scribe:latest .
 **Adapters** (`src/adapters/`):
 - `file_service.py` - Temp file management for uploads
 - `download_service.py` - Downloads audio from URIs (file://, http/https) for MCP tools
-- `download_file_manager.py` - Manages temporary transcript `.md` files for download with TTL-based cleanup
+- `download_file_manager.py` - Manages the temporary transcript `.md` files of streamed requests (`stream=true`) for download with TTL-based cleanup
 
 **Configuration**: `src/config/config.py` subclasses `ServiceSettings` with `McpFetchSettings` (`Settings` class), reads from env vars and `.env` file. `API_PORT` (default 7017) is the only port setting.
 

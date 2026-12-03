@@ -15,12 +15,15 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
+import tempfile
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
 
+from src.adapters import download_file_manager
 from src.api.exception_handlers import UpstreamProviderError
 from src.config.config import settings
 from src.main import app
@@ -28,6 +31,8 @@ from src.main import app
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Coroutine
     from pathlib import Path
+
+    from starlette.types import Message, Receive, Scope, Send
 
 
 def _multipart(content: bytes = b"audio", filename: str = "clip.wav") -> dict[str, Any]:
@@ -624,6 +629,94 @@ def test_audacity_endpoint_error_path(monkeypatch: pytest.MonkeyPatch, client: T
 
     # then
     assert response.status_code == 500
+
+
+# --- stream=false leaves no transcript behind ------------------------------
+
+DIRECT_TRANSCRIPT = "zażółć"
+
+DIRECT_ROUTES = [
+    pytest.param("local", "clip.wav", id="local"),
+    pytest.param("openai", "clip.wav", id="openai"),
+    pytest.param("hf", "clip.wav", id="hf"),
+    pytest.param("audacity", "project.zip", id="audacity"),
+]
+
+
+@pytest.fixture
+def transcript_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    import src.api.rest.rest_endpoints as rest
+
+    async def merged(*_a: Any, **_k: Any) -> str:
+        return DIRECT_TRANSCRIPT
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(download_file_manager, "_file_registry", {})
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-x")
+    monkeypatch.setattr(settings, "HF_TOKEN", "hf-x")
+    segments = [{"text": DIRECT_TRANSCRIPT, "start": 0.0, "end": 1.0}]
+    monkeypatch.setattr(rest, "local_speech_transcription", _AsyncIterOver(segments))
+    monkeypatch.setattr(rest, "openai_speech_transcription", MagicMock(return_value=DIRECT_TRANSCRIPT))
+    monkeypatch.setattr(rest, "hf_speech_transcription", MagicMock(return_value=DIRECT_TRANSCRIPT))
+    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(return_value={"s1": "x.wav"}))
+    monkeypatch.setattr(rest, "transcribe_and_merge_tracks", merged)
+    return tmp_path
+
+
+@pytest.mark.parametrize(("route", "upload_name"), DIRECT_ROUTES)
+def test_direct_answer_is_a_markdown_attachment(
+    client: TestClient, transcript_dir: Path, route: str, upload_name: str
+) -> None:
+    # when
+    response = client.post(f"/api/v1/transcribe/{route}", files=_multipart(filename=upload_name))
+
+    # then
+    body = DIRECT_TRANSCRIPT.encode()
+    assert response.status_code == 200
+    assert response.content == body
+    assert response.headers["content-type"] == "text/markdown; charset=utf-8"
+    assert response.headers["content-disposition"] == f'attachment; filename="transcript_{route}.md"'
+    assert response.headers["content-length"] == str(len(body))
+    assert response.headers["accept-ranges"] == "bytes"
+    assert response.headers["last-modified"].endswith(" GMT")
+    assert re.fullmatch(r'"[0-9a-f]{32}"', response.headers["etag"])
+
+
+@pytest.mark.parametrize(("route", "upload_name"), DIRECT_ROUTES)
+def test_direct_answer_leaves_no_transcript_behind(
+    client: TestClient, transcript_dir: Path, route: str, upload_name: str
+) -> None:
+    # when
+    response = client.post(f"/api/v1/transcribe/{route}", files=_multipart(filename=upload_name))
+
+    # then
+    assert response.status_code == 200
+    assert list(transcript_dir.iterdir()) == []
+    assert download_file_manager._file_registry == {}
+
+
+@pytest.mark.parametrize(("route", "upload_name"), DIRECT_ROUTES)
+def test_direct_answer_that_fails_while_sending_leaves_no_transcript_behind(
+    transcript_dir: Path, route: str, upload_name: str
+) -> None:
+    # given
+    async def app_with_lost_client(scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_until_body(message: Message) -> None:
+            if message["type"] == "http.response.body":
+                raise OSError("client disconnected")
+            await send(message)
+
+        await app(scope, receive, send_until_body)
+
+    # when
+    with pytest.raises(OSError, match="client disconnected"):
+        TestClient(app_with_lost_client).post(
+            f"/api/v1/transcribe/{route}", files=_multipart(filename=upload_name)
+        )
+
+    # then
+    assert list(transcript_dir.iterdir()) == []
+    assert download_file_manager._file_registry == {}
 
 
 # --- /download/{file_id} -------------------------------------------------
