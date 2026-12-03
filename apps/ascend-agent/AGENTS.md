@@ -94,6 +94,8 @@ See [`e2e/README.md`](e2e/README.md) for the full contract, capability matrix, a
 
 **Configuration**: `src/main/resources/application.yaml` - all provider URLs, model names, Qdrant settings, object-storage credentials, Redis, PostgreSQL.
 
+**Secrets in the container**: `compose.yaml` hands the provider keys over as compose secret files under `/run/secrets/` and never as variables. The `docker` profile imports that folder (`optional:configtree:/run/secrets/` in `application-docker.yaml`). Each file is named exactly like the variable its `${...}` placeholder reads, such as `/run/secrets/OPENAI_API_KEY`. A name with a dot would override the Spring property of that name, so a new secret never has one. A variable of the same name wins over the file.
+
 **Database migrations**: Liquibase changelogs in `src/main/resources/db/changelog/`.
 
 **Architecture docs**: `docs/architecture/` contains full arc42 documentation, ADRs, and C4 diagrams.

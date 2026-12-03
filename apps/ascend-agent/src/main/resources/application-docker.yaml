@@ -26,6 +26,8 @@ app:
         base-url: "http://host.docker.internal:1234"
 
 spring:
+  config:
+    import: "optional:configtree:/run/secrets/"
   datasource:
     # Postgres must be running externally (port 5432)
     url: jdbc:postgresql://host.docker.internal:5432/ascend_ai

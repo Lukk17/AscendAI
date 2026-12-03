@@ -22,7 +22,7 @@ graph TB
     Testability --> T2["Integration tests with Testcontainers (Postgres/Redis/Qdrant/S3-compatible storage)"]
     Testability --> T3["E2E capability tests via Bruno collection, behavior assertions only, no log substrings"]
 
-    Security --> S1["API keys from environment variables"]
+    Security --> S1["API keys from environment variables or secret files"]
     Security --> S2["No hardcoded secrets in config"]
 ```
 

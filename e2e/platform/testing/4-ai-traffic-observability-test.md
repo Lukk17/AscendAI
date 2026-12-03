@@ -35,16 +35,16 @@ docker compose exec grafana wget -qO- "http://tempo:3200/api/search?tags=service
 The fourth command answers with a Tempo search body.
 
 ```bash
-docker compose exec ascend-agent printenv OPENAI_API_KEY
+docker compose exec ascend-agent sh -c '[ -s /run/secrets/OPENAI_API_KEY ] && echo present || echo missing'
 ```
 
-The fifth command prints a key, not `not-set`.
+The fifth command prints `present`.
 
 ```bash
-docker compose exec ascend-agent printenv ASCEND_ANTHROPIC_API_KEY
+docker compose exec ascend-agent sh -c '[ -s /run/secrets/ASCEND_ANTHROPIC_API_KEY ] && echo present || echo missing'
 ```
 
-The sixth command prints a key, not `not-set`.
+The sixth command prints `present`.
 
 ## Reset state
 

@@ -22,6 +22,17 @@ environment.
 The Anthropic key is namespaced `ASCEND_ANTHROPIC_API_KEY` so the agent's credentials don't collide with Claude Code's
 own auth (which claims `ANTHROPIC_API_KEY` on the host).
 
+A run without Docker reads the four API keys from their environment variables. `compose.yaml` hands them to the container
+as compose secret files and never as variables, and the `docker` profile reads every file under `/run/secrets/` through an
+optional Spring Boot configuration tree import:
+
+- Each file is named exactly like its variable, in upper case: `/run/secrets/OPENAI_API_KEY`,
+  `/run/secrets/ASCEND_ANTHROPIC_API_KEY`, `/run/secrets/GEMINI_API_KEY` and `/run/secrets/MINIMAX_API_KEY`. One final
+  line feed is dropped.
+- A variable of the same name wins over the file, also when the variable is set to an empty value.
+- A key that is unset or empty in `.env` mounts an empty file, which gives an empty key. The default `not-set` applies only
+  when neither the variable nor the file exists.
+
 ---
 
 ### Per-purpose model defaults wired in YAML

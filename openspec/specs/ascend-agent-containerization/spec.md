@@ -111,18 +111,19 @@ The compose `environment:` block SHALL NOT duplicate these URLs as `${KEY}` over
 
 ### Requirement: Provider API keys flow as runtime env from `.env`, never baked into the image
 
-Provider API keys are runtime-only. The `ascend-agent` compose entry SHALL pass `OPENAI_API_KEY`, `ASCEND_ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, and `MINIMAX_API_KEY` through `environment:` in the form `KEY=${KEY}`, sourced from a developer-local `.env` file at the repository root. No API key SHALL appear as an `ARG` or `ENV` in the Dockerfile, and no API key SHALL appear as a hardcoded value in `compose.yaml`.
+Provider API keys are runtime-only. `compose.yaml` SHALL hand `OPENAI_API_KEY`, `ASCEND_ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and `MINIMAX_API_KEY` to `ascend-agent` as compose secret files under `/run/secrets/`, never through `environment:`, sourced from the `.env` file at the repository root. No API key SHALL appear as an `ARG` or `ENV` in the Dockerfile, and no API key SHALL appear as a hardcoded value in `compose.yaml`.
 
 #### Scenario: Compose reads provider keys from `.env`
 
 - **WHEN** the developer copies `.env.example` to `.env`, fills in `OPENAI_API_KEY`, and runs `docker compose up`
-- **THEN** `docker exec ascend-agent env | grep OPENAI_API_KEY` shows the runtime value the developer set in `.env`
+- **THEN** `/run/secrets/OPENAI_API_KEY` in the `ascend-agent` container holds the value the developer set in `.env`
+- **AND** `docker inspect ascend-agent` shows no provider API key
 
 #### Scenario: Built image carries no secrets
 
 - **WHEN** a reviewer runs `docker history ascend-agent:latest` and `docker run --rm ascend-agent:latest env`
 - **THEN** no API key appears in any image layer or default env entry
-- **AND** secrets are present only in the running container's process environment, supplied at `docker compose up` time
+- **AND** secrets are present only in the secret files of the running container, supplied at `docker compose up` time
 
 ### Requirement: A `.env.example` documents the secrets compose consumes
 

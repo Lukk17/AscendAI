@@ -212,7 +212,8 @@ The settings of `ascend-memory` are listed in its own reference, [apps/ascend-me
 | :------ | :------- | :------ | :----------- | :------- |
 | `postgres-exporter` | `DATA_SOURCE_URI` | `host.docker.internal:5432/ascend_ai?sslmode=disable` | Postgres address the exporter scrapes, credentials come from `DATA_SOURCE_USER` and `DATA_SOURCE_PASS` | `add-observability` |
 | `postgres-exporter` | `DATA_SOURCE_USER` | (none, secret in .env) | Postgres user the exporter connects with. | `existing` |
-| `postgres-exporter` | `DATA_SOURCE_PASS` | (none, secret in .env) | Postgres password the exporter connects with. | `existing` |
+| `postgres-exporter` | `DATA_SOURCE_PASS` | (none, secret in .env) | Postgres password the exporter connects with. `compose.yaml` hands it over as a compose secret file and never as a variable. | `existing` |
+| `postgres-exporter` | `DATA_SOURCE_PASS_FILE` | `/run/secrets/data_source_pass` | Fixed in `compose.yaml`. Path of the file holding `DATA_SOURCE_PASS`, an empty file while it is unset in `.env`. The exporter drops spaces and line breaks at both ends of the password. | `existing` |
 
 ---
 

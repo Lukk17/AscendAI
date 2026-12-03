@@ -121,6 +121,7 @@ tasks.test {
     systemProperty("pact.writer.overwrite", "true")
     systemProperty("pact_do_not_track", "true")
     outputs.dir(pactsDir)
+    inputs.file(rootDir.resolve("../../compose.yaml")).withPathSensitivity(PathSensitivity.NONE)
     finalizedBy(tasks.jacocoTestReport)
 }
 

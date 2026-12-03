@@ -16,6 +16,10 @@ workflow does not read; if the two ever disagree, this file wins for release pur
   `OBJECT_STORE_S3_PUBLIC_ENDPOINT`, which `compose.yaml` passes from the root `.env`. Both keep the `9070` defaults.
 - The object store defaults move from port `9070` to `4566`, Floci's own port: `http://localhost:4566` for `app.s3.endpoint` on a
   host run, `http://host.docker.internal:4566` and `http://localhost:4566` under the `docker` profile.
+- `compose.yaml` hands `OPENAI_API_KEY`, `ASCEND_ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and `MINIMAX_API_KEY` to the container as
+  compose secret files under `/run/secrets/`, which the `docker` profile reads through a Spring Boot configuration tree import, so
+  no key is in the environment of the container any more. The variable names in `.env` are the same, and a run without Docker still
+  reads the variables.
 
 ### Documentation
 - The configuration reference names `SPRING_PROFILES_ACTIVE`, `APP_MEMORY_CHATHISTORY_REDIS_ENABLED`, `APP_MEMORY_CHATHISTORY_POSTGRES_ENABLED`, `APP_MEMORY_CHATHISTORY_COMPACTION_ENABLED`, `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, `MODEL_PROVIDER`, `SECURITY_ENABLED`, `SECURITY_USERNAME`, `SECURITY_PASSWORD`, `OPENAI_EXTRACTION_MODEL`, `GEMINI_EXTRACTION_MODEL`, `ANTHROPIC_EXTRACTION_MODEL` and `MINIMAX_EXTRACTION_MODEL`. `fix-linux-docker-host-access`.
