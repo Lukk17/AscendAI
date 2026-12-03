@@ -196,11 +196,19 @@ the service cannot admit or claim work without it.
 `DOWNLOAD_FILE_TTL_SECONDS`, and adds the identifier to the sorted set `audio_transcripts_expiry` scored by its expiry
 time. `download_transcript` reads the Redis entry on any container and streams the object with the same file name and
 content type as today, or answers the existing 404 when the entry is gone. `run_cleanup_loop` keeps its interval and
-now removes, on every container, each identifier of `audio_transcripts_expiry` whose time has passed: one script removes
-the member only while it is still due, then the object is deleted, so two containers remove a transcript once and an
-already deleted object is harmless (CANON 26.1, timed work correct on every container). The in-process registry, its
-lock and the temp folder files go. The `stream=false` answer keeps today's `FileResponse`, built from the transcript in
-memory, and still stores the transcript for download as it does today.
+now removes, on every container, each identifier of `audio_transcripts_expiry` whose time has passed: every object under
+`transcripts/{file_id}/` is deleted, then the member is removed. Two containers may do this at the same moment, because
+an already deleted object and an already removed member are harmless (CANON 26.1, timed work correct on every
+container). The in-process registry, its lock and the temp folder files go.
+
+A container that stops leaves no transcript behind. `store_transcript` adds the identifier to
+`audio_transcripts_expiry` before it writes the object, and the cleanup removes the identifier only after the object is
+deleted, so a stop at any point leaves an identifier that the cleanup of any container, or of the same container after
+its restart, still finds.
+
+Only a streamed transcription (`stream=true`) stores its transcript, because its caller fetches it by `download_url`
+afterwards. The `stream=false` answer is built in memory and stores nothing, neither an object nor a Redis entry, as it
+does today.
 
 The S3 client is a new module `src/adapters/transcript_store.py` (boto3 through `asyncio.to_thread`, the pattern of
 ascend-ocr's `result_store.py`), configured by `OBJECT_STORE_S3_ENDPOINT`, `OBJECT_STORE_S3_ACCESS_KEY` and

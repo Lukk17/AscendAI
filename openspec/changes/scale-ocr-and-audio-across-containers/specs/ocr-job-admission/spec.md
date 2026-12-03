@@ -1,19 +1,47 @@
 # Spec Delta
 
+## ADDED Requirements
+
+### Requirement: The queue bounds hold for the whole service
+
+Both queue bounds SHALL hold for the whole service, counted across every running container of it, never once per
+container. Two submissions that reach two containers at the same moment SHALL NOT both be admitted when together they
+exceed a bound.
+
+#### Scenario: The bound holds across containers
+
+- **WHEN** the queue holds one document less than the document bound and two containers each receive a submission at
+  the same moment
+- **THEN** exactly one of the two submissions is accepted
+- **AND** the other is refused with the queue-full code
+
+### Requirement: The queue's promise depends on its order and on the concurrency limit
+
+The queue's only promise is pages ahead multiplied by the allowance, and that promise does not survive reordering,
+which is why no document overtakes another. With several containers the promise is an upper bound, because each
+container takes the next document as soon as its own worker is free. Raising the concurrency limit of a container
+SHALL therefore be treated as a change to the queue's promise and not only as a change to a setting.
+
+#### Scenario: Several containers drain the queue
+
+- **WHEN** a document waits in the queue while two containers read documents from it
+- **THEN** its wait is at most the pages ahead of it, each multiplied by the per-page allowance of the engine that
+  reads it
+
+#### Scenario: The concurrency limit is documented as part of the promise
+
+- **WHEN** the documentation of the concurrency limit is read
+- **THEN** it describes raising the limit as a change to the queue's promise and not only as a change to a setting
+
 ## MODIFIED Requirements
 
 ### Requirement: The queue is bounded in pages and in documents
 
 The service SHALL bound how much work may be waiting at once, both as a total number of pages across everything
-waiting and as a number of waiting documents. Both bounds SHALL be configurable. Both bounds SHALL hold for the whole
-service, counted across every running container of it, never once per container. The page bound exists because it is
-what makes the wait predictable: the longest a newly accepted submission can wait is the pages already waiting,
-each multiplied by the per-page allowance of the engine that will read it. The page bound SHALL NOT be configurable below the page ceiling, because a
-single maximal document could then never be queued. The document bound exists because the service holds each waiting
-submission's bytes until it runs, so the count is what bounds that storage. A submission that would exceed either
-bound SHALL be refused with a distinct queue-full code and a status that tells the caller to try again later, rather
-than being accepted into an unbounded wait. Two submissions that reach two containers at the same moment SHALL NOT
-both be admitted when together they exceed a bound.
+waiting and as a number of waiting documents. Both bounds SHALL be configurable, and the page bound SHALL NOT be
+configurable below the page ceiling. A submission that would exceed either bound SHALL be refused with a distinct
+queue-full code and a status that tells the caller to try again later, rather than being accepted into an unbounded
+wait.
 
 #### Scenario: Page bound reached
 
@@ -26,19 +54,15 @@ both be admitted when together they exceed a bound.
 - **WHEN** a submission would push the number of waiting documents above the document bound, even though the pages
   waiting are within the page bound
 - **THEN** the service refuses it with the same queue-full code
-
-#### Scenario: The bound holds across containers
-
-- **WHEN** the queue holds one document less than the document bound and two containers each receive a submission at
-  the same moment
-- **THEN** exactly one of the two submissions is accepted
-- **AND** the other is refused with the queue-full code
+- **AND** the count is what bounds the storage of the waiting submissions, because the service holds each one's bytes
+  until it runs
 
 #### Scenario: A queue that could not hold one maximal document is rejected
 
 - **WHEN** the service is configured with a queue page bound below the page ceiling
 - **THEN** it refuses to start
 - **AND** the message names both settings
+- **AND** such a bound is refused because a single maximal document could then never be queued
 
 #### Scenario: Refusal is temporary and self-clearing
 
@@ -51,17 +75,16 @@ both be admitted when together they exceed a bound.
 - **WHEN** a submission is accepted while the queue holds some number of pages
 - **THEN** the service reports how many pages are ahead of it
 - **AND** the documented worst-case wait is those pages, each at its own engine's per-page allowance
+- **AND** the page bound is what makes that wait predictable: the longest a newly accepted submission can wait is the
+  pages already waiting, each multiplied by the per-page allowance of the engine that will read it
 
 ### Requirement: One document at a time, in submission order
 
-Each container of the service SHALL read documents one at a time, through the same single-worker concurrency limit the
-service already enforces, and every container SHALL take its next document from the one queue the whole service
-shares, in the order the documents were submitted to any container. A container SHALL NOT read two documents at once
-and SHALL NOT give any document a second worker, and no document SHALL be read by two containers. No document SHALL
-overtake another for being shorter, cheaper or newer, because the queue's only promise is pages ahead multiplied by the
-allowance and that promise does not survive reordering. With several containers the promise is an upper bound, because
-each container takes the next document as soon as its own worker is free. Raising the concurrency limit of a container
-SHALL therefore be treated as a change to the queue's promise and not only as a change to a setting.
+Each container of the service SHALL read documents one at a time, never two at once, and SHALL NOT give any document a
+second worker, through the same single-worker concurrency limit the service already enforces. Every container SHALL
+take its next document from the one queue the whole service shares, in the order the documents were submitted to any
+container. No document SHALL be read by two containers, and none SHALL overtake another for being shorter, cheaper or
+newer.
 
 #### Scenario: Two documents submitted together
 

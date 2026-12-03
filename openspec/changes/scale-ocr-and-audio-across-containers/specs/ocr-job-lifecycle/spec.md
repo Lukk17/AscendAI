@@ -20,27 +20,43 @@ job state SHALL live only in the memory or on the disk of one container.
 - **THEN** its record and its stored result are removed
 - **AND** a later read of its identifier on any container reports that it is unknown
 
+### Requirement: The listing is the same on every container
+
+The listing of work in flight SHALL hold the work of the whole service, the same on every container.
+
+#### Scenario: Listing through another container
+
+- **WHEN** documents are submitted to one container and the listing is read on another container
+- **THEN** it reports the same entries in the same order as the listing read on the first container
+
+### Requirement: Work can be cancelled through any container
+
+A caller SHALL be able to cancel submitted work through any container, whichever container received it and whichever
+container reads it. The container that was reading cancelled work SHALL be serving the next submission within the time
+it takes to make a worker available again.
+
+#### Scenario: Cancelling through another container
+
+- **WHEN** work that one container is reading is cancelled through another container
+- **THEN** the state reads cancelled at once on every container
+- **AND** the container that was reading it stops the inference in flight and stores no result for it
+- **AND** that container is serving the next submission within the time it takes to make a worker available again
+
 ## MODIFIED Requirements
 
 ### Requirement: Work in flight can be listed
 
 The service SHALL offer an operation that lists every piece of work currently waiting or running, on both surfaces.
 Each entry SHALL carry the work's identifier, its state, how many of the document's pages are done out of how many,
-how long it has been waiting or running, and its position in the queue. Work that has finished SHALL NOT appear, so
-the listing describes what the service is doing rather than what it has done. The listing SHALL hold the work of the
-whole service, the same on every container, and SHALL be bounded by the queue's own document bound plus one running
-document per running container, so it needs no paging.
+how long it has been waiting or running, and its position in the queue. Work that has finished SHALL NOT appear. The
+listing SHALL be bounded by the queue's own document bound plus one running document per running container, so it
+needs no paging.
 
 #### Scenario: Listing a busy service
 
 - **WHEN** several documents are submitted and the listing is read while one is being read
 - **THEN** it reports the running document with its live progress and every waiting document
 - **AND** the positions it reports are in submission order and match what each document's own state reports
-
-#### Scenario: Listing through another container
-
-- **WHEN** documents are submitted to one container and the listing is read on another container
-- **THEN** it reports the same entries in the same order as the listing read on the first container
 
 #### Scenario: Listing an idle service
 
@@ -52,6 +68,7 @@ document per running container, so it needs no paging.
 - **WHEN** work finishes and the listing is read while its record is still retained
 - **THEN** the finished work does not appear in the listing
 - **AND** reading it by its own identifier still returns it
+- **AND** the listing describes what the service is doing rather than what it has done
 
 #### Scenario: The listing is bounded
 
@@ -84,11 +101,10 @@ not, without reading logs.
 
 ### Requirement: Cancelling stops the work
 
-A caller SHALL be able to cancel submitted work at any point before it has finished, through any container. Cancelling
-work that has not started SHALL remove it from the queue so that it is never read. Cancelling work that is running
-SHALL stop the inference that is in flight on the container that reads it rather than merely marking the record, and
-that container SHALL be serving the next submission within the time it takes to make a worker available again.
-Cancelling work that has already finished SHALL remove its record and its stored result.
+A caller SHALL be able to cancel submitted work at any point before it has finished. Cancelling work that has not
+started SHALL remove it from the queue so that it is never read. Cancelling work that is running SHALL stop the
+inference that is in flight on the container that reads it rather than merely marking the record. Cancelling work that
+has already finished SHALL remove its record and its stored result.
 
 #### Scenario: Cancelling work that has not started
 
@@ -101,12 +117,6 @@ Cancelling work that has already finished SHALL remove its record and its stored
 - **WHEN** running work is cancelled
 - **THEN** the inference in flight for it stops rather than continuing to the end of the document
 - **AND** the service accepts and serves the next submission once a worker is available again
-
-#### Scenario: Cancelling through another container
-
-- **WHEN** work that one container is reading is cancelled through another container
-- **THEN** the state reads cancelled at once on every container
-- **AND** the container that was reading it stops the inference in flight and stores no result for it
 
 #### Scenario: Cancelling work that already finished
 
