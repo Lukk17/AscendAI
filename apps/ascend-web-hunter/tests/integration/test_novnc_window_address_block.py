@@ -11,6 +11,8 @@ Not part of the unit gate: excluded through `--ignore=tests/integration` in
 `pyproject.toml`, run alone as `python -m pytest tests/integration -q --no-cov`.
 """
 
+import asyncio
+import hashlib
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -44,6 +46,16 @@ _BLOCKED_ADDRESSES: Final[tuple[str, ...]] = (
 )
 _BLOCKED_BY_POLICY: Final[str] = "ERR_BLOCKED_BY_ADMINISTRATOR"
 _OPEN_PAGE: Final[str] = "data:text/html,<p>window works</p>"
+_EXTENSION_MANIFEST: Final[dict[str, object]] = {
+    "manifest_version": 3,
+    "name": "window extension probe",
+    "version": "1.0",
+    "background": {"service_worker": "worker.js"},
+}
+_EXTENSION_SCHEME: Final[str] = "chrome-extension://"
+_EXTENSION_ID_LENGTH: Final[int] = 32
+_EXTENSION_STARTS_SECONDS: Final[float] = 10.0
+_EXTENSION_POLL_SECONDS: Final[float] = 0.25
 _POLICY_INSTALLED: Final[bool] = CHROMIUM_POLICY_FILE.is_file()
 _NEEDS_THE_POLICY: Final[str] = f"needs the Chromium policy of the image at {CHROMIUM_POLICY_FILE}"
 
@@ -89,6 +101,7 @@ def test_the_installed_policy_is_the_one_the_repository_ships() -> None:
         "URLBlocklist": ["file://*", "chrome://*", "view-source:*", "devtools://*"],
         "AllowFileSelectionDialogs": False,
         "PrintingEnabled": False,
+        "ExtensionInstallBlocklist": ["*"],
     }
 
 
@@ -135,3 +148,50 @@ async def test_the_window_browser_environment_holds_no_secret_of_the_service(
     assert {"HOME", "PATH"} <= names
     assert _SECRET_VALUE not in environment
     assert names.isdisjoint(_SECRET_NAMES)
+
+
+def _unpacked_extension(folder: Path) -> Path:
+    folder.mkdir()
+    (folder / "manifest.json").write_text(json.dumps(_EXTENSION_MANIFEST), encoding="utf-8")
+    (folder / "worker.js").write_text("self.addEventListener('install', () => {});\n", encoding="utf-8")
+
+    return folder
+
+
+def _unpacked_extension_id(folder: Path) -> str:
+    digest = hashlib.sha256(str(folder).encode()).hexdigest()[:_EXTENSION_ID_LENGTH]
+
+    return "".join(chr(ord("a") + int(digit, 16)) for digit in digest)
+
+
+async def _extension_targets(browser: Any, extension_id: str) -> list[str]:
+    session = await browser.new_browser_cdp_session()
+    found: list[str] = []
+    deadline = asyncio.get_running_loop().time() + _EXTENSION_STARTS_SECONDS
+    while not found and asyncio.get_running_loop().time() < deadline:
+        targets = (await session.send("Target.getTargets"))["targetInfos"]
+        found = [
+            target["url"]
+            for target in targets
+            if target["url"].startswith(f"{_EXTENSION_SCHEME}{extension_id}/")
+        ]
+        await asyncio.sleep(_EXTENSION_POLL_SECONDS)
+
+    return found
+
+
+@pytest.mark.skipif(not _POLICY_INSTALLED, reason=_NEEDS_THE_POLICY)
+async def test_the_window_runs_no_extension_even_one_loaded_from_the_command_line(tmp_path: Path) -> None:
+    # given
+    extension = _unpacked_extension(tmp_path / "extension")
+
+    # when
+    async with async_playwright() as playwright:
+        chromium = _HeadlessChromium(playwright.chromium, f"--load-extension={extension}")
+        async with _window_page(chromium) as page:
+            await page.goto(_OPEN_PAGE)
+            running = await _extension_targets(page.context.browser, _unpacked_extension_id(extension))
+
+            # then
+            assert running == []
+            assert await page.inner_text("p") == "window works"

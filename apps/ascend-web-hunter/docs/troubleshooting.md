@@ -104,6 +104,28 @@ service at startup. The service never moves a session to memory when Redis fails
 
 ---
 
+### The container stops at start because of a secret setting
+
+Both compose files hand `REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY` and
+`EXTRACTION_LLM_API_KEY` to the container as compose secret files and set `REDIS_URL_FILE`,
+`OBJECT_STORE_S3_ACCESS_KEY_FILE`, `OBJECT_STORE_S3_SECRET_KEY_FILE` and `EXTRACTION_LLM_API_KEY_FILE` to them, so
+`docker inspect` and `docker compose exec ascend-web-hunter env` show none of the secrets. The settings refuse to load,
+and the container stops before supervisord starts, with one of these lines, which name the setting and never the value
+or the path:
+
+- `REDIS_URL and REDIS_URL_FILE are both set, set only one of them`: a `docker run` or an override file set the
+  variable next to its file setting. Keep only one.
+- `REDIS_URL_FILE names no file the service can read`: the file is missing, is a folder, or the service user
+  `webhunter` cannot read it. A compose secret is readable by every user of the container. A file mounted by hand
+  needs read access for user 10001.
+- `REDIS_URL_FILE holds no UTF-8 text`: the file holds bytes that are no UTF-8 text.
+
+Each line reads the same for the other three settings. A file may end with one line feed, which is dropped. Under
+compose an unset variable mounts its default file, so leave the variable empty in `.env` rather than writing the
+default into it. A native run without Docker reads the plain variables and needs no file.
+
+---
+
 ### CAPTCHA flow never completes
 
 The NoVNC monitor task captures cookies for `NOVNC_TIMEOUT_SECONDS` (default 600 seconds). If the user takes
@@ -118,8 +140,9 @@ longer to solve, the task exits without saving the session.
   428 actually fired and whether the cookie was persisted.
 - The desktop and the window block a few things on purpose, so they are no fault. A click on the empty desktop opens
   no menu, Alt+F2 opens no run dialog, F12, Ctrl+Shift+I and the Inspect entry open no DevTools, Ctrl+P prints
-  nothing, a file dialog acts as cancelled, and a new tab shows a page blocked by the administrator, so type the site
-  address in it. Move a window by its title bar or with Alt and a drag, and switch windows with Alt+Tab. ADR-012
+  nothing, a file dialog acts as cancelled, no extension installs, the Add to Chrome button of the Chrome Web Store is
+  greyed out, and a new tab shows a page blocked by the administrator, so type the site address in
+  it. Move a window by its title bar or with Alt and a drag, and switch windows with Alt+Tab. ADR-012
   records why.
 
 ---

@@ -101,3 +101,49 @@ The managed Chromium policy SHALL also turn printing off, its `devtools://` entr
 - **WHEN** a human presses F12, Ctrl+Shift+I, Ctrl+Shift+J, Ctrl+Shift+C or Ctrl+P, or picks Inspect from the context menu, in a NoVNC window inside the image
 - **THEN** no DevTools and no print preview opens
 - **AND** the service still drives the page of the window
+
+### Requirement: No process of the container holds a service secret
+
+Both compose files SHALL hand `REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY` and `EXTRACTION_LLM_API_KEY` to the container as compose secret files and never as variables, and the settings SHALL put nothing into the process environment, so neither uvicorn nor any driver or browser it starts holds one in its environment.
+
+#### Scenario: The processes of the container
+
+- **WHEN** the container runs from either compose file with every secret set in `.env`, and the automatic tiers and a NoVNC window run
+- **THEN** neither uvicorn nor any Playwright, Patchright or Camoufox driver or browser process holds `REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY`, `EXTRACTION_LLM_API_KEY` or `VNC_PASSWORD` in its environment
+
+### Requirement: A secret is read from the file its file setting names
+
+The settings SHALL read each of those four secrets from the file its `<NAME>_FILE` setting names when that setting is set, once when they load, with the rules of the variable and one final line feed dropped. A secret and its file setting both set, or a file setting naming no file the service can read as UTF-8 text, SHALL stop the service at startup with a message that names the setting and never the value or the path.
+
+#### Scenario: A secret read from a file
+
+- **WHEN** `OBJECT_STORE_S3_ACCESS_KEY_FILE` names a file holding `admin` and one line feed
+- **THEN** the service signs object store calls with the access key `admin`
+- **AND** the process environment holds no `OBJECT_STORE_S3_ACCESS_KEY`
+
+#### Scenario: A secret set both ways
+
+- **WHEN** `REDIS_URL` and `REDIS_URL_FILE` are both set
+- **THEN** the service stops at startup with `REDIS_URL and REDIS_URL_FILE are both set, set only one of them`
+- **AND** the refusal holds no part of the value
+
+#### Scenario: A secret file the service cannot read
+
+- **WHEN** `OBJECT_STORE_S3_SECRET_KEY_FILE` names a missing file, a folder or a file the service user cannot read
+- **THEN** the service stops at startup with `OBJECT_STORE_S3_SECRET_KEY_FILE names no file the service can read`
+- **AND** the refusal holds neither the path nor a value
+
+### Requirement: The NoVNC Chromium installs no extension
+
+The managed Chromium policy SHALL set `ExtensionInstallBlocklist` to `*`, so no extension installs in a NoVNC window, from the Chrome Web Store or from any other source.
+
+#### Scenario: The Chrome Web Store in the window
+
+- **WHEN** a human opens the Chrome Web Store page of an extension in a NoVNC window inside the image
+- **THEN** the store reports the extension as blocked by policy and its Add to Chrome button is disabled
+
+#### Scenario: An extension on the command line
+
+- **WHEN** the Chromium of a NoVNC window starts with an unpacked extension on its command line inside the image
+- **THEN** the extension runs no worker
+- **AND** a web page still opens in the window

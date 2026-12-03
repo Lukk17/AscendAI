@@ -40,8 +40,8 @@ def build_client(config: Config | None = None) -> "S3Client":
     return boto3.client(
         "s3",
         endpoint_url=settings.OBJECT_STORE_S3_ENDPOINT,
-        aws_access_key_id=settings.OBJECT_STORE_S3_ACCESS_KEY or None,
-        aws_secret_access_key=settings.OBJECT_STORE_S3_SECRET_KEY or None,
+        aws_access_key_id=settings.OBJECT_STORE_S3_ACCESS_KEY.get_secret_value() or None,
+        aws_secret_access_key=settings.OBJECT_STORE_S3_SECRET_KEY.get_secret_value() or None,
         config=config,
     )
 
@@ -57,8 +57,8 @@ def build_signing_client() -> "S3Client":
     return boto3.client(
         "s3",
         endpoint_url=settings.OBJECT_STORE_S3_PUBLIC_ENDPOINT or None,
-        aws_access_key_id=settings.OBJECT_STORE_S3_ACCESS_KEY or None,
-        aws_secret_access_key=settings.OBJECT_STORE_S3_SECRET_KEY or None,
+        aws_access_key_id=settings.OBJECT_STORE_S3_ACCESS_KEY.get_secret_value() or None,
+        aws_secret_access_key=settings.OBJECT_STORE_S3_SECRET_KEY.get_secret_value() or None,
         config=Config(signature_version=SIGNATURE_VERSION),
     )
 

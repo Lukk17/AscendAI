@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from src.api.exceptions import ExtractionFailedError, ExtractionNotConfiguredError
 from src.reader.schema_extraction import (
@@ -83,11 +84,29 @@ async def test_authorization_header_uses_configured_key() -> None:
         return httpx.Response(200, json={"choices": [{"message": {"content": _VALID_BODY}}]})
 
     # when
-    with patch("src.reader.schema_extraction.settings.EXTRACTION_LLM_API_KEY", "unit-key"):
+    with patch("src.reader.schema_extraction.settings.EXTRACTION_LLM_API_KEY", SecretStr("unit-key")):
         await run_model(_PAGE_TEXT, _SCHEMA, client=_stub_client(handle))
 
     # then
     assert seen["auth"] == "Bearer unit-key"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["", "  "], ids=["empty", "blank"])
+async def test_no_authorization_header_is_sent_without_a_key(key: str) -> None:
+    # given
+    seen: dict[str, Any] = {}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen["auth"] = request.headers.get("authorization")
+        return httpx.Response(200, json={"choices": [{"message": {"content": _VALID_BODY}}]})
+
+    # when
+    with patch("src.reader.schema_extraction.settings.EXTRACTION_LLM_API_KEY", SecretStr(key)):
+        await run_model(_PAGE_TEXT, _SCHEMA, client=_stub_client(handle))
+
+    # then
+    assert seen["auth"] is None
 
 
 @pytest.mark.asyncio

@@ -204,7 +204,7 @@ async def run_model(
     base_url = settings.EXTRACTION_LLM_BASE_URL.strip()
     if not base_url:
         raise ExtractionNotConfiguredError()
-    api_key = settings.EXTRACTION_LLM_API_KEY.strip()
+    api_key = settings.EXTRACTION_LLM_API_KEY.get_secret_value().strip()
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
     owned = client is None
     active = client if client is not None else httpx.AsyncClient()

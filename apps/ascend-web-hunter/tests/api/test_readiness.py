@@ -10,6 +10,7 @@ import pytest
 from ascend_python_common.readiness import ProbeResult
 from botocore.stub import Stubber
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 
 from src.circuit_breaker.breaker import BreakerState
 from src.config.config import settings
@@ -564,8 +565,8 @@ async def test_probe_object_store_is_error_when_the_store_cannot_be_reached(
     server.close()
     await server.wait_closed()
     monkeypatch.setattr(settings, "OBJECT_STORE_S3_ENDPOINT", f"http://127.0.0.1:{port}")
-    monkeypatch.setattr(settings, "OBJECT_STORE_S3_ACCESS_KEY", "test")
-    monkeypatch.setattr(settings, "OBJECT_STORE_S3_SECRET_KEY", secrets.token_hex(8))
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_ACCESS_KEY", SecretStr("test"))
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_SECRET_KEY", SecretStr(secrets.token_hex(8)))
     readiness_module._probe_object_store.cache_clear()
 
     # when

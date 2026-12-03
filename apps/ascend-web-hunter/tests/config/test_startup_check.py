@@ -205,6 +205,43 @@ def test_the_module_run_as_a_program_never_prints_a_secret_beside_another_refusa
     assert _INPUT_MARKER not in answer.stderr
 
 
+def test_the_module_run_as_a_program_refuses_a_secret_set_both_ways_without_showing_it(
+    tmp_path: Path,
+) -> None:
+    # given
+    secret_file = tmp_path / "redis_url"
+    secret_file.write_text(f"redis://:{_INPUT_MARKER}@redis:6379/0", encoding="utf-8")
+
+    # when
+    answer = _run_the_check(
+        tmp_path,
+        **_BOTH_SCREENS,
+        REDIS_URL=f"redis://:{_INPUT_MARKER}@redis:6379/0",
+        REDIS_URL_FILE=str(secret_file),
+    )
+
+    # then
+    assert answer.returncode == 1
+    assert answer.stderr.startswith(_REFUSED)
+    assert "REDIS_URL and REDIS_URL_FILE are both set, set only one of them" in answer.stderr
+    assert _INPUT_MARKER not in answer.stderr
+    assert str(tmp_path) not in answer.stderr
+
+
+def test_the_module_run_as_a_program_refuses_a_missing_secret_file_naming_only_the_setting(
+    tmp_path: Path,
+) -> None:
+    # when
+    answer = _run_the_check(
+        tmp_path, **_BOTH_SCREENS, OBJECT_STORE_S3_SECRET_KEY_FILE=str(tmp_path / "absent")
+    )
+
+    # then
+    assert answer.returncode == 1
+    assert "OBJECT_STORE_S3_SECRET_KEY_FILE names no file the service can read" in answer.stderr
+    assert str(tmp_path) not in answer.stderr
+
+
 @pytest.mark.parametrize(
     ("environment", "setting", "refused"),
     [

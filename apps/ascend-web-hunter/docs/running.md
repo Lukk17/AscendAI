@@ -132,6 +132,23 @@ docker compose stop ascend-web-hunter ascend-web-hunter-edge
 docker run -d --name ascend-web-hunter --network ascend-ai_default --add-host=host.docker.internal:host-gateway -p 7021:7021 -e SEARXNG_BASE_URL="http://searxng:8080" -e REDIS_URL="redis://host.docker.internal:6379/0" ascend-web-hunter:latest
 ```
 
+That command puts `REDIS_URL` into the configured environment of the container, which every process of the
+container can read. A URL with a password, and the object store keys, go in as a file the `_FILE` setting names
+instead, the way both compose files hand them over. Write the URL into a file named `redis-url` in the current folder,
+readable by user 10001, and replace `-e REDIS_URL=...` with a mount.
+
+Bash:
+
+```bash
+docker run -d --name ascend-web-hunter --network ascend-ai_default --add-host=host.docker.internal:host-gateway -p 7021:7021 -e SEARXNG_BASE_URL="http://searxng:8080" -v "$PWD/redis-url:/run/secrets/redis_url:ro" -e REDIS_URL_FILE=/run/secrets/redis_url ascend-web-hunter:latest
+```
+
+PowerShell:
+
+```powershell
+docker run -d --name ascend-web-hunter --network ascend-ai_default --add-host=host.docker.internal:host-gateway -p 7021:7021 -e SEARXNG_BASE_URL="http://searxng:8080" -v "${PWD}/redis-url:/run/secrets/redis_url:ro" -e REDIS_URL_FILE=/run/secrets/redis_url ascend-web-hunter:latest
+```
+
 Publishing is done by the [Release workflow](../../../.github/workflows/README.md) rather than by hand. It builds
 multi-arch and pushes `v<version>` and `latest` to both `lukk17/ascend-ai-ascend-web-hunter` and
 `ghcr.io/lukk17/ascend-ai-ascend-web-hunter`. The version comes from `[project].version` in `pyproject.toml`.

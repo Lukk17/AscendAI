@@ -697,6 +697,12 @@ Before the rate limiter, the settings SHALL refuse with a fixed message an empty
 - **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
 - **AND** no log line and no error holds `123` or `abc`
 
+#### Scenario: A REDIS_URL read from a file
+
+- **WHEN** `REDIS_URL_FILE` names a file holding `http://:pa55word@redis.internal:6379/0`
+- **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
+- **AND** no log line and no error holds `pa55` or the path of the file
+
 ### Requirement: A REDIS_URL path, port or prefix redis-py misreads stops the service
 
 The settings SHALL refuse with the same fixed message a `REDIS_URL` holding `redis+unix` anywhere, with port 0, or with a path other than empty, `/` or `/` and 1 to 5 ASCII digits, and SHALL hold `REDIS_URL` as a secret value.

@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from src.config.config import Settings
 
@@ -984,7 +984,7 @@ _EXTRACTION_DEFAULTS: dict[str, Any] = {
     "EXTRACTION_SCHEMA_MAX_BYTES": 16384,
     "EXTRACTION_LLM_BASE_URL": "",
     "EXTRACTION_LLM_MODEL": "",
-    "EXTRACTION_LLM_API_KEY": "",
+    "EXTRACTION_LLM_API_KEY": SecretStr(""),
     "EXTRACTION_LLM_MAX_INPUT_CHARS": 60000,
     "EXTRACTION_LLM_TIMEOUT_SECONDS": 60.0,
     "RECIPE_TTL_SECONDS": 604800,
@@ -1058,7 +1058,9 @@ def test_extraction_and_routing_setting_valid_override(name: str) -> None:
     # then
     value = getattr(settings, name)
     expected = _EXTRACTION_DEFAULTS[name]
-    if isinstance(expected, float):
+    if isinstance(expected, SecretStr):
+        assert value.get_secret_value() == raw
+    elif isinstance(expected, float):
         assert value == pytest.approx(float(raw))
     elif isinstance(expected, int):
         assert value == int(raw)
@@ -1106,8 +1108,8 @@ _CRAWL_DEFAULTS: dict[str, Any] = {
     "CRAWL_MAX_DELAY_SECONDS": 60.0,
     "OBJECT_STORE_S3_ENDPOINT": "http://localhost:4566",
     "OBJECT_STORE_S3_PUBLIC_ENDPOINT": "http://localhost:4566",
-    "OBJECT_STORE_S3_ACCESS_KEY": "",
-    "OBJECT_STORE_S3_SECRET_KEY": "",
+    "OBJECT_STORE_S3_ACCESS_KEY": SecretStr(""),
+    "OBJECT_STORE_S3_SECRET_KEY": SecretStr(""),
 }
 
 _CRAWL_VALID_OVERRIDES: dict[str, str] = {
@@ -1204,7 +1206,9 @@ def test_crawl_setting_valid_override(name: str) -> None:
     # then
     value = getattr(settings, name)
     expected = _CRAWL_DEFAULTS[name]
-    if isinstance(expected, tuple):
+    if isinstance(expected, SecretStr):
+        assert value.get_secret_value() == raw
+    elif isinstance(expected, tuple):
         assert value == tuple(item.strip() for item in raw.split(",") if item.strip())
     elif isinstance(expected, float):
         assert value == pytest.approx(float(raw))

@@ -50,7 +50,7 @@ The service needs Redis. Left empty in `.env`, `REDIS_URL` takes the compose def
 
 ### Quick start
 
-Copy this whole directory to the host. It needs all six files, including `searxng/settings.yml`, which SearXNG will not start without, `edge/Caddyfile`, which the edge proxy will not start without, and the empty file `vnc/no-password`, which compose mounts as the VNC password while VNC_PASSWORD is empty.
+Copy this whole directory to the host. It needs all eight files, including `searxng/settings.yml`, which SearXNG will not start without, `edge/Caddyfile`, which the edge proxy will not start without, the empty file `vnc/no-password`, which compose mounts as the VNC password while VNC_PASSWORD is empty, and the two files of `secret-defaults/`, which compose mounts as REDIS_URL, the object store keys and EXTRACTION_LLM_API_KEY while those are empty.
 
 Updating an existing deployment that still has the old `docker-compose.yaml` from before this bundle was renamed to `compose.yaml`? Delete that old file after copying the new one. Compose prefers `compose.yaml` and silently ignores `docker-compose.yaml` when both are present, so a leftover copy is not read, and edits made to it do nothing.
 
@@ -123,7 +123,7 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | SEARXNG_SECRET | Yes | SearXNG session-signing key. Read by SearXNG from the environment, which is why `searxng/settings.yml` has no `secret_key` entry. Generate a fresh one per deployment. |
 | VNC_PASSWORD | No | Password for the NoVNC desktop. Compose hands it to the container as the secret `vnc_password_from_env` with the source `environment: VNC_PASSWORD`, which needs Docker Compose 2.6.0 or newer, so it is not in the configured environment of the container and neither `docker inspect` nor a `docker compose exec` session shows it. Empty or unset, compose mounts the empty file `vnc/no-password` instead. At container start the password is written to a file on a memory-only file system (tmpfs) only the service user can open, then removed from the environment, so it is on no command line and in no other process. Empty or unset means x11vnc runs with `-nopw`, the desktop accepts any client, and the container logs a warning at boot. |
 | NGROK_AUTHTOKEN | Yes | Authenticates the ngrok tunnel. |
-| REDIS_URL | No | Where ascend-web-hunter's cookie/session cache lives. Defaults to the bundled Redis (`redis://redis:6379/0`). Override it to point at an external Redis instead. A value that does not start with the lowercase `redis://` or `rediss://`, that holds `redis+unix`, that has no host or port 0, whose path is not a database number, that redis-py cannot read or build a connection pool from, that holds an `@` after the host or a `%` in the host name, whose user name or password is no UTF-8, or that holds a query key outside the written list in [Prerequisites](#prerequisites) or a value its rule refuses, stops the service at startup. Percent-encode a `/` or another reserved character in the password. Certificate files are read at the first TLS connection, not at startup. |
+| REDIS_URL | No | Where ascend-web-hunter's cookie/session cache lives. Defaults to the bundled Redis (`redis://redis:6379/0`). Override it to point at an external Redis instead. A value that does not start with the lowercase `redis://` or `rediss://`, that holds `redis+unix`, that has no host or port 0, whose path is not a database number, that redis-py cannot read or build a connection pool from, that holds an `@` after the host or a `%` in the host name, whose user name or password is no UTF-8, or that holds a query key outside the written list in [Prerequisites](#prerequisites) or a value its rule refuses, stops the service at startup. Percent-encode a `/` or another reserved character in the password. Certificate files are read at the first TLS connection, not at startup. Compose hands it to the container as a secret file, never as a variable, so no process of the container holds it in its environment, and mounts `secret-defaults/redis-url` while it is empty. |
 | WEB_HUNTER_API_PORT | No | Service port of every ascend-web-hunter copy and of the API listener of the edge proxy. Code default `7021` applies when unset. |
 | WEB_HUNTER_HOST_PORT | No | Host port of the edge proxy `ascend-web-hunter-edge`, the only published port of the service. Default `7021` applies when unset. |
 | WEB_HUNTER_REPLICAS | No | Number of ascend-web-hunter copies behind the edge proxy. Each copy adds its own 2560M memory limit, see [Resource footprint](#resource-footprint), and several copies need `NOVNC_PUBLIC_URL`. Default `1` applies when unset. |
@@ -192,7 +192,7 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | EXTRACTION_SCHEMA_MAX_BYTES | No | Maximum size in bytes of the caller-supplied extraction schema. Code default `16384` applies when unset. |
 | EXTRACTION_LLM_BASE_URL | No | Base URL of the OpenAI-compatible endpoint schema extraction calls. Empty turns the schema format off. |
 | EXTRACTION_LLM_MODEL | No | Model name sent to the extraction endpoint. Empty until the operator names one. |
-| EXTRACTION_LLM_API_KEY | No | API key for the extraction endpoint, read from the repository `.env` file only. Empty when unset. |
+| EXTRACTION_LLM_API_KEY | No | API key for the extraction endpoint. Empty when unset. Compose hands it to the container as a secret file, never as a variable, and mounts the empty `secret-defaults/empty` while it is empty. |
 | EXTRACTION_LLM_MAX_INPUT_CHARS | No | Characters of the cleaned page markup sent to the extraction endpoint before the cap cuts them. Code default `60000` applies when unset. |
 | EXTRACTION_LLM_TIMEOUT_SECONDS | No | Timeout in seconds for one extraction model call. Code default `60` applies when unset. |
 | RECIPE_TTL_SECONDS | No | TTL in seconds for a stored extraction recipe. Code default `604800` applies when unset. |
@@ -213,8 +213,8 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | FLOCI_HOST_PORT | No | Host port the bundled Floci object store publishes. Default `4566` applies when unset. |
 | OBJECT_STORE_S3_ENDPOINT | No | Address of the S3-compatible store as the ascend-web-hunter container reaches it. Default `http://floci:4566`, the bundled Floci, applies when unset. |
 | OBJECT_STORE_S3_PUBLIC_ENDPOINT | Yes, while downloads are on | The address ascend-ocr signs its result addresses with and download links are signed for, in the form `http://<address the owner's browser reaches this host at>:4566`. An OCR result on any other address is the routing error `result_failed`. The OCR download itself goes to the same path and query on `OBJECT_STORE_S3_ENDPOINT`, with the signed host and port in the `Host` header. Empty when unset, and the service refuses to start with it empty while `ASCEND_MODULES` holds `web-download`. |
-| OBJECT_STORE_S3_ACCESS_KEY | Yes | Access key of the S3-compatible store. The bundled Floci checks no key, an external store needs its own. Empty when unset. |
-| OBJECT_STORE_S3_SECRET_KEY | Yes | Secret key of the S3-compatible store. The bundled Floci checks no key, an external store needs its own. Empty when unset. |
+| OBJECT_STORE_S3_ACCESS_KEY | Yes | Access key of the S3-compatible store. The bundled Floci checks no key, an external store needs its own. Empty when unset. Compose hands it to the container as a secret file, never as a variable, and mounts the empty `secret-defaults/empty` while it is empty. |
+| OBJECT_STORE_S3_SECRET_KEY | Yes | Secret key of the S3-compatible store. The bundled Floci checks no key, an external store needs its own. Empty when unset. Compose hands it to the container as a secret file, never as a variable, and mounts the empty `secret-defaults/empty` while it is empty. |
 | CRAWL_MAX_SEEDS | No | Most seeds in one crawl request. Code default `20` applies when unset. |
 | CRAWL_MAX_PATTERNS | No | Most include patterns and most exclude patterns in one crawl request. Code default `50` applies when unset. |
 | CRAWL_MAX_DEPTH | No | Largest `max_depth` a crawl request may ask for. Code default `5` applies when unset. |
@@ -441,6 +441,8 @@ The ngrok container is on the network `web-hunter-edge` only. Its agent API on p
 
 The NoVNC desktop has no password unless VNC_PASSWORD is set, and the ngrok tunnel puts it on the internet. See [NoVNC and CAPTCHA solving](#novnc-and-captcha-solving).
 
+REDIS_URL, OBJECT_STORE_S3_ACCESS_KEY, OBJECT_STORE_S3_SECRET_KEY, EXTRACTION_LLM_API_KEY and VNC_PASSWORD reach the container as compose secret files under `/run/secrets/`, which needs Docker Compose 2.6.0 or newer. The container sees only `REDIS_URL_FILE`, `OBJECT_STORE_S3_ACCESS_KEY_FILE`, `OBJECT_STORE_S3_SECRET_KEY_FILE`, `EXTRACTION_LLM_API_KEY_FILE` and `VNC_PASSWORD_FILE`, so neither `docker inspect` nor the service, its browser drivers and its browsers hold a secret in their environment. The browser of a NoVNC window installs no extension: its managed policy sets `ExtensionInstallBlocklist` to `*`.
+
 The ascend-web-hunter container runs as the unprivileged user `webhunter` (UID 10001) and adds no Linux capability. Every Chromium launch passes `--no-sandbox`, so Chromium's own sandbox is off and the container boundary is the only isolation around the untrusted web content it renders. That is worth knowing even though it is the usual way to run a browser in a container.
 
 ---
@@ -455,6 +457,10 @@ The equivalent file in the repository root is `compose.ascend-web-hunter.yaml`. 
 | Published address of port 7021 | `127.0.0.1` only, on the edge proxy `ascend-web-hunter-edge` | Every interface, on the edge proxy `ascend-web-hunter-edge` |
 | Caddyfile of the edge proxy | Mounted from `./infra/web-hunter-edge/Caddyfile` | Mounted from `./edge/Caddyfile`, a byte-identical copy |
 | Empty password file of the `vnc_password` secret | `./infra/web-hunter-vnc/no-password` | `./vnc/no-password`, a byte-identical copy |
+| Empty default file of the key secrets | `./infra/web-hunter-secret-defaults/empty`, for EXTRACTION_LLM_API_KEY | `./secret-defaults/empty`, a byte-identical copy, for EXTRACTION_LLM_API_KEY and both object store keys |
+| Default file of the `redis_url` secret | `./infra/web-hunter-secret-defaults/redis-url`, holding `redis://host.docker.internal:6379/0` | `./secret-defaults/redis-url`, holding `redis://redis:6379/0` |
+| Secret sources of EXTRACTION_LLM_API_KEY | Four secrets, so the file holds EXTRACTION_LLM_API_KEY, else MINIMAX_API_KEY, else nothing | Two secrets, EXTRACTION_LLM_API_KEY or nothing |
+| Default files of the object store key secrets | `./infra/web-hunter-secret-defaults/floci-access-key` and `floci-secret-key`, the local Floci keys `admin` and `password` | The empty `./secret-defaults/empty` |
 | SearXNG port 9020 | Published on 127.0.0.1 through `SEARXNG_HOST_PORT` so the service can run natively against it | Not published |
 | OTEL variables | Service name and version set. The endpoint is empty by default, so the file alone exports nothing, and the main stack sets it to the platform collector through `compose.ascend-web-hunter.platform.yaml` | Absent |
 | NGROK_AUTHTOKEN | Optional | Required |
@@ -497,6 +503,12 @@ diff edge/Caddyfile ../../../infra/web-hunter-edge/Caddyfile
 
 ```bash
 diff vnc/no-password ../../../infra/web-hunter-vnc/no-password
+```
+
+`secret-defaults/empty` here is a copy of `infra/web-hunter-secret-defaults/empty` in the repository root, an empty file kept byte-identical the same way. `secret-defaults/redis-url` differs from its root counterpart on purpose, see [Differences from the development stack](#differences-from-the-development-stack).
+
+```bash
+diff secret-defaults/empty ../../../infra/web-hunter-secret-defaults/empty
 ```
 
 Each command printing nothing means that pair matches. When you change one file of a pair, change the other in the same commit.

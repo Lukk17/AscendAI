@@ -1,5 +1,6 @@
 {
   "URLBlocklist": ["file://*", "chrome://*", "view-source:*", "devtools://*"],
   "AllowFileSelectionDialogs": false,
-  "PrintingEnabled": false
+  "PrintingEnabled": false,
+  "ExtensionInstallBlocklist": ["*"]
 }

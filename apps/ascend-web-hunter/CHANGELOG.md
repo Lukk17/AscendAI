@@ -565,6 +565,17 @@ after the last of them. The later three add their own lines.
   the Inspect entry. The build checks the Chromium that Patchright and Playwright launch, not a folder pattern. A read
   no longer caches a page under a stored login when the tier that read it replayed no login because Redis failed.
   ADR-012 and ADR-022 D10 record it.
+- No process of the container holds a secret of the service in its environment. Both compose files hand `REDIS_URL`,
+  `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY` and `EXTRACTION_LLM_API_KEY` to the container as compose
+  secret files, the way `VNC_PASSWORD` already arrived, and the settings read them through the new
+  `REDIS_URL_FILE`, `OBJECT_STORE_S3_ACCESS_KEY_FILE`, `OBJECT_STORE_S3_SECRET_KEY_FILE` and
+  `EXTRACTION_LLM_API_KEY_FILE`. A secret set both ways, or a file the service cannot read as UTF-8 text, stops it at
+  startup with a message that names the setting only. The four values are secret values the settings never print.
+  Before, uvicorn and every Playwright and Patchright driver held all four in `/proc/<id>/environ`, which any process
+  of the service user could read. A native run keeps reading the plain variables. The managed Chromium policy also
+  sets `ExtensionInstallBlocklist` to `*`, so the NoVNC window installs no extension. Before, the Chrome Web Store
+  offered its Add to Chrome button there, because Patchright starts Chromium with extensions on. ADR-012 and ADR-022
+  D10 record it.
 
 ## [0.0.15] - <release date>
 

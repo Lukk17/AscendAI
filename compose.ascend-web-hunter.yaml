@@ -240,7 +240,7 @@ services:
       - EXTRACTION_SCHEMA_MAX_BYTES=${EXTRACTION_SCHEMA_MAX_BYTES:-16384}
       - EXTRACTION_LLM_BASE_URL=${EXTRACTION_LLM_BASE_URL-https://api.minimax.io/v1}
       - EXTRACTION_LLM_MODEL=${EXTRACTION_LLM_MODEL-MiniMax-M2.7}
-      - EXTRACTION_LLM_API_KEY=${EXTRACTION_LLM_API_KEY:-${MINIMAX_API_KEY:-}}
+      - EXTRACTION_LLM_API_KEY_FILE=/run/secrets/extraction_llm_api_key
       - EXTRACTION_LLM_MAX_INPUT_CHARS=${EXTRACTION_LLM_MAX_INPUT_CHARS:-60000}
       - EXTRACTION_LLM_TIMEOUT_SECONDS=${EXTRACTION_LLM_TIMEOUT_SECONDS:-60}
       - RECIPE_TTL_SECONDS=${RECIPE_TTL_SECONDS:-604800}
@@ -260,8 +260,8 @@ services:
       - READ_CACHE_PURGE_RECONNECT_SECONDS=${READ_CACHE_PURGE_RECONNECT_SECONDS:-5}
       - OBJECT_STORE_S3_ENDPOINT=${OBJECT_STORE_S3_ENDPOINT:-http://host.docker.internal:4566}
       - OBJECT_STORE_S3_PUBLIC_ENDPOINT=${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}
-      - OBJECT_STORE_S3_ACCESS_KEY=${OBJECT_STORE_S3_ACCESS_KEY:-admin}
-      - OBJECT_STORE_S3_SECRET_KEY=${OBJECT_STORE_S3_SECRET_KEY:-password}
+      - OBJECT_STORE_S3_ACCESS_KEY_FILE=/run/secrets/object_store_s3_access_key
+      - OBJECT_STORE_S3_SECRET_KEY_FILE=/run/secrets/object_store_s3_secret_key
       - ASCEND_MODULES=${COMPOSE_PROFILES:-}
       - DOWNLOAD_MAX_BYTES=${DOWNLOAD_MAX_BYTES:-104857600}
       - DOWNLOAD_TIMEOUT_SECONDS=${DOWNLOAD_TIMEOUT_SECONDS:-300}
@@ -322,10 +322,7 @@ services:
       - CRAWL_SITEMAP_TIMEOUT_SECONDS=${CRAWL_SITEMAP_TIMEOUT_SECONDS:-60}
       - CRAWL_MAX_DELAY_SECONDS=${CRAWL_MAX_DELAY_SECONDS:-60}
       - PUBLIC_VNC_URL=http://ngrok-ascend-web-hunter:4040/api/tunnels
-      # Defaults to this machine's own external-prerequisite Redis. Override
-      # to redis://redis:6379/0 to point at the optional bundled instance
-      # above once it's running (`docker compose --profile redis up`).
-      - REDIS_URL=${REDIS_URL:-redis://host.docker.internal:6379/0}
+      - REDIS_URL_FILE=/run/secrets/redis_url
       - NOVNC_TIMEOUT_SECONDS=600
       - NOVNC_PUBLIC_URL=${NOVNC_PUBLIC_URL:-}
       - NOVNC_MAX_CONCURRENT_FLOWS=${NOVNC_MAX_CONCURRENT_FLOWS:-4}
@@ -346,6 +343,14 @@ services:
     secrets:
       - source: vnc_password${VNC_PASSWORD:+_from_env}
         target: vnc_password
+      - source: web_hunter_redis_url${REDIS_URL:+_from_env}
+        target: redis_url
+      - source: web_hunter_object_store_s3_access_key${OBJECT_STORE_S3_ACCESS_KEY:+_from_env}
+        target: object_store_s3_access_key
+      - source: web_hunter_object_store_s3_secret_key${OBJECT_STORE_S3_SECRET_KEY:+_from_env}
+        target: object_store_s3_secret_key
+      - source: web_hunter_extraction_llm_api_key${MINIMAX_API_KEY:+_minimax}${EXTRACTION_LLM_API_KEY:+_from_env}
+        target: extraction_llm_api_key
     tmpfs:
       - /run/vnc:uid=10001,gid=10001,mode=0700
     shm_size: "2gb"
@@ -449,6 +454,26 @@ secrets:
     file: ./infra/web-hunter-vnc/no-password
   vnc_password_from_env:
     environment: VNC_PASSWORD
+  web_hunter_redis_url:
+    file: ./infra/web-hunter-secret-defaults/redis-url
+  web_hunter_redis_url_from_env:
+    environment: REDIS_URL
+  web_hunter_object_store_s3_access_key:
+    file: ./infra/web-hunter-secret-defaults/floci-access-key
+  web_hunter_object_store_s3_access_key_from_env:
+    environment: OBJECT_STORE_S3_ACCESS_KEY
+  web_hunter_object_store_s3_secret_key:
+    file: ./infra/web-hunter-secret-defaults/floci-secret-key
+  web_hunter_object_store_s3_secret_key_from_env:
+    environment: OBJECT_STORE_S3_SECRET_KEY
+  web_hunter_extraction_llm_api_key:
+    file: ./infra/web-hunter-secret-defaults/empty
+  web_hunter_extraction_llm_api_key_minimax:
+    environment: MINIMAX_API_KEY
+  web_hunter_extraction_llm_api_key_from_env:
+    environment: EXTRACTION_LLM_API_KEY
+  web_hunter_extraction_llm_api_key_minimax_from_env:
+    environment: EXTRACTION_LLM_API_KEY
 
 volumes:
   clamavdb:

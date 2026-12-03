@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 import boto3
 import pytest
 from botocore.stub import Stubber
+from pydantic import SecretStr
 
 from src.config.config import settings
 from src.crawl.result_store import RESULT_EXPIRY_RULE_ID
@@ -25,8 +26,8 @@ def _client() -> Any:
 
 @pytest.fixture(autouse=True)
 def store_keys(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "OBJECT_STORE_S3_ACCESS_KEY", "test")
-    monkeypatch.setattr(settings, "OBJECT_STORE_S3_SECRET_KEY", secrets.token_hex(8))
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_ACCESS_KEY", SecretStr("test"))
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_SECRET_KEY", SecretStr(secrets.token_hex(8)))
 
 
 def _store() -> tuple[ObjectStore, Stubber]:

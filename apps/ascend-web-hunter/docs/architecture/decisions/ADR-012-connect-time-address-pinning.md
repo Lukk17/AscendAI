@@ -311,6 +311,45 @@ read its environment. Keyboard DevTools in the window was not proven blocked, an
   files of this amendment mounted it passed, and with the stock desktop and the policy of commit `fcc3bb4` 10 of its
   tests and the policy test failed. Without any policy its 5 DevTools tests and its print test failed.
 
+## Amendment, 2026-12-03 (security review of commit `eef2e50`): no process holds a service secret and the window installs no extension
+
+`REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY` and `EXTRACTION_LLM_API_KEY` reached the container
+as variables, so uvicorn and every Playwright and Patchright driver it started held them in `/proc/<id>/environ`, which
+any program running as `webhunter` can read. Patchright starts Chromium without `--disable-extensions`, and the Chrome Web
+Store offered its Add to Chrome button in the window, so a human could install an extension that reads every page.
+
+- Both compose files hand the four secrets to the container as compose secrets with an `environment:` source, the way
+  `VNC_PASSWORD` already arrived, mounted at `/run/secrets/<name>`, and set only `REDIS_URL_FILE`,
+  `OBJECT_STORE_S3_ACCESS_KEY_FILE`, `OBJECT_STORE_S3_SECRET_KEY_FILE` and `EXTRACTION_LLM_API_KEY_FILE`. While a
+  variable is unset, compose mounts a default file instead, from `infra/web-hunter-secret-defaults/` or
+  `deploy-standalone/secret-defaults/`. `src/config/secret_files.py` reads each file once when the settings load, drops
+  one final line feed, applies the rules of the variable and writes nothing into `os.environ`. A secret set both ways,
+  or a file setting naming no file the service can read as UTF-8 text, stops the service with a message naming the
+  setting only. boto3 and the rate limiter get the values as arguments. A native run keeps the plain variables.
+  Measured on 2026-12-03 with Docker Compose: an `environment:` source reads `.env` too, the file is owned by root with
+  mode 0444 and holds the value with no line feed, and the configured environment of the container holds only the
+  `_FILE` variable.
+- Measured in throwaway containers of the image built on 2026-11-23, with the files of this change mounted over it. With
+  the four secrets as `-e` variables and the policy of `eef2e50`, uvicorn and every Playwright and Patchright driver held
+  all four names, and no Chromium or Camoufox process did. Started with the `_FILE` settings and the files mounted at
+  `/run/secrets/`, the service read Redis from its file and `/ready` showed Redis ok, and no uvicorn, driver or browser
+  process held a secret name. Chromium writes its process titles over the memory `/proc/<id>/environ` shows, so for a
+  Chromium process that read is weaker, and the renderer test of the second amendment of this date proves the browser
+  environment itself.
+- `novnc/chromium-policy.json` sets `ExtensionInstallBlocklist` to `*`. Measured with uBlock Origin Lite on the Chrome
+  Web Store: under the policy of `eef2e50` `chrome.webstorePrivate.getExtensionStatus` answered `installable` in a
+  default profile and in the window context and Add to Chrome was offered, under the new policy it answered
+  `blocked_by_policy` in both and the button was disabled. An unpacked extension given with `--load-extension` ran its
+  worker under the old policy and none under the new one. No other setting was needed.
+  Under the new policy and the `_FILE` settings the automatic tiers and the window still worked in the same container:
+  `tests/integration/test_browser_ssrf.py`, `tests/integration/test_browser_guard_fetch.py`,
+  `tests/integration/test_automatic_browser_display.py` and `tests/integration/test_novnc_window_teardown.py` gave 110
+  passed in 398.01s.
+- `tests/integration/test_process_environment.py` and the extension and policy tests of
+  `tests/integration/test_novnc_window_address_block.py` prove this inside the image, and task 6.2 of
+  `openspec/changes/save-indexeddb-login-state/tasks.md` runs them. `tests/runtime/test_compose_secrets.py` proves both
+  compose files give the service no secret as a variable.
+
 ## Context
 
 `is_safe_external_url` resolves a hostname with `socket.getaddrinfo`, checks every address it gets back against the

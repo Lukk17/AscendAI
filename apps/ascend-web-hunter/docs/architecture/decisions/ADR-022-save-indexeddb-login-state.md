@@ -128,6 +128,10 @@ answer in the read cache only when every stored session replay of the tier that 
 key, so a page a tier read anonymously because its replay could not reach Redis is never cached under a login. ADR-012
 records the locked NoVNC desktop, the empty environment of its programs, the DevTools and print block of the window and
 the build check of the Chromium of both drivers from the same review.
+Amended a thirty-third time on 2026-12-03 after the security review of commit `eef2e50`: in D10 `REDIS_URL` may be read
+from the file `REDIS_URL_FILE` names, and both compose files hand it, the object store keys and `EXTRACTION_LLM_API_KEY`
+to the container as compose secret files, so neither uvicorn nor any driver or browser it starts holds one in its
+environment. ADR-012 records the secret files and the extension block of the NoVNC window from the same review.
 
 ## Context
 
@@ -775,7 +779,11 @@ which the subscriber drops its whole read cache once. A `health_check_interval` 
 of `REDIS_URL` also refuses a path other than empty, `/`, or `/` and 1 to 5 ASCII digits, port 0, and `redis+unix`
 anywhere in the value, because the rate limiter of `limits` rewrites a value that starts with `redis+unix` and
 redis-py would read the rest. `REDIS_URL` is a pydantic `SecretStr`, so a repr or a dump of the settings shows
-`**********`, and the service unwraps it only where a Redis client or the rate limiter is built. The readiness probe
+`**********`, and the service unwraps it only where a Redis client or the rate limiter is built. Since the
+thirty-third amendment the settings read it from the file `REDIS_URL_FILE` names when that is set, once when they load,
+with the same rule, one final line feed dropped, and refuse a value set both ways or a file they cannot read as UTF-8
+text with a message that names the setting only. Both compose files mount it as the compose secret file
+`/run/secrets/redis_url`, so it is in the environment of no process of the container. The readiness probe
 pings through the client of the cookie manager instead of building a client per probe, and logs only the exception
 type. The startup banner takes the host and port of its Redis check from redis-py's `parse_url`, so a bracketed IPv6
 host with a zone is checked at the address redis-py connects to.
@@ -1126,6 +1134,9 @@ all seven checks of that time to the library guard, and its tests for status and
   and once more for each stored session replay of its tiers.
 - A `REDIS_URL` with a path such as `/0/extra` or `/abc`, a database number of more than 5 digits, port 0, or
   `redis+unix` anywhere in it stops the service at settings load.
+- Under compose `REDIS_URL` reaches the service only as the file `/run/secrets/redis_url`, which needs Docker Compose
+  2.6.0 or newer. `REDIS_URL` and `REDIS_URL_FILE` set together, or a `REDIS_URL_FILE` the service cannot read, stop it
+  at settings load. A native run keeps reading the variable.
 
 ## Alternatives considered
 

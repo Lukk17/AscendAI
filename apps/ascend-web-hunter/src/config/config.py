@@ -7,6 +7,7 @@ from ascend_python_common.settings import CsvTuple, RateLimit, ServiceSettings, 
 from pydantic import Field, SecretStr, field_validator, model_validator
 
 from src.config.display import check_display_pair, parse_display_size
+from src.config.secret_files import read_secret_files
 from src.download.families import DOWNLOAD_MODULE, FILE_FAMILIES
 from src.session.profile_pattern import PROFILE_PATTERN, is_valid_profile
 from src.storage.readable_redis_url import require_readable_redis_url
@@ -270,6 +271,12 @@ class Settings(ServiceSettings):
         default=SecretStr("redis://127.0.0.1:6379/0"),
         description="Redis connection URL for cookie storage",
     )
+    REDIS_URL_FILE: str = Field(
+        default="",
+        description=(
+            "Path of a file holding REDIS_URL, read once when the settings load. Set only one of the two."
+        ),
+    )
 
     # Session TTLs
     SESSION_AUTH_TTL_SECONDS: int = Field(
@@ -477,10 +484,15 @@ class Settings(ServiceSettings):
         default="",
         description="Model name sent to the extraction endpoint.",
     )
-    EXTRACTION_LLM_API_KEY: str = Field(
+    EXTRACTION_LLM_API_KEY: SecretStr = Field(
+        default=SecretStr(""),
+        description="API key for the extraction endpoint. Empty when unset.",
+    )
+    EXTRACTION_LLM_API_KEY_FILE: str = Field(
         default="",
         description=(
-            "API key for the extraction endpoint, read from the repository .env file only. Empty when unset."
+            "Path of a file holding EXTRACTION_LLM_API_KEY, read once when the settings load. "
+            "Set only one of the two."
         ),
     )
     EXTRACTION_LLM_MAX_INPUT_CHARS: int = Field(
@@ -736,13 +748,27 @@ class Settings(ServiceSettings):
             "Required while the module web-download is on."
         ),
     )
-    OBJECT_STORE_S3_ACCESS_KEY: str = Field(
-        default="",
+    OBJECT_STORE_S3_ACCESS_KEY: SecretStr = Field(
+        default=SecretStr(""),
         description="Access key of the store.",
     )
-    OBJECT_STORE_S3_SECRET_KEY: str = Field(
+    OBJECT_STORE_S3_ACCESS_KEY_FILE: str = Field(
         default="",
+        description=(
+            "Path of a file holding OBJECT_STORE_S3_ACCESS_KEY, read once when the settings load. "
+            "Set only one of the two."
+        ),
+    )
+    OBJECT_STORE_S3_SECRET_KEY: SecretStr = Field(
+        default=SecretStr(""),
         description="Secret key of the store.",
+    )
+    OBJECT_STORE_S3_SECRET_KEY_FILE: str = Field(
+        default="",
+        description=(
+            "Path of a file holding OBJECT_STORE_S3_SECRET_KEY, read once when the settings load. "
+            "Set only one of the two."
+        ),
     )
 
     ASCEND_MODULES: CsvTuple = Field(
@@ -931,6 +957,11 @@ class Settings(ServiceSettings):
         default=60.0,
         description="Seconds after which an open breaker moves to half-open and allows one probe.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_secret_files(cls, data: dict[str, object]) -> dict[str, object]:
+        return read_secret_files(data)
 
     @model_validator(mode="after")
     def _validate_novnc_display_size(self) -> "Settings":

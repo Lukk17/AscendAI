@@ -1,12 +1,14 @@
 import secrets
 from pathlib import Path
+from unittest.mock import patch
 
 import boto3
 import pytest
 from botocore.exceptions import ClientError
 from botocore.stub import Stubber
+from pydantic import SecretStr
 
-from src.storage.object_store import ObjectStore, build_client
+from src.storage.object_store import ObjectStore, build_client, build_signing_client
 
 _ACCESS_KEY = "test"
 _SECRET_KEY = secrets.token_hex(8)
@@ -35,6 +37,46 @@ def test_build_client_uses_configured_endpoint(monkeypatch: pytest.MonkeyPatch) 
 
     # then
     assert client.meta.endpoint_url == "http://localhost:4566"
+
+
+@pytest.mark.parametrize("build", [build_client, build_signing_client], ids=["client", "signing-client"])
+def test_a_client_gets_the_plain_keys_of_the_settings(build: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    # given
+    from src.config.config import settings
+
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_ACCESS_KEY", SecretStr(_ACCESS_KEY))
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_SECRET_KEY", SecretStr(_SECRET_KEY))
+
+    # when
+    with patch("src.storage.object_store.boto3.client", autospec=True) as client:
+        assert callable(build)
+        build()
+
+    # then
+    keys = client.call_args.kwargs
+    assert keys["aws_access_key_id"] == _ACCESS_KEY
+    assert keys["aws_secret_access_key"] == _SECRET_KEY
+
+
+@pytest.mark.parametrize("build", [build_client, build_signing_client], ids=["client", "signing-client"])
+def test_empty_keys_leave_boto3_to_its_own_credentials(
+    build: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    from src.config.config import settings
+
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_ACCESS_KEY", SecretStr(""))
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_SECRET_KEY", SecretStr(""))
+
+    # when
+    with patch("src.storage.object_store.boto3.client", autospec=True) as client:
+        assert callable(build)
+        build()
+
+    # then
+    keys = client.call_args.kwargs
+    assert keys["aws_access_key_id"] is None
+    assert keys["aws_secret_access_key"] is None
 
 
 @pytest.fixture
@@ -222,8 +264,8 @@ def test_presign_get(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
     from src.config.config import settings
 
-    monkeypatch.setattr(settings, "OBJECT_STORE_S3_ACCESS_KEY", _ACCESS_KEY)
-    monkeypatch.setattr(settings, "OBJECT_STORE_S3_SECRET_KEY", _SECRET_KEY)
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_ACCESS_KEY", SecretStr(_ACCESS_KEY))
+    monkeypatch.setattr(settings, "OBJECT_STORE_S3_SECRET_KEY", SecretStr(_SECRET_KEY))
     store, stubber = _store()
 
     # when
