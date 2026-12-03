@@ -8,7 +8,8 @@ does not see requests a service worker makes. The handler:
 2. runs ``check_fetch_uri`` on the request URL with the web-hunter policy, so
    every page load, frame, popup navigation and subresource is checked before
    the browser connects. ``data:`` and ``blob:`` URLs make no network request
-   and pass. Any other scheme is refused;
+   and pass, and so do the files Chromium's built-in PDF viewer loads for
+   itself. Any other scheme is refused;
 3. on a refusal, aborts with ``route.abort("blockedbyclient")``. A refused
    navigation of the main frame of the page being read is recorded in the
    ``refused_navigations`` list the caller passed to ``install_browser_guard``,
@@ -116,6 +117,10 @@ _BROWSER_GONE_MARKERS = (
 
 _PASS_THROUGH_SCHEMES = frozenset({"data", "blob"})
 _FETCHABLE_SCHEMES = frozenset({"http", "https"})
+_PDF_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/"
+_PDF_VIEWER_PAGE = f"{_PDF_VIEWER}index.html"
+PDF_EMBEDDER_STYLESHEET = f"{_PDF_VIEWER}pdf_embedder.css"
+_PDF_VIEWER_FILES = (_PDF_VIEWER, "chrome://resources/")
 
 
 def looks_like_browser_gone(exc: BaseException) -> bool:
@@ -166,7 +171,7 @@ async def handle_guarded_route(
         return
 
     scheme = urlsplit(request_url).scheme.lower()
-    if scheme in _PASS_THROUGH_SCHEMES:
+    if scheme in _PASS_THROUGH_SCHEMES or _loads_a_pdf_viewer_file(route.request):
         await route.continue_()
 
         return
@@ -210,6 +215,20 @@ def _known_frame(request: Request) -> Frame | None:
         return request.frame
     except _BROWSER_ERRORS:
         return None
+
+
+def _loads_a_pdf_viewer_file(request: Request) -> bool:
+    """True for a file the built-in PDF viewer loads into its own frame, and for the one stylesheet of the
+    page Chromium wraps around a PDF."""
+    if not request.url.startswith(_PDF_VIEWER_FILES) or request.is_navigation_request():
+        return False
+
+    if request.url == PDF_EMBEDDER_STYLESHEET and request.resource_type == "stylesheet":
+        return True
+
+    frame = _known_frame(request)
+
+    return frame is not None and frame.url == _PDF_VIEWER_PAGE and frame.parent_frame is not None
 
 
 async def guarded_goto(page: Page, url: str, **goto_options: Any) -> Response | None:

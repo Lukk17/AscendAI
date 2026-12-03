@@ -658,6 +658,20 @@ A document address refused for its size (above `DOCUMENT_MAX_BYTES`). No HTML ti
 }
 ```
 
+A PDF that could not be converted, for example because `DOCLING_SERVE_URL` is empty. No human tier runs:
+
+```json
+{
+  "url": "https://arxiv.org/pdf/2301.00001",
+  "content": "",
+  "status": "error",
+  "reason": "all_tiers_failed",
+  "error": "All extraction methods failed for https://arxiv.org/pdf/2301.00001",
+  "route": "pdf",
+  "routing_error": "route_disabled"
+}
+```
+
 Human intervention required (HTTP 428 problem body on REST, structured result on MCP):
 
 ```json

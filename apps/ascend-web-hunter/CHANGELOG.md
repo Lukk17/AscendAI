@@ -611,6 +611,14 @@ after the last of them. The later three add their own lines.
   cookie stored for the other site of a redirect, or any tier read without a login cookie no browser restores. The
   refusal of a Chromium that cannot start its sandbox carries no inner error. An Ubuntu host needs no change for the
   sandbox while the container keeps Docker's default AppArmor profile. ADR-022 D10 and D16 record it.
+- A PDF opened in an intervention window renders. Before, the request guard refused the files of Chromium's built-in PDF
+  viewer and the window showed a small empty frame. Every other `chrome://` and `chrome-extension://` request stays
+  refused. ADR-012 records it.
+- A PDF is converted by docling-serve whatever its address, such as `https://arxiv.org/pdf/2301.00001`, also in a read
+  with links and in a crawl. Before, only a read without links of an address ending in `.pdf` was. A PDF that could not
+  be converted, for example because `DOCLING_SERVE_URL` is empty, answers `all_tiers_failed` with a `routing_error` and
+  asks for no human help. Before, the read could succeed with the menu of a browser's PDF viewer or the raw source of
+  the file as the page text.
 
 ## [0.0.15] - <release date>
 

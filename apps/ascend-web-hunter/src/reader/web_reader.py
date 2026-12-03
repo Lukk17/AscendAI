@@ -42,7 +42,7 @@ from src.reader.cloudflare.challenge_signals import (
     record_window_verdict,
 )
 from src.reader.cloudflare.cookie_manager import cookie_manager, recording_replayed_logins
-from src.reader.document_router import RouteResult, route_document
+from src.reader.document_router import RouteResult, is_pdf_page, route_document
 from src.reader.extraction import extract_structured, extract_tables, extract_text_with_fallback
 from src.reader.link_annotator import annotate_links
 from src.reader.recipe_store import build_object, names_whole_document, replay_valid
@@ -71,6 +71,7 @@ SESSION_EXPIRED_STATUS = "session_expired"
 _challenge_verdict: ContextVar[ChallengeVerdict | None] = ContextVar(
     "web_reader_challenge_verdict", default=None
 )
+_pdf_served: ContextVar[bool] = ContextVar("web_reader_pdf_served", default=False)
 
 TierName = Literal[
     "1-beautifulsoup",
@@ -741,6 +742,49 @@ class WebReader:
             return {"route": "pdf", "routing_error": routed.error if routed else "download_failed"}
         return {"route": "pdf", "content": routed.content}
 
+    async def _document_answer(
+        self,
+        routed: RouteResult | None,
+        key: ReadCacheKey | None,
+        fmt: str,
+        profile: str | None,
+        *,
+        include_links: bool = False,
+    ) -> PageResult | None:
+        """The answer of a read its document route ends, or None while the HTML extraction still has to."""
+        if routed is not None and routed.ok:
+            document = PageResult(self._routed_document(routed))
+            if include_links:
+                document["links"] = {}
+            self._cache_result(await _still_current(key, profile), fmt, document)
+
+            return document
+        if routed is not None and routed.ends_read:
+            return PageResult(self._refused_document(routed))
+
+        return None
+
+    async def _unserved_answer(
+        self,
+        url: str,
+        direct: RouteResult | None,
+        key: ReadCacheKey | None,
+        fmt: str,
+        profile: str | None,
+        failure: dict[str, Any],
+        *,
+        include_links: bool = False,
+    ) -> PageResult:
+        """The answer of a read no tier served: the PDF a tier found, routed unless *direct* already was, else
+        *failure*."""
+        if direct is None and _pdf_served.get():
+            direct = await route_document(url, served_pdf=True)
+            document = await self._document_answer(direct, key, fmt, profile, include_links=include_links)
+            if document is not None:
+                return document
+
+        return PageResult(self._with_routing_error(failure, direct))
+
     async def read(
         self,
         url: str,
@@ -783,6 +827,7 @@ class WebReader:
         With *use_read_cache* false the read neither answers from nor writes to the read cache.
         """
         _challenge_verdict.set(None)
+        _pdf_served.set(False)
         if await self._session_expired(url, profile):
             return PageResult(self._create_session_expired_response(url, profile))
 
@@ -801,13 +846,9 @@ class WebReader:
             return PageResult.of(cached)
 
         direct = await route_document(url)
-        if direct is not None and direct.ok:
-            routed = PageResult(self._routed_document(direct))
-            self._cache_result(await _still_current(key, profile), fmt, routed)
-
-            return routed
-        if direct is not None and direct.ends_read:
-            return PageResult(self._refused_document(direct))
+        document = await self._document_answer(direct, key, fmt, profile)
+        if document is not None:
+            return document
 
         logger.info(
             "Reading URL: %s (heavy_mode: %s, profile: %s, tier: %s)",
@@ -840,7 +881,7 @@ class WebReader:
                 served_key = await _still_current(_replayed_with(key, replayed), profile)
 
                 return PageResult.of(self._finish_read(served_key, fmt, result, direct))
-            if self._landed_on_login():
+            if self._landed_on_login() or _pdf_served.get():
                 break
 
         login_landing = self._landed_on_login()
@@ -859,14 +900,11 @@ class WebReader:
 
                 return PageResult.of(self._finish_read(served_key, fmt, novnc_result, direct))
 
-        return PageResult.of(
-            self._with_routing_error(
-                self._create_failure_response(
-                    url, budget_exhausted=budget_exhausted, login_required=login_landing
-                ),
-                direct,
-            )
+        failure = self._create_failure_response(
+            url, budget_exhausted=budget_exhausted, login_required=login_landing
         )
+
+        return await self._unserved_answer(url, direct, key, fmt, profile, failure)
 
     async def read_with_links(
         self,
@@ -910,6 +948,7 @@ class WebReader:
         With *use_read_cache* false the read neither answers from nor writes to the read cache.
         """
         _challenge_verdict.set(None)
+        _pdf_served.set(False)
         if await self._session_expired(url, profile):
             return PageResult(self._create_session_expired_response(url, profile))
 
@@ -956,7 +995,7 @@ class WebReader:
                     return result
 
                 logger.info("Strategy %s validation failed after annotation.", name)
-            if self._landed_on_login():
+            if self._landed_on_login() or _pdf_served.get():
                 break
 
         login_landing = self._landed_on_login()
@@ -982,11 +1021,11 @@ class WebReader:
 
                     return result
 
-        return PageResult(
-            self._create_failure_response(
-                url, budget_exhausted=budget_exhausted, login_required=login_landing
-            )
+        failure = self._create_failure_response(
+            url, budget_exhausted=budget_exhausted, login_required=login_landing
         )
+
+        return await self._unserved_answer(url, None, key, "text", profile, failure, include_links=True)
 
     # ------------------------------------------------------------------
     # Internal execution helpers
@@ -994,11 +1033,19 @@ class WebReader:
 
     @staticmethod
     async def _novnc_or_tier_html(name: str, strategy: BaseStrategy, url: str) -> FetchedHtml | str:
+        """The page the tier answered, or an empty one for a PDF, which ends the read."""
         verdict = _challenge_verdict.get()
         if name == NOVNC_STRATEGY_NAME and verdict is not None:
             return await cast("NoVNCStrategy", strategy).get_html(url, verdict)
 
-        return await strategy.get_html(url)
+        page = await strategy.get_html(url)
+        if is_pdf_page(page):
+            logger.info("Strategy %s was served a PDF for %s.", name, address_without_query(url))
+            _pdf_served.set(True)
+
+            return ""
+
+        return page
 
     async def _extract_with_schema(
         self,

@@ -285,6 +285,100 @@ async def test_local_scheme_is_continued_without_a_check(url: str) -> None:
     check.assert_not_awaited()
 
 
+_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai"
+_VIEWER_PAGE = f"{_VIEWER}/index.html"
+
+
+def _make_viewer_route(
+    url: str,
+    *,
+    frame_url: str = _VIEWER_PAGE,
+    resource_type: str = "script",
+    navigation: bool = False,
+    sub_frame: bool = True,
+    frame_exists: bool = True,
+) -> MagicMock:
+    route = _make_route(url, navigation=navigation, sub_frame=sub_frame, frame_exists=frame_exists)
+    route.request.resource_type = resource_type
+    if frame_exists:
+        route.request.frame.url = frame_url
+
+    return route
+
+
+@pytest.mark.parametrize("url", [f"{_VIEWER}/main.js", "chrome://resources/js/assert.js"])
+async def test_the_built_in_pdf_viewer_gets_its_own_files(url: str) -> None:
+    # given
+    route = _make_viewer_route(url)
+
+    # when
+    with _checked(_passing_check()) as check:
+        await _route(route)
+
+    # then
+    route.continue_.assert_awaited_once_with()
+    route.abort.assert_not_awaited()
+    check.assert_not_awaited()
+
+
+async def test_the_page_around_the_pdf_viewer_gets_its_one_stylesheet() -> None:
+    # given
+    route = _make_viewer_route(
+        f"{_VIEWER}/pdf_embedder.css", frame_url="https://example.com/a.pdf", resource_type="stylesheet"
+    )
+
+    # when
+    await _route(route)
+
+    # then
+    route.continue_.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        _make_viewer_route(f"{_VIEWER}/main.js", frame_url="https://example.com/"),
+        _make_viewer_route(f"{_VIEWER}/main.js", frame_url=f"{_VIEWER_PAGE}?file:///etc/passwd"),
+        _make_viewer_route(f"{_VIEWER}/main.js", frame_url=f"{_VIEWER}/pdf_embedder.css"),
+        _make_viewer_route(f"{_VIEWER}/main.js", sub_frame=False),
+        _make_viewer_route(f"{_VIEWER}/main.js", frame_exists=False),
+        _make_viewer_route(_VIEWER_PAGE, navigation=True),
+        _make_viewer_route(f"{_VIEWER}/pdf_embedder.css", frame_url="https://example.com/"),
+        _make_viewer_route(f"{_VIEWER}.example/main.js"),
+        _make_viewer_route("chrome-extension://nkeimhogjdpnpccoofpliimaahmaaome/background.js"),
+        _make_viewer_route("chrome://resources.example/js/assert.js"),
+        _make_viewer_route("chrome://version/"),
+        _make_viewer_route("chrome-untrusted://resources/js/assert.js"),
+        _make_viewer_route("file:///etc/passwd"),
+    ],
+    ids=[
+        "a web page",
+        "the viewer with an address to open",
+        "another page of the viewer",
+        "the viewer opened by its own address",
+        "a request without a frame",
+        "a navigation",
+        "the stylesheet as a script",
+        "a longer extension id",
+        "another extension",
+        "a longer chrome host",
+        "a chrome page",
+        "another browser scheme",
+        "a local file",
+    ],
+)
+async def test_every_other_use_of_the_pdf_viewer_files_is_refused(route: MagicMock) -> None:
+    # given
+    refused: list[str] = []
+
+    # when
+    await _route(route, refused=refused)
+
+    # then
+    route.abort.assert_awaited_once_with("blockedbyclient")
+    route.continue_.assert_not_awaited()
+
+
 async def test_ftp_url_is_refused() -> None:
     # given
     route = _make_route("ftp://example.com/file.txt")

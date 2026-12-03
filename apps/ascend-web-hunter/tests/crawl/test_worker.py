@@ -21,6 +21,7 @@ from src.crawl.models import CrawlRequest, JobRecord
 from src.crawl.result_store import RecrawlStore, ResultStore, page_object_key, recrawl_scope
 from src.crawl.robots import ROBOTS_SKIP_REASON, RobotsStore, SitemapAllowance, _CachedRules
 from src.crawl.worker import Worker, seed_domains
+from src.reader.document_router import RouteResult
 from src.reader.extraction import extract_structured, extract_tables
 from src.reader.strategies.base_strategy import FetchedHtml
 from src.reader.web_reader import TIER_ORDER, OutputFormat, PageResult, TierName, WebReader, _cache_key
@@ -2099,6 +2100,32 @@ async def test_crawl_read_skips_a_read_cache_another_read_filled_and_leaves_noth
     assert "fresh words" in stored_page
     assert "another tenant" not in stored_page
     assert reader._memory_cache == prefilled
+    assert (await _stored(redis, record.job_id)).counts.fetched == 1
+
+
+@pytest.mark.parametrize("output_format", ["text", "structured"])
+async def test_a_crawled_pdf_without_a_pdf_suffix_is_stored_as_its_markdown(
+    redis: FakeRedis, results: FakeResults, monkeypatch: pytest.MonkeyPatch, output_format: OutputFormat
+) -> None:
+    # given an address whose first tier is served a PDF
+    url = "https://example.com/pdf/2301.00001"
+    reader = WebReader()
+    tier = MagicMock()
+    tier.get_html = AsyncMock(return_value="%PDF-1.7")
+
+    async def route(_url: str, *, served_pdf: bool = False) -> RouteResult | None:
+        return RouteResult("pdf", "# Paper", None) if served_pdf else None
+
+    monkeypatch.setattr(reader, "_select_strategies", AsyncMock(return_value={"1-beautifulsoup": tier}))
+    monkeypatch.setattr("src.reader.web_reader.route_document", route)
+    worker = _make_worker(redis, reader, results, monkeypatch)
+    _, record = await _submit(redis, [url], output_format=output_format)
+
+    # when
+    await _drain(worker)
+
+    # then
+    assert results.text[page_object_key("acme", record.job_id, url, output_format)] == "# Paper"
     assert (await _stored(redis, record.job_id)).counts.fetched == 1
 
 

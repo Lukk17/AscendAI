@@ -1,7 +1,7 @@
 """Non-HTML routing to the platform services.
 
-A PDF (by magic bytes or a ``.pdf`` suffix) goes to docling-serve
-(``POST /v1/convert/file``, Markdown out). An image goes to the ascend-ocr job
+A PDF (by magic bytes or a ``.pdf`` suffix, or because a read tier was served
+one) goes to docling-serve (``POST /v1/convert/file``, Markdown out). An image goes to the ascend-ocr job
 API: ``POST /v1/ocr/jobs``, then ``GET /v1/ocr/jobs/{job_id}`` until the job
 is final, then the result is read capped at ``DOCUMENT_MAX_BYTES``, and
 ``DELETE /v1/ocr/jobs/{job_id}`` runs in the background once the read ends in
@@ -29,7 +29,7 @@ import httpx
 from src.config.config import settings
 from src.fetch.byte_fetch import DocumentTooLargeError, FetchedFile, RefusalKind, stream_to_file
 from src.observability.safe_address import address_without_query
-from src.reader.browser_guard import web_hunter_fetch_policy
+from src.reader.browser_guard import PDF_EMBEDDER_STYLESHEET, web_hunter_fetch_policy
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +42,11 @@ ROUTE_ERROR_FILE_TOO_LARGE = "file_too_large"
 _PDF_SUFFIXES = frozenset({".pdf"})
 _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff"})
 _AUDIO_SUFFIXES = frozenset({".mp3", ".wav", ".ogg", ".m4a", ".flac"})
+_PDF_SIGNATURE = "%PDF"
+_PDF_VIEWER_MARKUP = (
+    '<script src="resource://pdf.js/',
+    f'<link rel="stylesheet" href="{PDF_EMBEDDER_STYLESHEET}"',
+)
 
 DOCLING_CONVERT_PATH = "/v1/convert/file"
 OCR_SUBMIT_PATH = "/v1/ocr/jobs"
@@ -91,7 +96,7 @@ def sniff_route(path: Path) -> str | None:
             head = handle.read(16)
     except OSError:
         return None
-    if head.startswith(b"%PDF"):
+    if head.startswith(_PDF_SIGNATURE.encode()):
         return ROUTE_PDF
     if head.startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8")):
         return ROUTE_IMAGE
@@ -99,6 +104,11 @@ def sniff_route(path: Path) -> str | None:
         return ROUTE_AUDIO
 
     return None
+
+
+def is_pdf_page(page: str) -> bool:
+    """True when a tier answered a PDF: the file itself, or the page of a browser's built-in PDF viewer."""
+    return page.startswith(_PDF_SIGNATURE) or any(markup in page for markup in _PDF_VIEWER_MARKUP)
 
 
 class _SharedClientHolder:
@@ -180,7 +190,7 @@ async def _convert_pdf(url: str, path: Path, client: httpx.AsyncClient) -> Route
         with path.open("rb") as handle:
             response = await client.post(
                 f"{base}{DOCLING_CONVERT_PATH}",
-                files={"files": (_spool_name(url), handle, "application/pdf")},
+                files={"files": (Path(_spool_name(url)).with_suffix(".pdf").name, handle, "application/pdf")},
                 data={"options": '{"to_formats": ["md"]}'},
                 timeout=settings.OCR_ROUTE_TIMEOUT_SECONDS,
             )
@@ -433,9 +443,15 @@ _ROUTERS = {
 }
 
 
-async def route_document(url: str, client: httpx.AsyncClient | None = None) -> RouteResult | None:
-    """Route one direct document read, or None when the URL is not routable."""
-    guessed = route_for_suffix(url)
+async def route_document(
+    url: str, client: httpx.AsyncClient | None = None, *, served_pdf: bool = False
+) -> RouteResult | None:
+    """Route one direct document read, or None when the URL is not routable.
+
+    With *served_pdf* a tier was served a PDF at *url*, so it is routed whatever its suffix.
+    """
+    suffix_route = route_for_suffix(url)
+    guessed = ROUTE_PDF if served_pdf else suffix_route
     if guessed is None:
         return None
     active = client if client is not None else shared_client()
@@ -446,7 +462,9 @@ async def route_document(url: str, client: httpx.AsyncClient | None = None) -> R
     if path is None:
         return RouteResult(guessed, None, "download_failed")
     try:
-        route = sniff_route(path) or guessed
+        route = sniff_route(path) or suffix_route
+        if route is None:
+            return RouteResult(guessed, None, "download_failed")
         return await _ROUTERS[route](url, path, active)
     finally:
         if path not in _HANDED_OVER_SPOOLS:

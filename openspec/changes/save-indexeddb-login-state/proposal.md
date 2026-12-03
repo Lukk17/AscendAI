@@ -19,6 +19,7 @@ The owner decided on 2026-11-24 (decision 142) that ascend-web-hunter must keep 
 ### Modified Capabilities
 
 - `web-search-authenticated-sessions`: the captured state, the replay, the login state rule and the import name IndexedDB, and the replay names the stored user agent.
+- `web-search-structured-extraction`: a PDF a tier is served goes through its document route, whatever its address.
 
 ## Impact
 

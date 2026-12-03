@@ -168,6 +168,44 @@ def _response_listener(page: MagicMock) -> Callable[[Any], None]:
     raise AssertionError("no response listener was registered on the page")
 
 
+_PDF_EMBEDDER_HTML = (
+    '<html><head><link rel="stylesheet" '
+    'href="chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/pdf_embedder.css"></head>'
+    '<body><embed type="application/x-google-chrome-pdf"></body></html>'
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("wiring", "read"), _TIERS)
+async def test_a_tier_answers_the_page_around_a_pdf_and_no_challenge(wiring: Any, read: Any) -> None:
+    # given
+    page = _page()
+    page.content = AsyncMock(return_value=_PDF_EMBEDDER_HTML)
+
+    # when
+    with wiring(_context(page)):
+        html = await read(_URL)
+
+    # then
+    assert html == _PDF_EMBEDDER_HTML
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("wiring", "read"), _TIERS)
+async def test_a_wall_that_shows_a_pdf_is_still_a_challenge(
+    wiring: Any, read: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    monkeypatch.setattr(settings, "CHALLENGE_CLEAR_WAIT_SECONDS", 0)
+    page = _page()
+    page.content = AsyncMock(return_value=_PDF_EMBEDDER_HTML)
+    page.goto = AsyncMock(return_value=_response(403, _CHALLENGE_HEADERS))
+
+    # when / then
+    with wiring(_context(page)), pytest.raises(ChallengeDetectedException):
+        await read(_URL)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("wiring", "read"), _TIERS)
 async def test_cleared_challenge_is_judged_by_the_latest_main_frame_response(

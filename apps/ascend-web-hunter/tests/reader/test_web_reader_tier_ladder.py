@@ -1,6 +1,8 @@
 """The patched browser tiers sit between Playwright and Crawlee (task 2.3)."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from collections.abc import Iterator
+from contextlib import contextmanager
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from ascend_python_common.uri_guard import UnsafeUriError
@@ -12,6 +14,7 @@ from src.api.exceptions import (
     HumanInterventionRequiredException,
 )
 from src.reader.cloudflare.challenge_signals import ChallengeVerdict
+from src.reader.document_router import RouteResult
 from src.reader.strategies.base_strategy import BaseStrategy
 from src.reader.web_reader import TIER_ORDER, OutputFormat, TierName, WebReader
 
@@ -622,3 +625,140 @@ async def test_a_login_landing_without_the_human_tier_stops_the_ladder_with_the_
     stubs["6-novnc"].get_html.assert_not_awaited()  # type: ignore[attr-defined]
     for name in _MIDDLE_TIERS:
         stubs[name].get_html.assert_not_awaited()  # type: ignore[attr-defined]
+
+
+_VIEWER_MENU = "<p>Manage pages Views Pages Document outline Attachments Layers Add file Copy Cut</p>"
+_PDF_JS = '<script src="resource://pdf.js/build/pdf.mjs" type="module"></script>'
+_PDF_EMBEDDER = (
+    '<link rel="stylesheet" href="chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/pdf_embedder.css">'
+)
+_PDF_PAGES = {
+    "1-beautifulsoup": "%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages >>",
+    "4b-camoufox": f"<html><head>{_PDF_JS}</head><body>{_VIEWER_MENU}</body></html>",
+    "5-crawlee_adaptive": f"<html><head>{_PDF_EMBEDDER}</head><body>{_VIEWER_MENU}</body></html>",
+}
+
+
+_PDF_MARKDOWN = {"content": "# Paper", "status": "success", "mode": "document-router", "route": "pdf"}
+
+
+@contextmanager
+def _served_a_pdf(
+    serving: str, *routed: RouteResult | None
+) -> Iterator[tuple[dict[str, BaseStrategy], AsyncMock]]:
+    """The ladder whose *serving* tier answers a PDF and every later tier an article."""
+    later = TIER_ORDER[[str(name) for name in TIER_ORDER].index(serving) + 1 :]
+    stubs = _stub_strategies({serving: _PDF_PAGES[serving], **dict.fromkeys(later, _ARTICLE_HTML)})
+    with (
+        patch.object(WebReader, "_build_strategies", return_value=stubs),
+        patch("src.reader.web_reader.tier_memory.get", new=AsyncMock(return_value=None)),
+        patch("src.reader.web_reader.route_document", new=AsyncMock(side_effect=routed)) as route,
+    ):
+        yield stubs, route
+
+    for name in later:
+        stubs[name].get_html.assert_not_awaited()  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("serving", _PDF_PAGES)
+async def test_a_tier_served_a_pdf_answers_like_a_read_of_a_pdf_address(serving: str) -> None:
+    # given
+    reader = WebReader()
+
+    # when
+    with _served_a_pdf(serving, None, RouteResult("pdf", "# Paper", None)) as (_stubs, route):
+        result = await reader.read(_URL)
+        again = await reader.read(_URL)
+
+    # then
+    assert result == again == _PDF_MARKDOWN
+    assert route.await_args_list == [call(_URL), call(_URL, served_pdf=True)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("serving", _PDF_PAGES)
+async def test_a_tier_served_a_pdf_answers_a_read_with_links_with_no_link(serving: str) -> None:
+    # given
+    reader = WebReader()
+
+    # when
+    with _served_a_pdf(serving, RouteResult("pdf", "# Paper", None)) as (_stubs, route):
+        result = await reader.read_with_links(_URL)
+        again = await reader.read_with_links(_URL)
+
+    # then
+    assert result == again == {**_PDF_MARKDOWN, "links": {}}
+    assert route.await_args_list == [call(_URL, served_pdf=True)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["read", "read_with_links"])
+@pytest.mark.parametrize("error", ["route_disabled", "download_failed", "conversion_failed"])
+async def test_a_served_pdf_no_route_converted_is_a_failed_read_naming_the_routing_error(
+    error: str, method: str
+) -> None:
+    # given
+    before_the_tiers = [None] if method == "read" else []
+
+    # when
+    with _served_a_pdf("1-beautifulsoup", *before_the_tiers, RouteResult("pdf", None, error)):
+        result = await getattr(WebReader(), method)(_URL)
+
+    # then
+    assert (result["status"], result["reason"], result["content"]) == ("error", "all_tiers_failed", "")
+    assert (result["route"], result["routing_error"]) == ("pdf", error)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["read", "read_with_links"])
+async def test_a_served_pdf_refused_for_its_size_answers_like_a_refused_document(method: str) -> None:
+    # given
+    before_the_tiers = [None] if method == "read" else []
+    refused = RouteResult("pdf", None, "file_too_large")
+
+    # when
+    with _served_a_pdf("1-beautifulsoup", *before_the_tiers, refused):
+        result = await getattr(WebReader(), method)(_URL)
+
+    # then
+    assert result == {
+        "content": "",
+        "status": "error",
+        "reason": "routing_error",
+        "route": "pdf",
+        "routing_error": "file_too_large",
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_pdf_whose_route_failed_before_the_tiers_is_not_routed_again() -> None:
+    # when
+    with _served_a_pdf("1-beautifulsoup", RouteResult("pdf", None, "conversion_failed")) as (_stubs, route):
+        result = await WebReader().read("https://example.com/paper.pdf")
+
+    # then
+    assert (result["reason"], result["routing_error"]) == ("all_tiers_failed", "conversion_failed")
+    route.assert_awaited_once_with("https://example.com/paper.pdf")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["read", "read_with_links"])
+async def test_a_page_that_writes_about_the_pdf_viewers_is_read(method: str) -> None:
+    # given
+    about = _ARTICLE_HTML.replace(
+        "<p>",
+        '<p>%PDF-1.4 and &lt;script src="resource://pdf.js/build/pdf.mjs"&gt; and pdf_embedder.css. ',
+        1,
+    )
+    stubs = _stub_strategies({"1-beautifulsoup": about})
+
+    # when
+    with (
+        patch.object(WebReader, "_build_strategies", return_value=stubs),
+        patch("src.reader.web_reader.tier_memory.get", new=AsyncMock(return_value=None)),
+    ):
+        result = await getattr(WebReader(), method)(_URL)
+
+    # then
+    assert result["status"] == "success"

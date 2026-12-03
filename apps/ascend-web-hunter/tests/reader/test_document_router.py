@@ -17,6 +17,7 @@ from src.fetch.byte_fetch import FetchedFile
 from src.reader.document_router import (
     _HANDED_OVER_SPOOLS,
     _PENDING_OCR_DELETES,
+    RouteResult,
     _SharedClientHolder,
     close_document_router,
     route_document,
@@ -112,6 +113,48 @@ async def test_pdf_converted_by_docling(tmp_path: Path) -> None:
     assert result.content == "# Canary PDF text"
     assert result.route == "pdf"
     assert seen["path"] == "/v1/convert/file"
+    assert not path.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_served_pdf_is_converted_without_a_pdf_suffix(tmp_path: Path) -> None:
+    # given
+    posted: list[bytes] = []
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        posted.append(await request.aread())
+        return httpx.Response(200, json={"document": {"md_content": "# Paper"}})
+
+    path = _write(tmp_path, _PDF_MAGIC)
+
+    # when
+    with patch("src.reader.document_router._download", return_value=path):
+        result = await route_document(
+            "https://arxiv.org/pdf/2301.00001", client=_stub_client(handle), served_pdf=True
+        )
+
+    # then
+    assert result == RouteResult("pdf", "# Paper", None)
+    assert b'filename="2301.pdf"' in posted[0]
+    assert not path.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_served_pdf_whose_fetch_answers_a_page_is_a_failed_download(tmp_path: Path) -> None:
+    # given
+    async def handle(_request: httpx.Request) -> httpx.Response:
+        raise AssertionError("a login page is no document to convert")
+
+    path = _write(tmp_path, b"<html><body>Sign in</body></html>")
+
+    # when
+    with patch("src.reader.document_router._download", return_value=path):
+        result = await route_document(
+            "https://example.com/statement", client=_stub_client(handle), served_pdf=True
+        )
+
+    # then
+    assert result == RouteResult("pdf", None, "download_failed")
     assert not path.exists()
 
 
@@ -1295,7 +1338,8 @@ async def test_oversized_pdf_is_not_sent(oversized_server: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_private_address_is_refused_without_a_request() -> None:
+@pytest.mark.parametrize(("path", "served_pdf"), [("secret.pdf", False), ("secret", True)])
+async def test_private_address_is_refused_without_a_request(path: str, served_pdf: bool) -> None:
     # given
     posts = 0
 
@@ -1305,7 +1349,9 @@ async def test_private_address_is_refused_without_a_request() -> None:
         raise AssertionError("no service may be contacted for a refused address")
 
     # when
-    result = await route_document("http://10.255.255.1/secret.pdf", client=_stub_client(handle))
+    result = await route_document(
+        f"http://10.255.255.1/{path}", client=_stub_client(handle), served_pdf=served_pdf
+    )
 
     # then
     assert result is not None

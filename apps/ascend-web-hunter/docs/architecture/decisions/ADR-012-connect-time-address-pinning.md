@@ -413,6 +413,23 @@ listed the folders of `/usr/share/novnc/` to everyone who reached the NoVNC addr
   folder listing with the old file and none with the new one, while `vnc.html`, the client files and the WebSocket still
   answered on both listeners.
 
+## Amendment, 2026-12-03 (live run): a PDF renders in a guarded Chromium
+
+The managed policy left the built-in PDF viewer open, but the route guard refused every file the viewer loads, so a PDF
+opened in an intervention window showed only a small empty frame.
+
+- `src/reader/browser_guard.py` lets two kinds of request through, never a navigation. The first is a file of the
+  extension `mhjfbmdgcfjbbpaeojofohoefgiehjai` or of the host `chrome://resources/`, asked for by an embedded frame whose
+  address is exactly the `index.html` of that extension. The second is the stylesheet `pdf_embedder.css` of the
+  extension, which sizes the page Chromium wraps around a PDF. Every other request with these schemes stays refused.
+- Measured with Playwright and Patchright, Chromium 148, 48 PDFs each, 12 at a time: in both, all 696 requests of the
+  viewer reported the viewer's frame, and the stylesheet was the only such request of the page around it.
+- A web page cannot put the viewer page into a frame, Chromium refuses it. A viewer page opened by its own address, with
+  or without a file address in its query, gets no file. A link in a PDF opens an allowed address and none of a local
+  file, a `chrome://` page, another extension or a private address. `tests/integration/test_pdf_in_guarded_window.py`
+  checks each of these without the managed policy, which stays the second barrier.
+- http and https requests, those of the viewer included, pass the guard and the tunnel as before.
+
 ## Context
 
 `is_safe_external_url` resolves a hostname with `socket.getaddrinfo`, checks every address it gets back against the

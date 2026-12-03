@@ -313,6 +313,33 @@ async def test_a_routed_document_fetched_without_the_stored_login_is_cached_only
     assert len(reader._memory_cache) == cached
 
 
+@pytest.mark.parametrize("links", [False, True], ids=["read", "read-with-links"])
+@pytest.mark.parametrize(("logged_in", "cached"), [(True, 0), (False, 1)], ids=["login", "no-login"])
+async def test_a_pdf_a_tier_was_served_is_cached_only_without_a_stored_login(
+    logged_in: bool, cached: int, links: bool
+) -> None:
+    # given
+    reader = WebReader()
+    if logged_in:
+        await cookie_manager.import_login(_URL, _login("alice"), "ua", None)
+    tier = AsyncMock()
+    tier.get_html = AsyncMock(return_value="%PDF-1.7")
+
+    async def route(_url: str, *, served_pdf: bool = False) -> RouteResult | None:
+        return RouteResult("pdf", "document without a login", None) if served_pdf else None
+
+    # when
+    with (
+        patch.object(reader, "_select_strategies", new=AsyncMock(return_value={"1-beautifulsoup": tier})),
+        patch("src.reader.web_reader.route_document", new=route),
+    ):
+        answer = await _read(reader, links)
+
+    # then
+    assert answer["content"] == "document without a login"
+    assert len(reader._memory_cache) == cached
+
+
 @pytest.mark.parametrize(("logged_in", "cached"), [(True, 0), (False, 1)], ids=["login", "no-login"])
 async def test_a_page_answered_by_its_main_pdf_is_cached_only_without_a_stored_login(
     logged_in: bool, cached: int

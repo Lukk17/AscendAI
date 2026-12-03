@@ -22,6 +22,7 @@ from src.reader.cloudflare.challenge_signals import (
     record_window_verdict,
 )
 from src.reader.cloudflare.cookie_manager import belongs_to_site, cookie_manager, is_waf_cookie
+from src.reader.document_router import is_pdf_page
 from src.reader.strategies.base_strategy import FetchedHtml
 from src.reader.strategies.main_frame_response import MainFrameResponses
 
@@ -343,7 +344,7 @@ async def render_and_judge(
     Every read records at most one verdict, the last check's when the read fails after a check.
 
     Raises:
-        ChallengeDetectedException: when the page is a login wall, a wall or carries no content.
+        ChallengeDetectedException: when the page is a login wall, a wall or carries no content and no PDF.
         UnsafeUriError: when the guard refused the navigation or a later main-frame navigation.
     """
     verdicts = ReadVerdict(tier)
@@ -369,7 +370,7 @@ async def render_and_judge(
     finally:
         verdicts.record_kept()
 
-    if not verdict.accepted:
+    if not verdict.accepted and (verdict.wall or not is_pdf_page(content)):
         logger.warning(
             "%s: WAF/Cloudflare block detected post-render on %s", label, address_without_query(url)
         )
