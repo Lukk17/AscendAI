@@ -113,6 +113,16 @@ the internal error of a failed cookie manager Redis call carries neither a cause
 on the crawl job routes and tools and while closing the NoVNC window of another container answers 503
 `storage_unavailable` on REST and `storage_unavailable: ` on MCP instead of 500 `internal` with a traceback that held the
 Redis error text, and the read cache purge takes a client factory that always returns a client.
+Amended a thirty-first time on 2026-12-03 after the security review of commit `a2a467e`: in D10 a read cache entry is
+keyed by the digest of the stored login it was read with and is not stored when that login changed during the read, a
+session import or clear drops the cached reads of the site in every reader of the process, the read cache purge
+subscriber has its own Redis client that pings a quiet connection, a failed Redis read refuses the session status, the
+establish of a login window and the check of a stored login with 503 `storage_unavailable` and only a read goes on
+without the stored session, a save the session store refused is reported as not saved and the window polls on, the
+settings refuse a `REDIS_URL` with a path other than a database number, port 0 or `redis+unix` anywhere in it,
+`REDIS_URL` is a secret value the settings never print, the readiness probe pings through the shared client, and the
+startup banner reads the host and port the way redis-py does. ADR-012 records the browser environment and the address
+block of the NoVNC window from the same review.
 
 ## Context
 
@@ -728,6 +738,37 @@ that no longer authenticates writes nothing, so an expired login is never made v
 other read and write of a stored session, a save writes nothing while `stored_sessions_allowed` refuses. One log line
 names the number of origins kept, never a key or a value. `SESSION_AUTH_TTL_SECONDS` is at least 1 and refused at
 startup below it, because every save in Redis sets it as the lifetime of the key and Redis refuses a lifetime of 0.
+
+Since the thirty-first amendment only a read treats a failed Redis read as no stored session: `get_replay` and
+`has_auth_state`, through `_load_record_for_read`, answer nothing stored, and the read path in
+`src/reader/web_reader.py` reads anonymously when the session check or the stored session lookup cannot reach the
+store. Every other reader of a stored record, `get_storage_state`, `has_valid_login`, `has_session_record`,
+`get_auth_saved_at`, `get_auth_ttl_remaining` and the new `require_session_store`, raises
+`SessionStoreUnavailableError` after its `except` block, so `POST /api/v2/web/session/status` and
+`POST /api/v2/web/session/establish` answer 503 `storage_unavailable`, the MCP tools `session_status` and
+`session_establish` fail with `storage_unavailable: `, and an establish opens no window. Before, a status read during a
+Redis outage answered `none`, and a caller believed no login was stored. `save_storage_state` raises the same error when
+Redis stored nothing. A browser tier drops it and still answers its read, because the cookie manager already logged
+the failure. The captcha poll of a NoVNC window logs one warning that the captcha could not be saved and polls on,
+instead of logging a captured session and ending the flow as resolved with nothing stored, and the login poll marks the
+window lost when the save carried a new login, logs one warning and polls on. A window whose start cannot read the
+stored login opens as not logged in. The read cache in `src/reader/web_reader.py` keys each entry by
+`CookieManager.login_digest`, the digest of the stored auth state the read runs with, empty when none is stored, and a
+read whose digest cannot be read uses no cache. Before a read stores its answer it reads the digest again and stores
+nothing when the stored login changed while it ran, so a page read with one login is never answered to a read of
+another, also when the purge did not reach a reader. A session import or clear drops the cached reads of the site in
+every `WebReader` of the process with `purge_domain_everywhere`, so the REST and the MCP reader of one container no
+longer depend on the purge message to each other, and the message still reaches the other containers. The purge
+subscriber reads through its own Redis client built with `health_check_interval`
+`READ_CACHE_PURGE_HEALTH_CHECK_SECONDS`, 30, so a connection that died without a word is found and reconnected, after
+which the subscriber drops its whole read cache once. A `health_check_interval` in `REDIS_URL` wins over it. The rule
+of `REDIS_URL` also refuses a path other than empty, `/`, or `/` and 1 to 5 ASCII digits, port 0, and `redis+unix`
+anywhere in the value, because the rate limiter of `limits` rewrites a value that starts with `redis+unix` and
+redis-py would read the rest. `REDIS_URL` is a pydantic `SecretStr`, so a repr or a dump of the settings shows
+`**********`, and the service unwraps it only where a Redis client or the rate limiter is built. The readiness probe
+pings through the client of the cookie manager instead of building a client per probe, and logs only the exception
+type. The startup banner takes the host and port of its Redis check from redis-py's `parse_url`, so a bracketed IPv6
+host with a zone is checked at the address redis-py connects to.
 No log line of a NoVNC window, of the browser pool or of the browser guard writes the text of a browser error, because a
 Playwright error repeats the address it failed on, query included. Each writes the error type only, and the failed first
 navigation of a window writes its address without the query.
@@ -1066,6 +1107,14 @@ all seven checks of that time to the library guard, and its tests for status and
   connection. A key redis-py adds in a later version stays refused until the list names it.
 - A missing certificate file, a wrong key password or a TLS value only the TLS layer reads fails at the first TLS
   connection, because the service reads no certificate file when the settings load.
+- While Redis fails, `POST /api/v2/web/session/status` and `POST /api/v2/web/session/establish` answer 503
+  `storage_unavailable`, the MCP tools `session_status` and `session_establish` fail with `storage_unavailable: `, a
+  solved CAPTCHA in a NoVNC window is not reported as resolved and the window polls on until its save succeeds or the
+  window times out, and a read still runs as if no session was stored.
+- Every read that may use the read cache reads the stored session record of its site twice more, once for its cache key
+  and once before it stores its answer, and computes the digest of the stored auth state each time off the event loop.
+- A `REDIS_URL` with a path such as `/0/extra` or `/abc`, a database number of more than 5 digits, port 0, or
+  `redis+unix` anywhere in it stops the service at settings load.
 
 ## Alternatives considered
 

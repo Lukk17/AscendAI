@@ -448,3 +448,71 @@ async def test_lifespan_exit_logs_a_failed_document_router_close(
 
     # then
     assert "shutdown: failed to close the document router: router close failed" in caplog.messages
+
+
+_REDIS_FAILURE_TEXT = "lost the connection to redis://:hunter2@redis.internal:6379"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_sweep_warning_names_the_failure_type_and_never_its_text(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    import asyncio
+
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    from src import main as main_module
+    from src.config.config import settings
+    from src.reader.novnc.flow_registry import novnc_flow_registry
+
+    monkeypatch.setattr(settings, "NOVNC_FLOW_SWEEP_INTERVAL_SECONDS", 0.01)
+    swept = asyncio.Event()
+
+    async def failing_sweep() -> list[Any]:
+        swept.set()
+        raise RedisConnectionError(_REDIS_FAILURE_TEXT)
+
+    monkeypatch.setattr(novnc_flow_registry, "sweep", failing_sweep)
+
+    # when
+    with caplog.at_level("WARNING", logger="uvicorn"):
+        task = asyncio.create_task(main_module._novnc_sweep_loop())
+        await asyncio.wait_for(swept.wait(), timeout=5)
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    # then
+    assert "shutdown: NoVNC sweep failed: ConnectionError" in caplog.messages
+    assert "hunter2" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_failed_flow_shutdown_warning_names_the_failure_type_and_never_its_text(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    from src import main as main_module
+    from src.reader.novnc.flow_registry import novnc_flow_registry
+    from src.runtime.browser_pool import browser_pool
+
+    async def failing_shutdown() -> None:
+        raise RedisConnectionError(_REDIS_FAILURE_TEXT)
+
+    async def stopped() -> None:
+        return None
+
+    monkeypatch.setattr(novnc_flow_registry, "shutdown", failing_shutdown)
+    monkeypatch.setattr(browser_pool, "stop", stopped)
+    lifespan = main_module.service_lifespan()
+
+    # when
+    with caplog.at_level("WARNING", logger="uvicorn"):
+        await lifespan.__aexit__(None, None, None)
+
+    # then
+    assert "shutdown: failed to stop NoVNC flows: ConnectionError" in caplog.messages
+    assert "hunter2" not in caplog.text

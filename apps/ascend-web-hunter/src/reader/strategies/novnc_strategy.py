@@ -3,7 +3,7 @@ import logging
 import os
 import socket
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from importlib.metadata import version as package_version
@@ -14,12 +14,13 @@ import httpx
 from patchright.async_api import Error as PatchrightError
 from patchright.async_api import async_playwright
 
-from src.api.exceptions import HumanInterventionRequiredException
+from src.api.exceptions import HumanInterventionRequiredException, SessionStoreUnavailableError
 from src.config.config import settings
 from src.observability.domain_label import domain_label
 from src.observability.metrics import STRATEGY_ATTEMPTS_TOTAL
 from src.observability.safe_address import address_without_query
 from src.proxy.proxy_provider import proxy_provider
+from src.reader.browser_environment import browser_environment
 from src.reader.browser_guard import (
     BrowserFamily,
     browser_tunnel,
@@ -55,6 +56,7 @@ from src.reader.novnc.flow_registry import (
     flow_key_for,
     novnc_flow_registry,
 )
+from src.reader.novnc.window_layout import WindowRect
 from src.reader.strategies.base_strategy import BaseStrategy
 from src.reader.strategies.browser_read import bounded_page_content
 from src.reader.strategies.main_frame_response import MainFrameResponses
@@ -617,15 +619,20 @@ async def _poll_captcha(
 
     user_agent = await page.evaluate("navigator.userAgent")
     whole = await _whole_storage_state(context, flow)
-    await cookie_manager.save_storage_state(
-        flow.url,
-        whole.state,
-        user_agent,
-        flow.profile,
-        PRODUCED_BY_NOVNC,
-        browser_family=BrowserFamily.CHROMIUM,
-        window_replay=progress.window_replay,
-    )
+    try:
+        await cookie_manager.save_storage_state(
+            flow.url,
+            whole.state,
+            user_agent,
+            flow.profile,
+            PRODUCED_BY_NOVNC,
+            browser_family=BrowserFamily.CHROMIUM,
+            window_replay=progress.window_replay,
+        )
+    except SessionStoreUnavailableError:
+        _log_unsaved_window("captcha", flow)
+
+        return False, verdict.wall
     logger.info(
         "NoVNC Strategy: captcha solved for %s flow_id=%s slot=%s, captured session and stopping",
         address_without_query(flow.url),
@@ -634,6 +641,16 @@ async def _poll_captcha(
     )
 
     return True, verdict.wall
+
+
+def _log_unsaved_window(intervention_type: str, flow: NoVNCFlow) -> None:
+    logger.warning(
+        "NoVNC Strategy: the %s of flow_id=%s slot=%s could not be saved, the session store failed, "
+        "polling on to save it again",
+        intervention_type,
+        flow.flow_id,
+        flow.window.slot,
+    )
 
 
 def _is_login_address(flow_url: str, current_url: str, page_content: str) -> bool:
@@ -737,16 +754,24 @@ async def _poll_login(
     captures_login = whole.indexed_db_read or await _gains_login_entry(
         whole.state, progress.site, progress.login_wall_entries
     )
-    progress.window_replay = await cookie_manager.save_storage_state(
-        flow.url,
-        whole.state,
-        user_agent,
-        flow.profile,
-        PRODUCED_BY_NOVNC,
-        replaces_login=captures_login,
-        browser_family=BrowserFamily.CHROMIUM,
-        window_replay=progress.window_replay,
-    )
+    try:
+        progress.window_replay = await cookie_manager.save_storage_state(
+            flow.url,
+            whole.state,
+            user_agent,
+            flow.profile,
+            PRODUCED_BY_NOVNC,
+            replaces_login=captures_login,
+            browser_family=BrowserFamily.CHROMIUM,
+            window_replay=progress.window_replay,
+        )
+    except SessionStoreUnavailableError:
+        progress.window_replay = replace(
+            progress.window_replay, lost=progress.window_replay.lost or captures_login
+        )
+        _log_unsaved_window("login", flow)
+
+        return None
     if not captures_login:
         logger.warning(
             "NoVNC Strategy: the login of flow_id=%s slot=%s was seen only in IndexedDB the window could not "
@@ -931,15 +956,31 @@ async def _started_playwright() -> AsyncIterator[Any]:
         await manager.__aexit__(None, None, None)
 
 
-def _launch_env(novnc_display: str, environment: Mapping[str, str]) -> dict[str, str] | None:
-    """The environment of an intervention browser: *environment* drawn on *novnc_display*.
+async def _starts_logged_in(flow: NoVNCFlow) -> bool:
+    """True when the stored login of *flow* is valid, False when it is not and when the session store failed,
+    which the cookie manager logged."""
+    try:
+        return await cookie_manager.has_valid_login(flow.url, flow.profile)
+    except SessionStoreUnavailableError:
+        return False
 
-    None when *novnc_display* is empty, so the browser keeps the display of the service process.
-    """
-    if not novnc_display:
-        return None
 
-    return {**environment, "DISPLAY": novnc_display}
+async def _launch_window_browser(chromium: Any, window: WindowRect) -> Any:
+    """Launch the Chromium of one intervention window at *window*, on NOVNC_DISPLAY when it is set."""
+    return await chromium.launch(
+        headless=False,
+        args=[
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--remote-debugging-port=0",
+            "--remote-debugging-address=127.0.0.1",
+            f"--window-position={window.x},{window.y}",
+            f"--window-size={window.width},{window.height}",
+            *chromium_guard_args(),
+        ],
+        env=browser_environment(os.environ, display=settings.NOVNC_DISPLAY),
+    )
 
 
 def _recording_restores(
@@ -964,20 +1005,7 @@ def _vnc_page_address(base: str) -> str:
 async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, deadline: float) -> str:
     """Open the flow's browser and poll its page until the flow settles. Returns the outcome label."""
     fp = get_default_fingerprint()
-    opened.browser = browser = await playwright.chromium.launch(
-        headless=False,
-        args=[
-            "--no-sandbox",
-            "--disable-dev-shm-usage",
-            "--disable-gpu",
-            "--remote-debugging-port=0",
-            "--remote-debugging-address=127.0.0.1",
-            f"--window-position={flow.window.x},{flow.window.y}",
-            f"--window-size={flow.window.width},{flow.window.height}",
-            *chromium_guard_args(),
-        ],
-        env=_launch_env(settings.NOVNC_DISPLAY, os.environ),
-    )
+    opened.browser = browser = await _launch_window_browser(playwright.chromium, flow.window)
     context_kwargs: dict[str, Any] = {
         "locale": fp.locale,
         "timezone_id": fp.timezone_id,
@@ -993,7 +1021,7 @@ async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, d
         context_kwargs["user_agent"] = replay.user_agent
     opened.progress = progress = _FlowProgress(
         site=CookieManager.registrable_domain(flow.url),
-        starts_logged_in=await cookie_manager.has_valid_login(flow.url, flow.profile),
+        starts_logged_in=await _starts_logged_in(flow),
     )
     proxy = proxy_provider.for_playwright()
     if proxy is not None:

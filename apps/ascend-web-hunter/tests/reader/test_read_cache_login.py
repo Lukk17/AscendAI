@@ -1,0 +1,166 @@
+"""A cached read belongs to the stored login it was read with: once the stored login changes, by an import,
+a new login or a clear, the cache never answers with the page of the old one."""
+
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from src.config.config import settings
+from src.reader.cloudflare.cookie_manager import cookie_manager, storage_state_digest
+from src.reader.web_reader import WebReader
+
+_URL = "https://app.example.com/inbox"
+_SECRET = "redis://:hunter2@redis.internal:6379"
+_PROFILE = settings.SESSION_DEFAULT_PROFILE
+
+
+def _login(account: str) -> dict[str, Any]:
+    return {
+        "cookies": [
+            {
+                "name": "session",
+                "value": account,
+                "domain": ".example.com",
+                "path": "/",
+                "expires": -1,
+                "httpOnly": False,
+                "secure": True,
+                "sameSite": "Lax",
+            }
+        ],
+        "origins": [],
+    }
+
+
+@contextmanager
+def _reads_as(reader: WebReader, pages: list[str]) -> Iterator[list[str]]:
+    served: list[str] = []
+
+    async def execute(name: str, _strategy: Any, _url: str, **_kwargs: Any) -> dict[str, Any]:
+        served.append(pages[len(served)])
+
+        return {"content": served[-1], "status": "success", "mode": name}
+
+    with patch.object(reader, "_execute_strategy", side_effect=execute):
+        yield served
+
+
+@pytest.mark.parametrize("links", [False, True], ids=["read", "read-with-links"])
+async def test_a_page_cached_under_one_login_is_not_served_once_another_login_is_stored(links: bool) -> None:
+    # given
+    reader = WebReader()
+    await cookie_manager.import_login(_URL, _login("alice"), "ua", None)
+    with _reads_as(reader, ["inbox of alice", "inbox of bob"]), _html_reads_as(reader, ["alice", "bob"]):
+        await _read(reader, links)
+        await cookie_manager.import_login(_URL, _login("bob"), "ua", None)
+
+        # when
+        answer = await _read(reader, links)
+
+    # then
+    assert "bob" in answer["content"]
+
+
+async def test_a_page_cached_under_one_login_is_served_while_that_login_stays_stored() -> None:
+    # given
+    reader = WebReader()
+    await cookie_manager.import_login(_URL, _login("alice"), "ua", None)
+    with _reads_as(reader, ["inbox of alice", "a second read"]) as served:
+        await reader.read(_URL)
+
+        # when
+        answer = await reader.read(_URL)
+
+    # then
+    assert answer["content"] == "inbox of alice"
+    assert served == ["inbox of alice"]
+
+
+async def test_a_read_whose_stored_login_changed_while_it_ran_is_not_cached() -> None:
+    # given
+    reader = WebReader()
+    await cookie_manager.import_login(_URL, _login("alice"), "ua", None)
+
+    async def login_changes_during_the_read(name: str, _strategy: Any, _url: str, **_kwargs: Any) -> Any:
+        await cookie_manager.import_login(_URL, _login("bob"), "ua", None)
+
+        return {"content": "inbox read while the login changed", "status": "success", "mode": name}
+
+    with patch.object(reader, "_execute_strategy", side_effect=login_changes_during_the_read):
+        await reader.read(_URL)
+
+    # then
+    assert reader._memory_cache == {}
+
+
+async def test_a_read_whose_login_lookup_fails_answers_and_caches_nothing() -> None:
+    # given
+    reader = WebReader()
+    failing = AsyncMock(side_effect=ConnectionError(f"lost {_SECRET}"))
+
+    # when
+    with _reads_as(reader, ["the page"]), patch.object(cookie_manager.redis_client, "get", new=failing):
+        answer = await reader.read(_URL)
+
+    # then
+    assert answer["content"] == "the page"
+    assert reader._memory_cache == {}
+
+
+async def test_the_login_digest_names_the_stored_login_and_is_empty_without_one() -> None:
+    # given
+    before = await cookie_manager.login_digest(_URL, None)
+    await cookie_manager.import_login(_URL, _login("alice"), "ua", None)
+
+    # when
+    after = await cookie_manager.login_digest(_URL, _PROFILE)
+
+    # then
+    raw = await cookie_manager.redis_client.get(f"session:example.com:{_PROFILE}")
+    assert isinstance(raw, str)
+    stored = json.loads(raw)
+    assert before == ""
+    assert after == storage_state_digest(stored["auth"]["storage_state"])
+
+
+async def test_the_login_digest_is_none_when_the_session_store_fails() -> None:
+    # given
+    failing = AsyncMock(side_effect=ConnectionError(f"lost {_SECRET}"))
+
+    # when
+    with patch.object(cookie_manager.redis_client, "get", new=failing):
+        digest = await cookie_manager.login_digest(_URL, None)
+
+    # then
+    assert digest is None
+
+
+_ARTICLE = (
+    "<html><body><article><p>{account} "
+    + "This page holds enough words to pass the content validator of the read path. " * 4
+    + "</p></article></body></html>"
+)
+
+
+@contextmanager
+def _html_reads_as(reader: WebReader, accounts: list[str]) -> Iterator[None]:
+    served: list[str] = []
+
+    async def execute_html(_name: str, _strategy: Any, _url: str, **_kwargs: Any) -> str:
+        served.append(accounts[len(served)])
+
+        return _ARTICLE.format(account=served[-1])
+
+    with patch.object(reader, "_execute_html_strategy", side_effect=execute_html):
+        yield
+
+
+async def _read(reader: WebReader, links: bool) -> dict[str, Any]:
+    if links:
+        return await reader.read_with_links(_URL)
+
+    return await reader.read(_URL)

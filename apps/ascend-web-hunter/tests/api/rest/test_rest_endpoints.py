@@ -846,7 +846,7 @@ async def test_session_clear_returns_cleared_status(client: AsyncClient) -> None
         patch("src.api.rest.rest_endpoints.check_fetch_uri", return_value=True),
         patch.object(SessionManager, "clear", new=AsyncMock(return_value=True)),
         patch(
-            "src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain",
+            "src.api.rest.rest_endpoints.purge_domain_everywhere",
             return_value=2,
         ),
     ):
@@ -870,7 +870,7 @@ async def test_session_clear_is_idempotent_when_nothing_stored(client: AsyncClie
         patch("src.api.rest.rest_endpoints.check_fetch_uri", return_value=True),
         patch.object(SessionManager, "clear", new=AsyncMock(return_value=False)),
         patch(
-            "src.api.rest.rest_endpoints.web_reader.clear_cache_for_domain",
+            "src.api.rest.rest_endpoints.purge_domain_everywhere",
             return_value=0,
         ),
     ):

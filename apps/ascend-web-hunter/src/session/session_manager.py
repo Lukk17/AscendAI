@@ -83,11 +83,13 @@ class SessionManager:
 
         Raises:
             NoVNCFlowBusyException: when every local window slot is taken.
+            SessionStoreUnavailableError: when the session store could not be reached, which opens no window.
         """
         from src.api.exceptions import HumanInterventionRequiredException
         from src.reader.strategies.novnc_strategy import NoVNCStrategy
 
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
+        await cookie_manager.require_session_store(url, effective_profile)
         strategy = NoVNCStrategy(effective_profile)
         try:
             await strategy.get_html(url, intervention_type="login")
@@ -107,7 +109,11 @@ class SessionManager:
         raise RuntimeError("NoVNC flow did not surface a VNC URL")
 
     async def status(self, url: str, profile: str | None = None) -> SessionInfo:
-        """Return auth status for *url* + *profile*, with how its last intervention window ended."""
+        """Return auth status for *url* + *profile*, with how its last intervention window ended.
+
+        Raises:
+            SessionStoreUnavailableError: when the session store could not be reached.
+        """
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
         ttl_remaining = await cookie_manager.get_auth_ttl_remaining(url, effective_profile)
         last_result = await novnc_flow_registry.last_result(flow_key_for(url, effective_profile))
@@ -163,6 +169,9 @@ class SessionManager:
 
         This is a lightweight TTL-based check; a full network probe would
         require knowing the site's logged-in indicator URL/selector.
+
+        Raises:
+            SessionStoreUnavailableError: when the session store could not be reached.
         """
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
         ttl_remaining = await cookie_manager.get_auth_ttl_remaining(url, effective_profile)

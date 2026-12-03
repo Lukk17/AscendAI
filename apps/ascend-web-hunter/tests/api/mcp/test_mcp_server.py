@@ -621,7 +621,7 @@ async def test_mcp_session_clear_returns_cleared_status() -> None:
     with (
         patch("src.api.mcp.mcp_server.check_fetch_uri", return_value=True),
         patch.object(SessionManager, "clear", new=AsyncMock(return_value=True)),
-        patch("src.api.mcp.mcp_server.web_reader.clear_cache_for_domain", return_value=1),
+        patch("src.api.mcp.mcp_server.purge_domain_everywhere", return_value=1),
     ):
         result = await session_clear("http://example.com")
 
@@ -637,7 +637,7 @@ async def test_mcp_session_clear_is_idempotent_when_nothing_stored() -> None:
     with (
         patch("src.api.mcp.mcp_server.check_fetch_uri", return_value=True),
         patch.object(SessionManager, "clear", new=AsyncMock(return_value=False)),
-        patch("src.api.mcp.mcp_server.web_reader.clear_cache_for_domain", return_value=0),
+        patch("src.api.mcp.mcp_server.purge_domain_everywhere", return_value=0),
     ):
         result = await session_clear("http://never-stored.example.com")
 

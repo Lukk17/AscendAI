@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from playwright.async_api import Error as PlaywrightError
 
-from src.api.exceptions import ChallengeDetectedException
+from src.api.exceptions import ChallengeDetectedException, SessionStoreUnavailableError
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.challenge_signals import ChallengeVerdict
@@ -281,3 +281,18 @@ async def test_a_clearance_capture_does_not_make_the_site_look_logged_in(
     assert (
         await cookie_manager.get_replay(_URL, family=BrowserFamily.CHROMIUM)
     ).user_agent == _REAL_USER_AGENT
+
+
+@pytest.mark.asyncio
+async def test_a_clearance_the_session_store_could_not_save_still_answers_the_read() -> None:
+    # given
+    _, context = _capturing_page([_WALL_HTML, _PAGE_HTML], [_CLEARANCE])
+
+    # when
+    with _wired_read(_playwright_wiring, context) as save:
+        save.side_effect = SessionStoreUnavailableError
+        html = await _playwright_read(_URL)
+
+    # then
+    assert html == _PAGE_HTML
+    save.assert_awaited_once()

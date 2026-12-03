@@ -1,0 +1,4 @@
+{
+  "URLBlocklist": ["file://*", "chrome://*", "view-source:*", "devtools://*"],
+  "AllowFileSelectionDialogs": false
+}

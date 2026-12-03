@@ -5,6 +5,7 @@ import pytest
 from ascend_python_common.readiness import ProbeResult
 from ascend_python_common.uri_guard import HopAnswer, check_fetch_uri, follow_guarded_redirects
 from httpx import AsyncClient
+from pydantic import SecretStr
 
 from src.api.readiness import probe_searxng
 from src.config.config import Settings
@@ -105,7 +106,7 @@ def test_banner_url_probe_uses_configured_timeout(monkeypatch: pytest.MonkeyPatc
 def test_banner_redis_probe_uses_configured_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
     monkeypatch.setattr(service_settings, "STARTUP_PROBE_TIMEOUT_SECONDS", 7.5)
-    monkeypatch.setattr(service_settings, "REDIS_URL", "redis://127.0.0.1:6379/0")
+    monkeypatch.setattr(service_settings, "REDIS_URL", SecretStr("redis://127.0.0.1:6379/0"))
     seen: dict[str, Any] = {}
 
     def capture(address: tuple[str, int], timeout: float | None = None) -> Any:

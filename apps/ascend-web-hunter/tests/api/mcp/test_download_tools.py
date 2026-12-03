@@ -65,7 +65,7 @@ def _ctx(tenant: str | None = None, request_id: str | None = None) -> Any:
 
 @pytest.fixture
 def downloader(tmp_path: Path) -> FakeDownloader:
-    client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    client = redis.Redis.from_url(settings.REDIS_URL.get_secret_value(), decode_responses=True)
     return FakeDownloader(DownloadStore(MemoryObjectStore(), client, FakeClock(_START)), tmp_path)
 
 

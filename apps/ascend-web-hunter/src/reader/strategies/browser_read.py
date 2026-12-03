@@ -1,6 +1,7 @@
 """The navigate, poll, render and judge steps every browser tier shares."""
 
 import asyncio
+import contextlib
 import logging
 import time
 from dataclasses import dataclass
@@ -8,7 +9,7 @@ from dataclasses import dataclass
 from ascend_python_common.uri_guard import UnsafeUriError
 from playwright.async_api import BrowserContext, Page
 
-from src.api.exceptions import ChallengeDetectedException
+from src.api.exceptions import ChallengeDetectedException, SessionStoreUnavailableError
 from src.config.config import settings
 from src.observability.safe_address import address_without_query
 from src.reader.browser_guard import BrowserFamily, guarded_goto
@@ -288,7 +289,8 @@ async def _save_earned_clearance(
 ) -> None:
     """Store the WAF cookies of a read that cleared a wall, never its other cookies or storage.
 
-    The agent stored with them is the one the tier set on the context, else the one the page reports.
+    The agent stored with them is the one the tier set on the context, else the one the page reports. A save
+    the session store refused, which the cookie manager logged, leaves the read answered.
     """
     try:
         state = await page.context.storage_state()
@@ -310,9 +312,15 @@ async def _save_earned_clearance(
         if is_waf_cookie(cookie["name"]) and belongs_to_site(cookie["domain"], site)
     ]
     if any(cookie["name"] == _CLEARANCE_COOKIE for cookie in waf_cookies):
-        await cookie_manager.save_storage_state(
-            url, {"cookies": waf_cookies, "origins": []}, user_agent, profile, producer, browser_family=family
-        )
+        with contextlib.suppress(SessionStoreUnavailableError):
+            await cookie_manager.save_storage_state(
+                url,
+                {"cookies": waf_cookies, "origins": []},
+                user_agent,
+                profile,
+                producer,
+                browser_family=family,
+            )
 
 
 async def render_and_judge(

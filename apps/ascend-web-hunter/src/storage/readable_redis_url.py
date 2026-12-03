@@ -56,6 +56,8 @@ _USER_INFO_SEPARATOR: Final[str] = "@"
 _PERCENT: Final[str] = "%"
 _IPV6_LITERAL_START: Final[str] = "["
 _IPV6_ZONE: Final[re.Pattern[str]] = re.compile(r"[0-9A-Fa-f:.]+%25[A-Za-z0-9._~-]+")
+_DATABASE_PATH: Final[re.Pattern[str]] = re.compile(r"/?|/[0-9]{1,5}")
+_REWRITTEN_BY_THE_RATE_LIMITER: Final[str] = "redis+unix"
 
 
 def require_readable_redis_url(url: str) -> None:
@@ -66,7 +68,7 @@ def require_readable_redis_url(url: str) -> None:
     """
     if not url:
         raise ValueError(MISSING_REDIS_URL_REFUSAL)
-    if not url.startswith(REDIS_URL_PREFIXES):
+    if not url.startswith(REDIS_URL_PREFIXES) or _REWRITTEN_BY_THE_RATE_LIMITER in url:
         raise ValueError(UNREADABLE_REDIS_URL_REFUSAL)
     try:
         readable = _is_readable(url)
@@ -85,7 +87,17 @@ def _is_readable(url: str) -> bool:
     _build_unconnected_connection(redis.ConnectionPool.from_url(url))
     _build_unconnected_connection(redis.asyncio.ConnectionPool.from_url(url))
 
-    return bool(parts.hostname) and _is_usable_query(parts.scheme, query) and not _hides_a_separator(parts)
+    return (
+        bool(parts.hostname)
+        and parts.port != 0
+        and _is_database_path(parts.path)
+        and _is_usable_query(parts.scheme, query)
+        and not _hides_a_separator(parts)
+    )
+
+
+def _is_database_path(path: str) -> bool:
+    return bool(_DATABASE_PATH.fullmatch(path))
 
 
 def _build_unconnected_connection(pool: redis.ConnectionPool | redis.asyncio.ConnectionPool) -> None:

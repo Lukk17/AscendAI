@@ -60,20 +60,24 @@ If the install fails on Linux without root, run with `sudo` or use the Docker im
 
 ### `/ready` reports `redis: error` while `/health` returns 200
 
-`/health` is liveness only and does not touch dependencies. `/ready` runs an actual `PING` against
-`REDIS_URL`. Check the URL matches what's reachable from inside the container, and that Redis is bound to an
-interface the container can see.
+`/health` is liveness only and does not touch dependencies. `/ready` runs an actual `PING` through the service's
+own Redis client of `REDIS_URL` and logs `/ready: redis probe failed: <type>` with the exception type only. Check the
+URL matches what's reachable from inside the container, and that Redis is bound to an interface the container can
+see.
 
 For a native run outside Docker, point `REDIS_URL` at `127.0.0.1` rather than `localhost`. Where `localhost`
 resolves to the IPv6 address first, as measured on a Windows host, the asyncio Redis client times out against a
-Redis that listens on IPv4 only. Every read of a stored session then answers that none is stored, and every save,
-slide and clear writes nothing and logs one `[CookieManager] Could not ... Redis failed` error line. A session import
-or clear, every crawl job route and tool, the close of an intervention window another container owns, and a download
-that reaches its budget counter, index or lock then answer 503 `storage_unavailable`, and no log line of such a
-failure shows the Redis error text. A `REDIS_URL` that is no Redis URL redis-py can use, such as a
+Redis that listens on IPv4 only. Every read of a page then runs as if no session was stored, and every save, slide
+and clear writes nothing and logs one `[CookieManager] Could not ... Redis failed` error line. A session status,
+establish, import or clear, every crawl job route and tool, the close of an intervention window another container
+owns, and a download that reaches its budget counter, index or lock then answer 503 `storage_unavailable`, and no
+log line of such a failure shows the Redis error text. A NoVNC window whose save fails logs `NoVNC Strategy: the
+captcha of flow_id=... could not be saved, the session store failed, polling on to save it again`, or the same for a
+login, and saves again at its next poll. A `REDIS_URL` that is no Redis URL redis-py can use, such as a
 password with a `/` that is not percent-encoded as `%2F`, a URL with no host, a query key outside the written list in
 [configuration.md](configuration.md), such as `?timeout=5` or `?encoding=utf-8`, or a value its rule refuses, such as
-`?socket_timeout=-1` or `?socket_keepalive=off`, stops the service when the settings load with `REDIS_URL is not a
+`?socket_timeout=-1` or `?socket_keepalive=off`, port 0, a path that is not a database number, such as `/0/extra`,
+or `redis+unix` anywhere in the value, stops the service when the settings load with `REDIS_URL is not a
 redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`, and an empty
 one with `REDIS_URL is required, ascend-web-hunter needs Redis`. Neither shows any part of the value. The service
 reads no certificate file when the settings load, so a `rediss://` URL whose `ssl_ca_certs`, `ssl_certfile` or

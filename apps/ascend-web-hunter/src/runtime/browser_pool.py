@@ -1,10 +1,12 @@
 import asyncio
 import logging
+import os
 
 from playwright.async_api import Browser, Playwright, async_playwright
 
 from src.config.config import settings
 from src.download.temp_files import browser_downloads_folder
+from src.reader.browser_environment import browser_environment
 from src.reader.browser_guard import chromium_guard_args
 
 logger = logging.getLogger(__name__)
@@ -77,6 +79,7 @@ class BrowserPool:
         self._browser = await self._playwright.chromium.launch(
             headless=settings.PLAYWRIGHT_HEADLESS,
             args=["--no-sandbox", *chromium_guard_args()],
+            env=browser_environment(os.environ),
             downloads_path=browser_downloads_folder() if settings.downloads_enabled else None,
         )
         logger.info(

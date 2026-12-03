@@ -1,5 +1,7 @@
 """A Redis failure during a read, a save, a slide or a forget writes nothing, and a read after Redis is back
-serves only what Redis holds. A slide never re-dates an expired auth entry."""
+serves only what Redis holds. A slide never re-dates an expired auth entry. A failed read answers no stored
+session only on the read path: every other reader, and every save, refuses with
+SessionStoreUnavailableError."""
 
 import json
 import logging
@@ -84,6 +86,12 @@ def _assert_one_error_line_naming_only_the_session_and_the_failure(caplog: pytes
     assert "hunter2" not in caplog.text
 
 
+def _assert_refused_with_no_redis_text(refusal: SessionStoreUnavailableError) -> None:
+    assert refusal.__cause__ is None
+    assert refusal.__context__ is None
+    assert "hunter2" not in str(refusal)
+
+
 async def test_a_redis_failure_while_reading_answers_no_stored_session(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -100,6 +108,65 @@ async def test_a_redis_failure_while_reading_answers_no_stored_session(
     _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
 
 
+async def test_a_redis_failure_while_the_read_path_asks_for_a_login_answers_none_is_stored(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    manager, direct = _with_redis()
+    direct.set(_REDIS_KEY, json.dumps(_login("l1", time.time())))
+
+    # when
+    with caplog.at_level(logging.WARNING, logger=_LOGGER), _redis_fails(manager, "get"):
+        stored = await manager.has_auth_state(_URL)
+
+    # then
+    assert stored is False
+    _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
+
+
+@pytest.mark.parametrize(
+    "reader",
+    [
+        "get_storage_state",
+        "has_valid_login",
+        "has_session_record",
+        "get_auth_saved_at",
+        "get_auth_ttl_remaining",
+        "require_session_store",
+    ],
+)
+async def test_a_redis_failure_while_reading_for_a_session_answer_refuses_it(
+    reader: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    manager, direct = _with_redis()
+    direct.set(_REDIS_KEY, json.dumps(_login("l1", time.time())))
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING, logger=_LOGGER),
+        _redis_fails(manager, "get"),
+        pytest.raises(SessionStoreUnavailableError) as raised,
+    ):
+        await getattr(manager, reader)(_URL)
+
+    # then
+    _assert_refused_with_no_redis_text(raised.value)
+    _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
+
+
+async def test_a_reachable_session_store_lets_an_establish_go_on(caplog: pytest.LogCaptureFixture) -> None:
+    # given
+    manager, _ = _with_redis()
+
+    # when
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        await manager.require_session_store(_URL)
+
+    # then
+    assert _error_lines(caplog) == []
+
+
 @pytest.mark.parametrize("failing_call", ["get", "eval"])
 async def test_a_redis_failure_while_saving_writes_nothing_anywhere(
     failing_call: str, caplog: pytest.LogCaptureFixture
@@ -110,12 +177,17 @@ async def test_a_redis_failure_while_saving_writes_nothing_anywhere(
     direct.set(_REDIS_KEY, stored)
 
     # when
-    with caplog.at_level(logging.WARNING, logger=_LOGGER), _redis_fails(manager, failing_call):
+    with (
+        caplog.at_level(logging.WARNING, logger=_LOGGER),
+        _redis_fails(manager, failing_call),
+        pytest.raises(SessionStoreUnavailableError) as raised,
+    ):
         await manager.save_storage_state(
             _URL, _state("l2"), "ua", None, PRODUCED_BY_IMPORT, replaces_login=True
         )
 
     # then
+    _assert_refused_with_no_redis_text(raised.value)
     assert direct.get(_REDIS_KEY) == stored
     _assert_one_error_line_naming_only_the_session_and_the_failure(caplog)
 
@@ -142,6 +214,7 @@ async def test_a_redis_failure_on_the_last_write_of_a_new_login_writes_nothing_a
         caplog.at_level(logging.WARNING, logger=_LOGGER),
         patch.object(client, "eval", new=another_save_lands_first),
         _redis_fails(manager, "set"),
+        pytest.raises(SessionStoreUnavailableError),
     ):
         await manager.save_storage_state(
             _URL, _state("l2"), "ua", None, PRODUCED_BY_IMPORT, replaces_login=True
@@ -156,7 +229,7 @@ async def test_a_read_after_redis_is_back_serves_only_what_redis_holds() -> None
     # given
     manager, direct = _with_redis()
     direct.set(_REDIS_KEY, json.dumps(_login("l1", time.time())))
-    with _redis_fails(manager, "eval"):
+    with _redis_fails(manager, "eval"), pytest.raises(SessionStoreUnavailableError):
         await manager.save_storage_state(
             _URL, _state("l2"), "ua", None, PRODUCED_BY_IMPORT, replaces_login=True
         )

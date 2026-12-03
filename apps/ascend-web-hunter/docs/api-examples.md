@@ -232,7 +232,9 @@ Analytics and consent cookie and localStorage keys, the Firebase databases that 
 every database whose name starts with `firestore/`), and other sites' origins do not count.
 `last_window` tells how the last intervention window for that site and profile ended, or is `null` when none ended
 within `SESSION_AUTH_TTL_SECONDS`. Its `outcome` is one of `resolved`, `already_authenticated`, `timeout`,
-`rejected`, `browser_closed`, `cancelled` or `unsafe_uri`.
+`rejected`, `browser_closed`, `cancelled` or `unsafe_uri`. When the session store could not be read, because Redis
+failed, it answers 503 `storage_unavailable` as a problem body, never `none`, and the `session_status` MCP tool fails
+with `storage_unavailable: `.
 
 Bash:
 

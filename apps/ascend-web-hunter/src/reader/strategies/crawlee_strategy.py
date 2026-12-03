@@ -26,6 +26,7 @@ from src.config.config import settings
 from src.fetch.pinned_fetch import browser_url
 from src.observability.safe_address import address_without_query
 from src.proxy.proxy_provider import proxy_provider
+from src.reader.browser_environment import browser_environment
 from src.reader.browser_guard import (
     BrowserFamily,
     browser_tunnel,
@@ -109,7 +110,11 @@ class CrawleeStrategy(BaseStrategy):
 
         playwright_kwargs: dict[str, Any] = {
             "headless": settings.PLAYWRIGHT_HEADLESS,
-            "browser_launch_options": {"chromium_sandbox": False, "args": list(chromium_guard_args())},
+            "browser_launch_options": {
+                "chromium_sandbox": False,
+                "args": list(chromium_guard_args()),
+                "env": browser_environment(os.environ),
+            },
             "browser_new_context_options": browser_new_context_options,
             "use_incognito_pages": True,
         }

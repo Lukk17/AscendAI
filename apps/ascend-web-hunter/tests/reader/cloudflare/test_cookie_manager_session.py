@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import fakeredis.aioredis
 import pytest
+from pydantic import SecretStr
 
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import (
@@ -577,7 +578,7 @@ def test_a_redis_url_that_cannot_be_used_logs_no_in_memory_fallback(caplog: pyte
 
     # when
     with (
-        patch("src.reader.cloudflare.cookie_manager.settings.REDIS_URL", "redis://localhost:6379"),
+        patch("src.reader.cloudflare.cookie_manager.settings.REDIS_URL", SecretStr("redis://localhost:6379")),
         patch(
             "src.reader.cloudflare.cookie_manager.redis_from_url",
             side_effect=RuntimeError("REDIS_URL is not a Redis URL: ValueError"),

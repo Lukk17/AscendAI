@@ -66,7 +66,7 @@ def downloads_on(monkeypatch: pytest.MonkeyPatch) -> None:
 def downloader(tmp_path: Path) -> FakeDownloader:
     store = DownloadStore(
         MemoryObjectStore(),
-        redis.Redis.from_url(settings.REDIS_URL, decode_responses=True),
+        redis.Redis.from_url(settings.REDIS_URL.get_secret_value(), decode_responses=True),
         FakeClock(_START),
     )
     return FakeDownloader(store, tmp_path)

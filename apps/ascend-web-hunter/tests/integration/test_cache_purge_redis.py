@@ -39,7 +39,7 @@ RedisFactory = Callable[..., async_redis.Redis]
 
 
 def _integration_url() -> str:
-    parts = urlsplit(settings.REDIS_URL)
+    parts = urlsplit(settings.REDIS_URL.get_secret_value())
 
     return urlunsplit(parts._replace(path=f"/{_INTEGRATION_DATABASE}"))
 

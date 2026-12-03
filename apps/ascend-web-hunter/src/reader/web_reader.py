@@ -21,6 +21,7 @@ from src.api.exceptions import (
     HumanInterventionRequiredException,
     NoVNCFlowBusyException,
     ScreenshotUnavailableError,
+    SessionStoreUnavailableError,
     TierDisabledError,
 )
 from src.config.config import settings
@@ -112,6 +113,7 @@ class ReadCacheKey(NamedTuple):
     tier: str
     schema_hash: str
     link_filter: str
+    login_digest: str
 
 
 def _cache_key(
@@ -123,8 +125,13 @@ def _cache_key(
     tier: TierName | None = None,
     schema_hash: str = "",
     link_filter: str | None = None,
+    login_digest: str = "",
 ) -> ReadCacheKey:
-    """Return the key that uniquely identifies a read request for cache-aside."""
+    """Return the key that uniquely identifies a read request for cache-aside.
+
+    *login_digest* is the `CookieManager.login_digest` of the stored login the read runs with, so a read
+    never answers from an entry of another login.
+    """
     return ReadCacheKey(
         url=url,
         heavy_mode=heavy_mode,
@@ -134,7 +141,31 @@ def _cache_key(
         tier=tier or "",
         schema_hash=schema_hash,
         link_filter=link_filter or "",
+        login_digest=login_digest,
     )
+
+
+async def _keyed_by_login(key: ReadCacheKey | None, profile: str | None) -> ReadCacheKey | None:
+    """*key* naming the stored login of its URL and *profile*, None when the session store failed, so the
+    read neither answers from nor writes to the read cache."""
+    if key is None:
+        return None
+    login = await cookie_manager.login_digest(key.url, profile)
+    if login is None:
+        return None
+
+    return key._replace(login_digest=login)
+
+
+async def _still_current(key: ReadCacheKey | None, profile: str | None) -> ReadCacheKey | None:
+    """*key* while the stored login it names is still the stored one, else None, so a read whose login
+    changed while it ran is not cached."""
+    if key is None:
+        return None
+    if await cookie_manager.login_digest(key.url, profile) != key.login_digest:
+        return None
+
+    return key
 
 
 async def _looked_at(html: str, url: str) -> ChallengeVerdict:
@@ -336,12 +367,15 @@ class WebReader:
 
         A target nobody logged into, including one holding only a WAF clearance,
         is never gated here: it has no session to expire and reads anonymously
-        exactly as it always did.
+        exactly as it always did. Nor is a target whose session store could not be
+        reached, which the cookie manager logged: it reads anonymously too.
         """
         if not await cookie_manager.has_auth_state(url, profile):
             return False
-
-        return not await session_manager.validate(url, profile)
+        try:
+            return not await session_manager.validate(url, profile)
+        except SessionStoreUnavailableError:
+            return False
 
     @staticmethod
     def _create_session_expired_response(url: str, profile: str | None) -> dict[str, Any]:
@@ -394,7 +428,10 @@ class WebReader:
         return self._browser_tiers(self._drop_disabled_tiers(self._build_strategies(profile)))
 
     async def _has_stored_session(self, url: str, profile: str | None) -> bool:
-        return await cookie_manager.get_storage_state(url, profile) is not None
+        try:
+            return await cookie_manager.get_storage_state(url, profile) is not None
+        except SessionStoreUnavailableError:
+            return False
 
     async def _prefer_browser(self, url: str, heavy_mode: bool, profile: str | None) -> bool:
         return heavy_mode or await self._has_stored_session(url, profile)
@@ -738,7 +775,10 @@ class WebReader:
         if extraction_schema is not None:
             check_schema_size(extraction_schema)
         digest = schema_hash(extraction_schema) if extraction_schema is not None else ""
-        key = _cache_key(url, heavy_mode, False, profile, fmt, tier, digest) if use_read_cache else None
+        key = await _keyed_by_login(
+            _cache_key(url, heavy_mode, False, profile, fmt, tier, digest) if use_read_cache else None,
+            profile,
+        )
         cached = self._cached_unless_screenshot(key, fmt, url)
         if cached is not None:
             return PageResult.of(cached)
@@ -746,7 +786,7 @@ class WebReader:
         direct = await route_document(url)
         if direct is not None and direct.ok:
             routed = PageResult(self._routed_document(direct))
-            self._cache_result(key, fmt, routed)
+            self._cache_result(await _still_current(key, profile), fmt, routed)
 
             return routed
         if direct is not None and direct.ends_read:
@@ -780,7 +820,9 @@ class WebReader:
             if result:
                 await self._remember_tier(url, name, tier, heavy_mode)
 
-                return PageResult.of(self._finish_read(key, fmt, result, direct))
+                return PageResult.of(
+                    self._finish_read(await _still_current(key, profile), fmt, result, direct)
+                )
             if self._landed_on_login():
                 break
 
@@ -796,7 +838,9 @@ class WebReader:
             if novnc_result:
                 await self._remember_tier(url, NOVNC_STRATEGY_NAME, tier, heavy_mode)
 
-                return PageResult.of(self._finish_read(key, fmt, novnc_result, direct))
+                return PageResult.of(
+                    self._finish_read(await _still_current(key, profile), fmt, novnc_result, direct)
+                )
 
         return PageResult.of(
             self._with_routing_error(
@@ -852,10 +896,11 @@ class WebReader:
         if await self._session_expired(url, profile):
             return PageResult(self._create_session_expired_response(url, profile))
 
-        key = (
+        key = await _keyed_by_login(
             _cache_key(url, heavy_mode, True, profile, output_format, tier, link_filter=link_filter)
             if use_read_cache
-            else None
+            else None,
+            profile,
         )
         cached = self._cache_get(key)
         if cached is not None:
@@ -888,7 +933,7 @@ class WebReader:
                         {"content": content, "links": links, "status": "success", "mode": name}, html
                     )
                     await self._remember_tier(url, name, tier, heavy_mode)
-                    self._cache_put(key, result)
+                    self._cache_put(await _still_current(key, profile), result)
 
                     return result
 
@@ -914,7 +959,7 @@ class WebReader:
                         html,
                     )
                     await self._remember_tier(url, NOVNC_STRATEGY_NAME, tier, heavy_mode)
-                    self._cache_put(key, result)
+                    self._cache_put(await _still_current(key, profile), result)
 
                     return result
 

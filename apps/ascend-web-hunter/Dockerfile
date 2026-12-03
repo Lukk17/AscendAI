@@ -61,6 +61,11 @@ RUN python -m patchright install chromium
 RUN python -m camoufox fetch
 USER root
 
+COPY novnc/chromium-policy.json /etc/opt/chrome_for_testing/policies/managed/ascend-web-hunter.json
+RUN for chrome in "${PLAYWRIGHT_BROWSERS_PATH}"/chromium-*/chrome-linux64/chrome; do \
+        grep -qaF /etc/opt/chrome_for_testing/policies "${chrome}" || exit 1; \
+    done
+
 COPY supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh && \

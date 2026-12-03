@@ -1,3 +1,4 @@
+import os
 from typing import Any
 
 import trafilatura
@@ -7,6 +8,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from src.config.config import settings
 from src.proxy.proxy_provider import proxy_provider
+from src.reader.browser_environment import browser_environment
 from src.reader.browser_guard import BrowserFamily, browser_tunnel, firefox_guard_prefs, install_browser_guard
 from src.reader.cloudflare.cookie_manager import PRODUCED_BY_CAMOUFOX, cookie_manager
 from src.reader.fingerprint import Fingerprint, get_default_fingerprint
@@ -25,6 +27,7 @@ def _launch_kwargs() -> dict[str, Any]:
         "headless": settings.PLAYWRIGHT_HEADLESS,
         "firefox_user_prefs": dict(firefox_guard_prefs()),
         "main_world_eval": True,
+        "env": browser_environment(os.environ),
     }
 
 

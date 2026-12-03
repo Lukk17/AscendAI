@@ -1,5 +1,6 @@
 """Every crawl worker warning about a Redis failure names the failure type and never the Redis error text."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -108,4 +109,45 @@ async def test_a_redis_failure_warning_names_the_failure_type_and_never_its_text
     warnings = [message for message in caplog.messages if message.startswith(warning_start)]
     assert len(warnings) == 1
     assert warnings[0].endswith(": ConnectionError")
+    assert "hunter2" not in caplog.text
+
+
+async def test_a_failed_worker_sweep_warning_names_the_failure_type_and_never_its_text(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    redis = FakeRedis(decode_responses=True)
+    worker = _make_worker(redis, FakeReader(), FakeResults(), monkeypatch)
+    stop = asyncio.Event()
+
+    async def failing_once() -> bool:
+        stop.set()
+        raise RedisConnectionError(_REDIS_FAILURE_TEXT)
+
+    monkeypatch.setattr(worker, "run_once", failing_once)
+
+    # when
+    with caplog.at_level("WARNING", logger="src.crawl.worker"):
+        await worker.run_forever(stop)
+
+    # then
+    assert "crawl: worker sweep failed: ConnectionError" in caplog.messages
+    assert "hunter2" not in caplog.text
+
+
+async def test_a_failed_page_read_warning_names_the_failure_type_and_never_its_text(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    redis = FakeRedis(decode_responses=True)
+    worker = _make_worker(redis, FakeReader(), FakeResults(), monkeypatch)
+    _, record = await _submit(redis, ["https://example.com/"])
+    monkeypatch.setattr(worker, "_read", _failing)
+
+    # when
+    with caplog.at_level("WARNING", logger="src.crawl.worker"):
+        await worker._extract(record, "https://example.com/?token=t0k3n")
+
+    # then
+    assert "crawl: read of https://example.com/ failed: ConnectionError" in caplog.messages
     assert "hunter2" not in caplog.text

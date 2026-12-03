@@ -13,7 +13,9 @@ from src.tenant import TENANT_HEADER, resolve_tenant
 DOWNLOADS_PATH = "/api/v2/web/downloads"
 DOWNLOAD_RATE_LIMIT_SCOPE = "web_download_file"
 
-limiter = build_limiter(settings.RATE_LIMIT_DEFAULT, settings.REDIS_URL, "ascend-web-hunter")
+limiter = build_limiter(
+    settings.RATE_LIMIT_DEFAULT, settings.REDIS_URL.get_secret_value(), "ascend-web-hunter"
+)
 
 download_router = APIRouter(prefix=DOWNLOADS_PATH, tags=["downloads"])
 

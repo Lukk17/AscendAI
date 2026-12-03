@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
@@ -8,6 +9,7 @@ from patchright.async_api import Error as PatchrightError
 
 from src.config.config import settings
 from src.proxy.proxy_provider import proxy_provider
+from src.reader.browser_environment import browser_environment
 from src.reader.browser_guard import (
     BrowserFamily,
     browser_tunnel,
@@ -90,6 +92,7 @@ class PatchrightStrategy(BaseStrategy):
             browser = await p.chromium.launch(
                 headless=settings.PLAYWRIGHT_HEADLESS,
                 args=["--no-sandbox", *chromium_guard_args()],
+                env=browser_environment(os.environ),
             )
             try:
                 yield browser

@@ -3,14 +3,13 @@ shows any part of it or chains an inner exception, and the session store refuses
 
 import logging
 from collections.abc import Callable, Iterator
-from typing import Any
 from unittest.mock import patch
 
 import pytest
 import redis
 import redis.asyncio
+from pydantic import SecretStr
 
-from src.api.readiness import probe_redis
 from src.config.config import settings
 from src.crawl.job_service import CrawlJobService
 from src.download.download_store import DownloadStore
@@ -31,7 +30,7 @@ _REFUSAL = "REDIS_URL is not a Redis URL: ValueError"
 
 @pytest.fixture
 def broken_redis_url() -> Iterator[None]:
-    with patch.object(settings, "REDIS_URL", _BROKEN_URL):
+    with patch.object(settings, "REDIS_URL", SecretStr(_BROKEN_URL)):
         yield
 
 
@@ -76,7 +75,7 @@ def test_the_session_store_refuses_to_start_without_a_redis_url_instead_of_keepi
     CookieManager._instance = None
 
     # when
-    with patch.object(settings, "REDIS_URL", ""), pytest.raises(RuntimeError) as raised:
+    with patch.object(settings, "REDIS_URL", SecretStr("")), pytest.raises(RuntimeError) as raised:
         CookieManager()
 
     # then
@@ -116,43 +115,6 @@ def test_every_redis_client_refuses_a_url_that_is_no_redis_url_by_its_type_name_
     _assert_refused_without_the_url(raised, caplog.text)
 
 
-@pytest.mark.usefixtures("broken_redis_url")
-async def test_the_redis_readiness_probe_reports_a_url_that_is_no_redis_url_without_showing_it(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # when
-    with caplog.at_level(logging.DEBUG):
-        result = await probe_redis()
-
-    # then
-    assert result.status == "error"
-    assert "RuntimeError" in caplog.text
-    assert _PASSWORD_PART not in caplog.text
-
-
-async def test_the_redis_readiness_probe_logs_only_the_type_of_a_failed_ping(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # given
-    client = redis.asyncio.Redis()
-
-    async def failing_ping(**_kwargs: Any) -> bool:
-        raise ConnectionError(f"lost {_BROKEN_URL}")
-
-    # when
-    with (
-        caplog.at_level(logging.DEBUG),
-        patch("src.api.readiness.redis_from_url", return_value=client),
-        patch.object(client, "ping", new=failing_ping),
-    ):
-        result = await probe_redis()
-
-    # then
-    assert result.status == "error"
-    assert "ConnectionError" in caplog.text
-    assert _PASSWORD_PART not in caplog.text
-
-
 @pytest.mark.parametrize(
     "redis_url",
     [
@@ -169,7 +131,7 @@ def test_a_url_without_the_redis_or_rediss_scheme_is_refused_by_its_type_name_on
 ) -> None:
     # when
     with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as raised:
-        redis_from_url(redis_url)
+        redis_from_url(SecretStr(redis_url))
 
     # then
     _assert_refused_without_the_url(raised, caplog.text)
@@ -185,7 +147,7 @@ def test_a_url_with_an_at_sign_after_the_network_location_is_refused_by_its_type
 ) -> None:
     # when
     with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as raised:
-        redis_from_url(redis_url)
+        redis_from_url(SecretStr(redis_url))
 
     # then
     assert str(raised.value) == _REFUSAL
@@ -198,7 +160,7 @@ def test_a_url_with_an_at_sign_after_the_network_location_is_refused_by_its_type
 @pytest.mark.parametrize("redis_url", ACCEPTED_REDIS_URLS, ids=ACCEPTED_REDIS_URL_IDS)
 def test_a_redis_or_rediss_url_makes_a_client_and_the_real_clients_take_it(redis_url: str) -> None:
     # when
-    client = redis_from_url(redis_url)
+    client = redis_from_url(SecretStr(redis_url))
 
     # then
     assert isinstance(client, redis.asyncio.Redis)
@@ -221,7 +183,7 @@ def test_a_url_the_rule_refuses_is_refused_by_its_type_name_only(
 ) -> None:
     # when
     with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as raised:
-        redis_from_url(redis_url)
+        redis_from_url(SecretStr(redis_url))
 
     # then
     _assert_refused_without_the_url(raised, caplog.text)
@@ -237,7 +199,7 @@ def test_a_url_with_a_percent_encoded_separator_is_refused_by_its_type_name_only
 ) -> None:
     # when
     with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError) as raised:
-        redis_from_url(redis_url)
+        redis_from_url(SecretStr(redis_url))
 
     # then
     assert str(raised.value) == _REFUSAL

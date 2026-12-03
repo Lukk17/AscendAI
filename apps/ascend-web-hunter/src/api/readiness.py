@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -13,8 +12,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 from src.circuit_breaker.breaker import BreakerState, searxng_breaker
 from src.config.config import settings
 from src.download import scanner
+from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.storage.object_store import ObjectStore, build_probe_client
-from src.storage.redis_url import redis_from_url
 
 logger = logging.getLogger(__name__)
 
@@ -46,19 +45,11 @@ advisory_cache = AdvisoryProbeCache()
 
 async def probe_redis() -> ProbeResult:
     try:
-        client = redis_from_url(settings.REDIS_URL)
-    except RuntimeError as exc:
-        logger.warning("/ready: redis probe failed: %s", type(exc).__name__)
-        return ProbeResult(status="error")
-    try:
-        await client.ping()
-        return ProbeResult(status="ok")
+        await cookie_manager.redis_client.ping()
     except Exception as exc:
         logger.warning("/ready: redis probe failed: %s", type(exc).__name__)
         return ProbeResult(status="error")
-    finally:
-        with contextlib.suppress(Exception):
-            await client.aclose()
+    return ProbeResult(status="ok")
 
 
 async def probe_searxng() -> ProbeResult:

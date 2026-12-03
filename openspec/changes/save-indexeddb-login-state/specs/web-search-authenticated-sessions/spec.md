@@ -554,7 +554,7 @@ Every save of a stored session, the slide of its lifetime included, SHALL write 
 
 ### Requirement: A Redis failure never moves a session to memory
 
-A session SHALL be read and written in Redis only, and the service SHALL keep no session in memory. A Redis failure during a read SHALL answer that no session is stored. A Redis failure during a save, a slide, a removal of IndexedDB or a clear SHALL write nothing and log one error line naming only the site, the profile and the type of the error.
+A session SHALL be read and written in Redis only, and the service SHALL keep no session in memory. A Redis failure during the read of a page SHALL answer that no session is stored, and the read SHALL go on without one. A Redis failure during a save, a slide, a removal of IndexedDB or a clear SHALL write nothing and log one error line naming only the site, the profile and the type of the error.
 
 #### Scenario: A save during a Redis outage
 
@@ -569,13 +569,22 @@ A session SHALL be read and written in Redis only, and the service SHALL keep no
 
 #### Scenario: A read during a Redis outage
 
-- **WHEN** Redis fails while a session is read
-- **THEN** the read has no stored session
+- **WHEN** Redis fails while the read of a page looks up its stored session
+- **THEN** the read has no stored session and answers the page it reads anonymously
 
 #### Scenario: A read after Redis is back
 
 - **WHEN** a save of login L2 failed during a Redis outage, Redis still holds login L1, and Redis is back
 - **THEN** the read serves L1
+
+### Requirement: A save Redis refused is reported as not saved
+
+A save that wrote nothing because Redis failed SHALL raise `SessionStoreUnavailableError` with neither a cause nor a context, and a browser tier SHALL still answer its read.
+
+#### Scenario: A clearance save during a Redis outage
+
+- **WHEN** a browser tier clears a wall and Redis fails while its clearance is saved
+- **THEN** the tier answers the page it read
 
 ### Requirement: An import or a clear that Redis could not complete is refused
 
@@ -596,6 +605,46 @@ With a Redis client, a session import that Redis did not store and a clear that 
 
 - **WHEN** a human logs in inside a NoVNC window, the first save fails on Redis, and Redis is back at the next login poll
 - **THEN** the next login poll saves the login and the flow ends resolved
+
+### Requirement: A session status or establish that Redis could not read is refused
+
+A session status, the establish of a login window and every other answer about a stored session except the read of a page SHALL raise `SessionStoreUnavailableError` with neither a cause nor a context when its Redis read fails, so REST answers 503 with the code `storage_unavailable` and the MCP tools `session_status` and `session_establish` fail with `storage_unavailable: `. An establish SHALL open no window then.
+
+#### Scenario: A status during a Redis outage
+
+- **WHEN** Redis fails while `POST /api/v2/web/session/status` or the MCP tool `session_status` reads the stored session
+- **THEN** REST answers 503 with `code` `storage_unavailable` and the MCP tool fails with a text that starts with `storage_unavailable: `
+- **AND** the answer is never `none`
+
+#### Scenario: An establish during a Redis outage
+
+- **WHEN** Redis fails while `POST /api/v2/web/session/establish` or the MCP tool `session_establish` reads the stored session
+- **THEN** REST answers 503 with `code` `storage_unavailable` and the MCP tool fails with `storage_unavailable: `
+- **AND** no NoVNC window opens
+
+### Requirement: A NoVNC window whose save Redis refused polls on
+
+A NoVNC window whose save failed on Redis SHALL log one warning that it could not be saved, SHALL never be reported as resolved for that save, and SHALL poll on. A window whose start cannot read the stored login SHALL open as not logged in.
+
+#### Scenario: A solved CAPTCHA during a Redis outage
+
+- **WHEN** a human clears a CAPTCHA in a NoVNC window and its save fails on Redis
+- **THEN** the poll logs one warning that the captcha could not be saved and polls on
+- **AND** no log line says a session was captured
+
+### Requirement: A cached read belongs to the stored login it was read with
+
+The read cache SHALL key every entry by the digest of the stored auth state of the read's site and profile, empty when none is stored. A read whose digest cannot be read SHALL use no cache. A read SHALL store its answer only while the stored login is the one its key names. A session import or clear SHALL drop the cached reads of the site in every reader of the process before it publishes the purge to the other instances. The purge subscriber SHALL ping its own quiet Redis connection.
+
+#### Scenario: An import whose purge message failed
+
+- **WHEN** the MCP reader holds a cached page read with login A, a REST import stores login B, and the publish of the purge fails
+- **THEN** a following read through the MCP reader answers the page read with login B, never the cached page of login A
+
+#### Scenario: A login that changes during a read
+
+- **WHEN** the stored login changes while a read runs
+- **THEN** the read answers and stores nothing in the read cache
 
 ### Requirement: A new NoVNC login drops what the site held at the login wall
 
@@ -637,6 +686,21 @@ Before the rate limiter, the settings SHALL refuse with a fixed message an empty
 - **WHEN** `REDIS_URL` is `redis://:123/abc@redis:6379/0`, which redis-py reads as `localhost` port 123
 - **THEN** the service stops at startup, before it builds the rate limiter, with `REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, percent-encode reserved characters in the password`
 - **AND** no log line and no error holds `123` or `abc`
+
+### Requirement: A REDIS_URL path, port or prefix redis-py misreads stops the service
+
+The settings SHALL refuse with the same fixed message a `REDIS_URL` holding `redis+unix` anywhere, with port 0, or with a path other than empty, `/` or `/` and 1 to 5 ASCII digits, and SHALL hold `REDIS_URL` as a secret value.
+
+#### Scenario: A path that is no database number
+
+- **WHEN** `REDIS_URL` is `redis://:pa55word@redis.internal:6379/0/extra`
+- **THEN** the service stops at startup, before it builds the rate limiter, with the same fixed message
+- **AND** no log line and no error holds `pa55`
+
+#### Scenario: A dump of the settings
+
+- **WHEN** the settings are printed
+- **THEN** `REDIS_URL` shows as `**********`
 
 #### Scenario: An empty REDIS_URL
 

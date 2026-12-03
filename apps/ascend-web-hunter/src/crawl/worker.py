@@ -169,7 +169,7 @@ class Worker:
             try:
                 claimed = await self.run_once()
             except Exception as exc:
-                logger.warning("crawl: worker sweep failed: %s", exc)
+                logger.warning("crawl: worker sweep failed: %s", exception_text_for_log(exc))
                 claimed = False
             if not claimed:
                 await asyncio.sleep(settings.CRAWL_WORKER_IDLE_SECONDS)
@@ -611,7 +611,7 @@ class Worker:
             logger.warning(
                 "crawl: read of %s failed: %s",
                 address_without_query(url),
-                exception_text_without_queries(exc),
+                exception_text_for_log(exc),
             )
             return UNREAD_PAGE
         if read.get("status") != "success":

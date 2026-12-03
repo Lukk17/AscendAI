@@ -243,7 +243,7 @@ async def test_call_session_clear_pins_today_body() -> None:
     with (
         patch.object(mcp_module, "check_fetch_uri", new=AsyncMock(return_value=True)),
         patch.object(session_manager, "clear", new=AsyncMock(return_value=True)),
-        patch.object(mcp_module.web_reader, "clear_cache_for_domain", new=MagicMock(return_value=2)),
+        patch.object(mcp_module, "purge_domain_everywhere", new=MagicMock(return_value=2)),
     ):
         result = await session_clear("http://example.com/")
 

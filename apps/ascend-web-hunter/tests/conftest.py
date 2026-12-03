@@ -121,7 +121,9 @@ async def _reset_global_cookie_manager() -> None:
 
     manager = cookie_module.cookie_manager
     await manager.redis_client.aclose()
-    manager.redis_client = async_redis.Redis.from_url(service_settings.REDIS_URL, decode_responses=True)
+    manager.redis_client = async_redis.Redis.from_url(
+        service_settings.REDIS_URL.get_secret_value(), decode_responses=True
+    )
     cookie_module.CookieManager._instance = manager
     novnc_flow_registry._local.clear()
     _flush_fake_redis()

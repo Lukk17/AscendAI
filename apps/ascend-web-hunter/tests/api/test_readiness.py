@@ -111,33 +111,46 @@ async def test_ready_not_ready_when_breaker_is_half_open(client: AsyncClient) ->
 
 
 @pytest.mark.asyncio
-async def test_probe_redis_ok_path() -> None:
+async def test_probe_redis_pings_the_shared_client_and_builds_no_client_of_its_own() -> None:
     # given
     from src.api.readiness import probe_redis
+    from src.reader.cloudflare.cookie_manager import cookie_manager
 
-    mock_client = AsyncMock()
-    mock_client.ping = AsyncMock(return_value=True)
-    mock_client.aclose = AsyncMock()
+    ping = AsyncMock(return_value=True)
+
     # when
-    with patch("src.api.readiness.redis_from_url", return_value=mock_client):
-        result = await probe_redis()
+    with (
+        patch.object(cookie_manager.redis_client, "ping", new=ping),
+        patch("redis.asyncio.Redis.from_url", side_effect=AssertionError("client built")) as built,
+        patch("redis.asyncio.ConnectionPool.from_url", side_effect=AssertionError("pool built")) as pool,
+    ):
+        results = [await probe_redis() for _ in range(3)]
+
     # then
-    assert result.status == "ok"
+    assert results == [ProbeResult(status="ok")] * 3
+    assert ping.await_count == 3
+    built.assert_not_called()
+    pool.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_probe_redis_error_path_returns_redacted_status() -> None:
+async def test_probe_redis_error_path_logs_only_the_failure_type(caplog: pytest.LogCaptureFixture) -> None:
     # given
-    from src.api.readiness import probe_redis
+    from redis.exceptions import ConnectionError as RedisConnectionError
 
-    mock_client = AsyncMock()
-    mock_client.ping = AsyncMock(side_effect=RuntimeError("redis://user:pw@host/0 down"))
-    mock_client.aclose = AsyncMock(side_effect=RuntimeError("close failed"))
+    from src.api.readiness import probe_redis
+    from src.reader.cloudflare.cookie_manager import cookie_manager
+
+    failing = AsyncMock(side_effect=RedisConnectionError("redis://user:pw-hunter2@host/0 down"))
+
     # when
-    with patch("src.api.readiness.redis_from_url", return_value=mock_client):
+    with caplog.at_level("DEBUG"), patch.object(cookie_manager.redis_client, "ping", new=failing):
         result = await probe_redis()
+
     # then
     assert result == ProbeResult(status="error")
+    assert "/ready: redis probe failed: ConnectionError" in caplog.text
+    assert "hunter2" not in caplog.text
 
 
 @pytest.mark.asyncio

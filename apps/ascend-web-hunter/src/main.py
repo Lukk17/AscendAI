@@ -23,9 +23,9 @@ from src.config.config import settings
 from src.config.startup_banner import build_service_banner
 from src.crawl.worker import Worker
 from src.download.startup import DownloadModule
+from src.observability.safe_address import exception_text_for_log
 from src.reader.browser_guard import browser_tunnel
-from src.reader.cache_purge import run_subscriber
-from src.reader.cloudflare.cookie_manager import cookie_manager
+from src.reader.cache_purge import READ_CACHE_PURGE_HEALTH_CHECK_SECONDS, run_subscriber
 from src.reader.document_router import close_document_router
 from src.reader.novnc.flow_registry import novnc_flow_registry
 from src.reader.web_reader import clear_all_caches, purge_domain_everywhere
@@ -70,7 +70,7 @@ async def _novnc_sweep_loop() -> None:
         try:
             await novnc_flow_registry.sweep()
         except Exception as exc:
-            logger.warning("shutdown: NoVNC sweep failed: %s", exc)
+            logger.warning("shutdown: NoVNC sweep failed: %s", exception_text_for_log(exc))
 
 
 class _ProcessPurgeReader:
@@ -93,6 +93,7 @@ class _ServiceLifespan:
         self._crawl_stop = asyncio.Event()
         self._crawl_tasks: list[asyncio.Task[None]] = []
         self._crawl_redis: redis.Redis | None = None
+        self._purge_redis: redis.Redis | None = None
         self._result_expiry: asyncio.Task[None] | None = None
         self._downloads = DownloadModule()
 
@@ -115,12 +116,11 @@ class _ServiceLifespan:
         await browser_pool.start()
         self._novnc_sweeper = asyncio.create_task(_novnc_sweep_loop())
         self._purge_stop = asyncio.Event()
+        self._purge_redis = purge_redis = redis_from_url(
+            settings.REDIS_URL, health_check_interval=READ_CACHE_PURGE_HEALTH_CHECK_SECONDS
+        )
         self._purge_subscriber = asyncio.create_task(
-            run_subscriber(
-                _ProcessPurgeReader(),
-                lambda: cookie_manager.redis_client,
-                self._purge_stop,
-            )
+            run_subscriber(_ProcessPurgeReader(), lambda: purge_redis, self._purge_stop)
         )
         worker = self._build_crawl_worker()
         await self._start_result_expiry(worker)
@@ -129,6 +129,20 @@ class _ServiceLifespan:
             asyncio.create_task(worker.run_forever(self._crawl_stop))
             for _ in range(settings.CRAWL_WORKER_CONCURRENCY)
         ]
+
+    async def _stop_purge_subscriber(self) -> None:
+        if self._purge_subscriber is not None:
+            self._purge_stop.set()
+            self._purge_subscriber.cancel()
+            await asyncio.gather(self._purge_subscriber, return_exceptions=True)
+            self._purge_subscriber = None
+        if self._purge_redis is not None:
+            try:
+                await self._purge_redis.aclose()
+            except Exception as exc:
+                logger.warning("shutdown: failed to close read cache purge Redis: %s", type(exc).__name__)
+            finally:
+                self._purge_redis = None
 
     async def __aexit__(self, *exc_info: object) -> None:
         await self._downloads.stop()
@@ -149,11 +163,7 @@ class _ServiceLifespan:
                 logger.warning("shutdown: failed to close crawl Redis: %s", type(exc).__name__)
             finally:
                 self._crawl_redis = None
-        if self._purge_subscriber is not None:
-            self._purge_stop.set()
-            self._purge_subscriber.cancel()
-            await asyncio.gather(self._purge_subscriber, return_exceptions=True)
-            self._purge_subscriber = None
+        await self._stop_purge_subscriber()
         if self._novnc_sweeper is not None:
             self._novnc_sweeper.cancel()
             await asyncio.gather(self._novnc_sweeper, return_exceptions=True)
@@ -161,7 +171,7 @@ class _ServiceLifespan:
         try:
             await novnc_flow_registry.shutdown()
         except Exception as exc:
-            logger.warning("shutdown: failed to stop NoVNC flows: %s", exc)
+            logger.warning("shutdown: failed to stop NoVNC flows: %s", exception_text_for_log(exc))
         try:
             await browser_pool.stop()
         except Exception as exc:
@@ -241,7 +251,7 @@ def _service_definition() -> ServiceDefinition:
         lifespan=service_lifespan(),
         tool_rate_limits=tool_rate_limits(),
         startup_banner=partial(build_service_banner, rest_routers()),
-        rate_limit_storage_uri=settings.REDIS_URL,
+        rate_limit_storage_uri=settings.REDIS_URL.get_secret_value(),
     )
 
 

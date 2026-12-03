@@ -75,7 +75,7 @@ def downloads_on(monkeypatch: pytest.MonkeyPatch) -> None:
 def real_downloader(monkeypatch: pytest.MonkeyPatch) -> None:
     store = DownloadStore(
         MemoryObjectStore(),
-        redis.Redis.from_url(settings.REDIS_URL, decode_responses=True),
+        redis.Redis.from_url(settings.REDIS_URL.get_secret_value(), decode_responses=True),
         FakeClock(datetime(2026, 11, 27, 9, 0, 0, tzinfo=UTC)),
     )
     service = DownloadService(store, Downloader(store, MagicMock(), AsyncMock()))

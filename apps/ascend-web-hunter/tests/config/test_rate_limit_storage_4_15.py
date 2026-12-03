@@ -11,7 +11,7 @@ def test_redis_url_default_is_localhost(monkeypatch: pytest.MonkeyPatch) -> None
     # when
     default = Settings().REDIS_URL
     # then
-    assert default == "redis://127.0.0.1:6379/0"
+    assert default.get_secret_value() == "redis://127.0.0.1:6379/0"
 
 
 def test_rate_limit_storage_uri_equals_redis_url() -> None:
@@ -20,4 +20,4 @@ def test_rate_limit_storage_uri_equals_redis_url() -> None:
     # when
     storage_uri = definition.rate_limit_storage_uri
     # then
-    assert storage_uri == service_settings.REDIS_URL
+    assert storage_uri == service_settings.REDIS_URL.get_secret_value()

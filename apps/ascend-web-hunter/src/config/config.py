@@ -4,7 +4,7 @@ from typing import Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ascend_python_common.settings import CsvTuple, RateLimit, ServiceSettings, require_http_url
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 
 from src.config.display import check_display_pair, parse_display_size
 from src.download.families import DOWNLOAD_MODULE, FILE_FAMILIES
@@ -266,8 +266,8 @@ class Settings(ServiceSettings):
             "container."
         ),
     )
-    REDIS_URL: str = Field(
-        default="redis://127.0.0.1:6379/0",
+    REDIS_URL: SecretStr = Field(
+        default=SecretStr("redis://127.0.0.1:6379/0"),
         description="Redis connection URL for cookie storage",
     )
 
@@ -963,8 +963,8 @@ class Settings(ServiceSettings):
 
     @field_validator("REDIS_URL")
     @classmethod
-    def _validate_redis_url(cls, value: str) -> str:
-        require_readable_redis_url(value)
+    def _validate_redis_url(cls, value: SecretStr) -> SecretStr:
+        require_readable_redis_url(value.get_secret_value())
         return value
 
     @field_validator("SESSION_DEFAULT_PROFILE")

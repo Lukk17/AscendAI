@@ -34,7 +34,7 @@ from src.reader.cloudflare.cookie_manager import (
     is_waf_cookie,
 )
 from src.reader.novnc.flow_registry import flow_shape, novnc_flow_registry
-from src.reader.web_reader import OutputFormat, TierName, WebReader
+from src.reader.web_reader import OutputFormat, TierName, WebReader, purge_domain_everywhere
 from src.search.search_client import SearxngClient
 from src.session.cookie_shape import (
     COOKIE_MAX_EXPIRES_SECONDS,
@@ -664,7 +664,7 @@ async def clear_session(request: SessionClearRequest) -> dict[str, Any]:
     url_str = browser_url(str(request.url))
     existed = await session_manager.clear(url_str, request.profile)
     domain = cookie_manager.registrable_domain(url_str)
-    cleared_cache_entries = web_reader.clear_cache_for_domain(domain)
+    cleared_cache_entries = purge_domain_everywhere(domain)
     await publish_purge(domain)
 
     return {
@@ -714,7 +714,7 @@ async def import_session(request: SessionImportRequest) -> dict[str, Any]:
 
     user_agent = request.user_agent or random.choice(web_reader.user_agents)
     await cookie_manager.import_login(url_str, filtered_state, user_agent, effective_profile)
-    web_reader.clear_cache_for_domain(domain)
+    purge_domain_everywhere(domain)
     await publish_purge(domain)
 
     auth_cookies = sum(1 for cookie in kept if not is_waf_cookie(cookie.name))

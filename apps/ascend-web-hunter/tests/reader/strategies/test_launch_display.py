@@ -1,4 +1,6 @@
-"""Which X screen each browser launch draws on: only the NoVNC launch names one, the rest inherit it."""
+"""Which X screen each browser launch draws on, the NoVNC launch on the human screen and the rest on the
+screen of the process, and that each starts with the browser environment, never a copy of the process
+environment."""
 
 import os
 from collections.abc import Iterator, Mapping
@@ -8,11 +10,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.config.config import settings
+from src.reader.browser_environment import browser_environment
 from src.reader.cloudflare.cookie_manager import StoredReplay
 from src.reader.novnc.flow_registry import novnc_flow_registry
 from src.reader.strategies.camoufox_strategy import _launch_kwargs
 from src.reader.strategies.crawlee_strategy import CrawleeStrategy
-from src.reader.strategies.novnc_strategy import _launch_env, _monitor_for_cookies
+from src.reader.strategies.novnc_strategy import _monitor_for_cookies
 from src.reader.strategies.patchright_strategy import PatchrightStrategy
 from src.runtime.browser_pool import BrowserPool
 from tests.reader.crawlee_test_support import final_statistics
@@ -23,6 +26,14 @@ from tests.runtime.test_browser_pool import _make_playwright_factory
 
 _HUMAN_SCREEN = ":99"
 _AUTOMATIC_SCREEN = ":98"
+_SECRET_NAME = "REDIS_URL"
+_SECRET_VALUE = "redis://:hunter2@redis.internal:6379/0"
+
+
+@pytest.fixture(autouse=True)
+def _process_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DISPLAY", _AUTOMATIC_SCREEN)
+    monkeypatch.setenv(_SECRET_NAME, _SECRET_VALUE)
 
 
 @pytest.fixture(autouse=True)
@@ -33,10 +44,15 @@ def _isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     novnc_flow_registry._local.clear()
 
 
-def _names_no_screen(options: Mapping[str, Any]) -> bool:
+def _draws_on_the_process_screen_with_the_browser_environment(options: Mapping[str, Any]) -> bool:
     arguments = [str(argument) for argument in options.get("args", [])]
 
-    return "env" not in options and not any(argument.startswith("--display") for argument in arguments)
+    return (
+        options.get("env") == browser_environment(os.environ)
+        and options["env"]["DISPLAY"] == _AUTOMATIC_SCREEN
+        and _SECRET_NAME not in options["env"]
+        and not any(argument.startswith("--display") for argument in arguments)
+    )
 
 
 async def _novnc_launch_options(monkeypatch: pytest.MonkeyPatch, novnc_display: str) -> dict[str, Any]:
@@ -54,64 +70,33 @@ async def _novnc_launch_options(monkeypatch: pytest.MonkeyPatch, novnc_display: 
     return dict(factory.__aenter__.return_value.chromium.launch.await_args.kwargs)
 
 
-def test_launch_env_is_none_without_a_human_screen() -> None:
-    # when
-    environment = _launch_env("", {"DISPLAY": _AUTOMATIC_SCREEN})
-
-    # then
-    assert environment is None
-
-
-def test_launch_env_replaces_the_display_and_keeps_every_other_variable() -> None:
-    # given
-    process_environment = {"DISPLAY": _AUTOMATIC_SCREEN, "HOME": "/home/webhunter"}
-
-    # when
-    environment = _launch_env(_HUMAN_SCREEN, process_environment)
-
-    # then
-    assert environment == {"DISPLAY": _HUMAN_SCREEN, "HOME": "/home/webhunter"}
-    assert process_environment == {"DISPLAY": _AUTOMATIC_SCREEN, "HOME": "/home/webhunter"}
-
-
-def test_launch_env_names_the_human_screen_when_the_process_has_no_display() -> None:
-    # when
-    environment = _launch_env(_HUMAN_SCREEN, {"HOME": "/home/webhunter"})
-
-    # then
-    assert environment == {"HOME": "/home/webhunter", "DISPLAY": _HUMAN_SCREEN}
-
-
 @pytest.mark.asyncio
-async def test_the_novnc_launch_draws_on_the_human_screen_with_the_rest_of_the_process_environment(
+async def test_the_novnc_launch_draws_on_the_human_screen_with_the_browser_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # given
-    monkeypatch.setenv("DISPLAY", _AUTOMATIC_SCREEN)
-    monkeypatch.setenv("ASCEND_LAUNCH_MARKER", "kept")
-
     # when
     options = await _novnc_launch_options(monkeypatch, _HUMAN_SCREEN)
 
     # then
-    assert options["env"] == {**os.environ, "DISPLAY": _HUMAN_SCREEN}
-    assert options["env"]["ASCEND_LAUNCH_MARKER"] == "kept"
+    assert options["env"] == browser_environment(os.environ, display=_HUMAN_SCREEN)
+    assert options["env"]["DISPLAY"] == _HUMAN_SCREEN
+    assert _SECRET_NAME not in options["env"]
     assert os.environ["DISPLAY"] == _AUTOMATIC_SCREEN
 
 
 @pytest.mark.asyncio
-async def test_the_novnc_launch_passes_no_environment_without_a_human_screen(
+async def test_the_novnc_launch_without_a_human_screen_keeps_the_process_screen_and_the_browser_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # when
     options = await _novnc_launch_options(monkeypatch, "")
 
     # then
-    assert options.get("env") is None
+    assert _draws_on_the_process_screen_with_the_browser_environment(options)
 
 
 @pytest.mark.asyncio
-async def test_the_shared_chromium_names_no_screen() -> None:
+async def test_the_shared_chromium_draws_on_the_process_screen_with_the_browser_environment() -> None:
     # given
     browser = MagicMock(is_connected=MagicMock(return_value=True), close=AsyncMock())
     factory, driver = _make_playwright_factory(browser)
@@ -121,11 +106,11 @@ async def test_the_shared_chromium_names_no_screen() -> None:
         await BrowserPool().start()
 
     # then
-    assert _names_no_screen(driver.chromium.launch.await_args.kwargs)
+    assert _draws_on_the_process_screen_with_the_browser_environment(driver.chromium.launch.await_args.kwargs)
 
 
 @pytest.mark.asyncio
-async def test_the_patchright_launch_names_no_screen() -> None:
+async def test_the_patchright_launch_draws_on_the_process_screen_with_the_browser_environment() -> None:
     # given
     driver = MagicMock()
     driver.chromium.launch = AsyncMock(return_value=MagicMock(close=AsyncMock()))
@@ -139,20 +124,20 @@ async def test_the_patchright_launch_names_no_screen() -> None:
             pass
 
     # then
-    assert _names_no_screen(driver.chromium.launch.await_args.kwargs)
+    assert _draws_on_the_process_screen_with_the_browser_environment(driver.chromium.launch.await_args.kwargs)
 
 
-def test_the_camoufox_launch_names_no_screen_and_keeps_the_headless_setting() -> None:
+def test_the_camoufox_launch_draws_on_the_process_screen_with_the_browser_environment_and_headless() -> None:
     # when
     options = _launch_kwargs()
 
     # then
-    assert _names_no_screen(options)
+    assert _draws_on_the_process_screen_with_the_browser_environment(options)
     assert options["headless"] is settings.PLAYWRIGHT_HEADLESS
 
 
 @pytest.mark.asyncio
-async def test_the_crawlee_launch_names_no_screen() -> None:
+async def test_the_crawlee_launch_draws_on_the_process_screen_with_the_browser_environment() -> None:
     # given
     captured: dict[str, Any] = {}
 
@@ -185,5 +170,7 @@ async def test_the_crawlee_launch_names_no_screen() -> None:
 
     # then
     playwright_options = captured["playwright_crawler_specific_kwargs"]
-    assert _names_no_screen(playwright_options)
-    assert _names_no_screen(playwright_options["browser_launch_options"])
+    assert "env" not in playwright_options
+    assert _draws_on_the_process_screen_with_the_browser_environment(
+        playwright_options["browser_launch_options"]
+    )

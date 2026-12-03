@@ -8,15 +8,18 @@ that drops that domain's cached entries when a message arrives. A quiet
 channel is normal and never counts as a lost connection. Redis keeps
 no message for a subscriber that is not connected, so after the subscriber
 reconnects it drops its whole read cache once. It waits
-``READ_CACHE_PURGE_RECONNECT_SECONDS`` between two connection attempts. A
-Redis error is logged once as a WARNING and never fails the clear.
+``READ_CACHE_PURGE_RECONNECT_SECONDS`` between two connection attempts. The
+subscriber's own client pings its quiet connection every
+``READ_CACHE_PURGE_HEALTH_CHECK_SECONDS``, so a connection that died without a
+word counts as lost and is reconnected. A Redis error is logged once as a
+WARNING and never fails the clear.
 """
 
 import asyncio
 import contextlib
 import logging
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
 
 from src.config.config import settings
 from src.reader.cloudflare.cookie_manager import cookie_manager
@@ -24,6 +27,7 @@ from src.reader.cloudflare.cookie_manager import cookie_manager
 logger = logging.getLogger(__name__)
 
 READ_CACHE_PURGE_CHANNEL = "read_cache_purge"
+READ_CACHE_PURGE_HEALTH_CHECK_SECONDS: Final[int] = 30
 
 _MESSAGE_WAIT_SECONDS = 1.0
 

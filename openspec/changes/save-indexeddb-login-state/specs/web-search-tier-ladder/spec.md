@@ -62,3 +62,18 @@ Every check of the address guard SHALL judge the address in the form a browser r
 
 - **WHEN** the browser tunnel is asked for `0x08080808:443` through a chained proxy
 - **THEN** the proxy is asked for `8.8.8.8:443`
+
+### Requirement: A NoVNC window opens no local address and no browser starts with the service secrets
+
+Every browser the service launches SHALL start with an environment of only `DISPLAY`, `HOME`, `PATH`, `LANG`, `LANGUAGE`, `TZ`, `TMPDIR`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the `LC_` locale names. The image SHALL install a managed Chromium policy that blocks `file://`, `chrome://`, `view-source:` and `devtools://` addresses and the file dialog in every Chromium a human can type into.
+
+#### Scenario: The environment of a window
+
+- **WHEN** the service environment holds `REDIS_URL` and a NoVNC window opens
+- **THEN** no process of the window's browser holds `REDIS_URL` or its value
+
+#### Scenario: A local file in the window
+
+- **WHEN** a human opens `file:///proc/self/environ` in a NoVNC window inside the image
+- **THEN** the browser refuses it with `ERR_BLOCKED_BY_ADMINISTRATOR`
+- **AND** a web page still opens in a new tab

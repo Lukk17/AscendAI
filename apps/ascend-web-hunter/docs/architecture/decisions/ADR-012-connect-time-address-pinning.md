@@ -236,6 +236,39 @@ key of the suffix owner `github.io` and is no longer found. It must be done once
 `tests/integration/test_stored_cookie_matching.py`, which pins named hosts to a local server and reads the `Cookie`
 header of every hop.
 
+## Amendment, 2026-12-03 (security review of commit `a2a467e`): a human window reaches no local address
+
+The tunnel and the guard decide where a browser connects on the network, but a human in a NoVNC window could still type
+`file:///proc/self/environ`, a `chrome://` page or `view-source:` into the address bar, which never reach the tunnel.
+The window's Chromium was launched with a copy of the service environment, so that page showed `REDIS_URL`, the object
+store keys and every other secret of the process.
+
+- Every browser, the NoVNC window and the automatic tiers alike, starts with `browser_environment` of
+  `src/reader/browser_environment.py`: only `DISPLAY`, `HOME`, `PATH`, `LANG`, `LANGUAGE`, `TZ`, `TMPDIR`,
+  `XAUTHORITY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the `LC_` locale names. The NoVNC window draws on
+  `NOVNC_DISPLAY`, the rest on the screen of the process. Measured on 2026-12-02: Chromium 148.0.7778.96 and Camoufox
+  start with only `PATH` and `HOME`, and a headful window needs `DISPLAY` too.
+- The image installs `novnc/chromium-policy.json` as the managed Chromium policy
+  `/etc/opt/chrome_for_testing/policies/managed/ascend-web-hunter.json`. The bundled Playwright and Patchright Chromium
+  is Chrome for Testing and reads only that folder, found with `strings` on the binary of revision 1223, and the
+  Dockerfile refuses to build when a bundled Chromium binary does not name it. The policy sets `URLBlocklist` to
+  `file://*`, `chrome://*`, `view-source:*` and `devtools://*`, and `AllowFileSelectionDialogs` to false, so a file
+  dialog acts as cancelled. Chromium 147 and later blocks a `chrome://` page only with an explicit `chrome://*` entry.
+  `DeveloperToolsAvailability` is not set, because its value 2 also turns off the remote debugging pipe Playwright
+  drives the browser through. Measured on 2026-12-02 with the policy in a private mount: `file:///proc/self/environ`,
+  `file:///etc/hostname`, a `FILE:` and a `file://localhost/` address, `chrome://version`, `chrome://newtab`,
+  `view-source:` of a file and of a web page and `devtools://devtools/bundled/inspector.html` fail with
+  `ERR_BLOCKED_BY_ADMINISTRATOR`, while `about:blank`, `data:` pages and `view-source:` of a `data:` page still open.
+  No `chrome://` page is allowed, because the window opens only `about:blank` and the flow address. A new tab the human
+  opens shows the blocked page.
+- Camoufox gets no Firefox policy, because no human types into it. The address block covers the windows a human
+  reaches, and the environment covers every browser.
+- The proof is `tests/integration/test_novnc_window_address_block.py`. Its address tests run where the policy is
+  installed, inside the image. Its environment test runs anywhere: it starts each renderer of the window's Chromium
+  through a command prefix that writes the environment the renderer inherits. `/proc/<id>/environ` of the browser does
+  not show it, because Chromium writes its process titles over that memory, and the page `file:///proc/self/environ`
+  reads as empty, because the file reports a size of 0.
+
 ## Context
 
 `is_safe_external_url` resolves a hostname with `socket.getaddrinfo`, checks every address it gets back against the

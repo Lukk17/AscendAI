@@ -545,6 +545,17 @@ after the last of them. The later three add their own lines.
 - The service reads no certificate file of a `rediss://` URL when the settings load. A missing or unreadable
   `ssl_ca_certs`, `ssl_certfile` or `ssl_keyfile`, a wrong `ssl_password` and a server certificate that does not match
   fail at the first TLS connection, and `/ready` reports `redis: error`. ADR-022 D10 records it.
+- A NoVNC window no longer shows a local file, a browser page or the service secrets: the image installs a Chromium
+  policy that blocks `file://`, `chrome://`, `view-source:` and `devtools://` addresses and the file dialog, and every
+  browser starts with a short list of environment variables instead of the service environment. Before,
+  `file:///proc/self/environ` in the window showed `REDIS_URL` and the object store keys. A read cache entry is keyed
+  by the stored login it was read with and is not stored when that login changed during the read, and a session import
+  or clear drops the cached reads of the site in every reader of the process, so a read never answers the page of a
+  replaced login. A session status or establish whose Redis read failed answers 503 `storage_unavailable` instead of
+  `none`, and a NoVNC captcha whose save failed polls on instead of ending as resolved. `REDIS_URL` is a secret value,
+  and the settings refuse a path that is not a database number, port 0 and `redis+unix`. The readiness probe pings
+  through the shared Redis client, the read cache purge subscriber pings its own connection, and the crawl worker and
+  shutdown log lines show no exception text. ADR-012 and ADR-022 D10 record it.
 
 ## [0.0.15] - <release date>
 

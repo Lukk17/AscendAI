@@ -76,7 +76,9 @@ def clock() -> FakeClock:
 
 @pytest.fixture
 def store(objects: MemoryObjectStore, clock: FakeClock) -> DownloadStore:
-    return DownloadStore(objects, redis.Redis.from_url(settings.REDIS_URL, decode_responses=True), clock)
+    return DownloadStore(
+        objects, redis.Redis.from_url(settings.REDIS_URL.get_secret_value(), decode_responses=True), clock
+    )
 
 
 @pytest.fixture
@@ -999,7 +1001,9 @@ async def test_a_list_reads_at_most_eight_records_at_once_and_keeps_the_order(
     # given
     objects = _GatedObjectStore()
     objects.gate.set()
-    store = DownloadStore(objects, redis.Redis.from_url(settings.REDIS_URL, decode_responses=True), clock)
+    store = DownloadStore(
+        objects, redis.Redis.from_url(settings.REDIS_URL.get_secret_value(), decode_responses=True), clock
+    )
     stored = [await _stored(store, body, "acme", str(n), _START + timedelta(minutes=n)) for n in range(20)]
     objects.gate.clear()
 
@@ -1287,7 +1291,9 @@ def pausing() -> _PausingObjectStore:
 
 @pytest.fixture
 def paused_store(pausing: _PausingObjectStore, clock: FakeClock) -> DownloadStore:
-    return DownloadStore(pausing, redis.Redis.from_url(settings.REDIS_URL, decode_responses=True), clock)
+    return DownloadStore(
+        pausing, redis.Redis.from_url(settings.REDIS_URL.get_secret_value(), decode_responses=True), clock
+    )
 
 
 def _kept_key(file_id: str, name: str) -> str:

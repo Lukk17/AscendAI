@@ -32,7 +32,23 @@ def test_redis_url_default_uses_ipv4_loopback_not_localhost(monkeypatch: Any) ->
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
 
     # then
-    assert settings.REDIS_URL == "redis://127.0.0.1:6379/0"
+    assert settings.REDIS_URL.get_secret_value() == "redis://127.0.0.1:6379/0"
+
+
+def test_a_repr_of_the_settings_shows_no_part_of_the_redis_url_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    monkeypatch.setenv("REDIS_URL", "redis://webhunter:hunter2@redis.internal:6379/0")
+
+    # when
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    for shown in (repr(settings), str(settings), repr(settings.REDIS_URL), str(settings.model_dump())):
+        assert "hunter2" not in shown
+        assert "webhunter:" not in shown
+    assert settings.REDIS_URL.get_secret_value() == "redis://webhunter:hunter2@redis.internal:6379/0"
 
 
 def test_settings_env_override() -> None:

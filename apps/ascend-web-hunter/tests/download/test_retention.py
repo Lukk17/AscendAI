@@ -49,7 +49,9 @@ def objects() -> MemoryObjectStore:
 
 @pytest.fixture
 def store(objects: MemoryObjectStore, clock: FakeClock) -> DownloadStore:
-    return DownloadStore(objects, redis.Redis.from_url(settings.REDIS_URL, decode_responses=True), clock)
+    return DownloadStore(
+        objects, redis.Redis.from_url(settings.REDIS_URL.get_secret_value(), decode_responses=True), clock
+    )
 
 
 @pytest.fixture

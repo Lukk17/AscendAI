@@ -1,5 +1,7 @@
 """A session import or clear that stored or deleted nothing because Redis failed answers 503
-`storage_unavailable` on REST and the `storage_unavailable: ` tool error on MCP, and purges no read cache."""
+`storage_unavailable` on REST and the `storage_unavailable: ` tool error on MCP, and purges no read cache. A
+session status or establish whose read of the session store fails answers the same, never `none`, and an
+establish then opens no window."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,8 +12,9 @@ import pytest
 from fastmcp.exceptions import ToolError
 from httpx import AsyncClient
 
-from src.api.mcp.mcp_server import session_clear
+from src.api.mcp.mcp_server import session_clear, session_establish, session_status
 from src.reader.cloudflare.cookie_manager import cookie_manager
+from src.reader.strategies.novnc_strategy import NoVNCStrategy
 
 _URL = "https://www.example.net/page"
 _SECRET = "redis://:hunter2@redis.internal:6379"
@@ -107,3 +110,50 @@ async def test_an_mcp_clear_redis_could_not_delete_is_the_storage_unavailable_to
     assert str(raised.value) == f"storage_unavailable: {_DETAIL}"
     purge.assert_not_called()
     publish.assert_not_awaited()
+
+
+async def test_a_status_redis_could_not_read_answers_503_storage_unavailable(client: AsyncClient) -> None:
+    # when
+    with _redis_fails("get"):
+        response = await client.post("/api/v2/web/session/status", json={"url": _URL})
+
+    # then
+    _assert_storage_unavailable(response.status_code, response.json(), "/api/v2/web/session/status")
+
+
+async def test_an_mcp_status_redis_could_not_read_is_the_storage_unavailable_tool_error() -> None:
+    # when
+    with _redis_fails("get"), pytest.raises(ToolError) as raised:
+        await session_status(_URL)
+
+    # then
+    assert str(raised.value) == f"storage_unavailable: {_DETAIL}"
+
+
+async def test_an_establish_redis_could_not_read_answers_503_and_opens_no_window(client: AsyncClient) -> None:
+    # when
+    with (
+        patch("src.api.rest.rest_endpoints.check_fetch_uri", return_value=True),
+        patch.object(NoVNCStrategy, "get_html", new=AsyncMock()) as window,
+        _redis_fails("get"),
+    ):
+        response = await client.post("/api/v2/web/session/establish", json={"url": _URL})
+
+    # then
+    _assert_storage_unavailable(response.status_code, response.json(), "/api/v2/web/session/establish")
+    window.assert_not_awaited()
+
+
+async def test_an_mcp_establish_redis_could_not_read_is_the_storage_unavailable_tool_error() -> None:
+    # when
+    with (
+        patch("src.api.mcp.mcp_server.check_fetch_uri", return_value=True),
+        patch.object(NoVNCStrategy, "get_html", new=AsyncMock()) as window,
+        _redis_fails("get"),
+        pytest.raises(ToolError) as raised,
+    ):
+        await session_establish(_URL)
+
+    # then
+    assert str(raised.value) == f"storage_unavailable: {_DETAIL}"
+    window.assert_not_awaited()

@@ -912,6 +912,9 @@ class CookieManager:
         """Return a merged Playwright storage_state for the given URL + profile, or None.
 
         It answers whether a session is stored, whatever browser saved it. A replay uses get_replay.
+
+        Raises:
+            SessionStoreUnavailableError: when a Redis call failed, which logs one error.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
@@ -935,11 +938,12 @@ class CookieManager:
         *family* wins over the agent of the auth entry. A cookie `is_restorable_cookie` refuses, which a
         record saved before that rule can hold, is not replayed, as a save leaves it out. Only
         `with_auth_digest` adds the digest of the stored auth state whatever its validity, see `_basis_of`,
-        computed off the event loop.
+        computed off the event loop. A failed Redis call, which logs one error, replays nothing, so the read
+        goes on without the stored session.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
-        record = await self._load_record(domain, effective_profile)
+        record = await self._load_record_for_read(domain, effective_profile)
         if record is None:
             return StoredReplay()
 
@@ -989,8 +993,10 @@ class CookieManager:
         `_saved_capture`. The window record returned is *window_replay* with the basis of the
         auth entry this save stored for the window, computed off the event loop, marked lost when
         the save found its login changed or a save of a new login stored nothing, and otherwise
-        unchanged. Without *window_replay* it is an empty one. A Redis failure logs one error and saves
-        nothing.
+        unchanged. Without *window_replay* it is an empty one.
+
+        Raises:
+            SessionStoreUnavailableError: when a Redis call failed, which logs one error and saves nothing.
         """
         domain, effective_profile, capture = self._capture_of(
             url,
@@ -1002,11 +1008,15 @@ class CookieManager:
             browser_family=browser_family,
             window_replay=window_replay,
         )
+        saved: _Built | None = None
+        failed = False
         try:
             saved = await self._saved_capture(domain, effective_profile, capture)
         except _RedisFailedError as failure:
             self._report_save_failure(domain, effective_profile, failure)
-            saved = None
+            failed = True
+        if failed:
+            raise SessionStoreUnavailableError
         if saved is not None and saved.carried:
             logger.info(
                 "[CookieManager] Kept %d origins of other sites the replay of %s (profile=%s) left out",
@@ -1404,7 +1414,11 @@ class CookieManager:
         url: str,
         profile: str | None = None,
     ) -> bool:
-        """Return whether the stored auth entry is a valid login, not a challenge solve's capture."""
+        """Return whether the stored auth entry is a valid login, not a challenge solve's capture.
+
+        Raises:
+            SessionStoreUnavailableError: when a Redis call failed, which logs one error.
+        """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
         record = await self._load_record(domain, effective_profile)
@@ -1490,17 +1504,50 @@ class CookieManager:
         whether an expired session is worth reporting. The auth entry counts
         when it holds a cookie, or a localStorage entry or IndexedDB record the
         site set on its own origins. A record holding only WAF clearance answers
-        False, because nobody logged in to expire.
+        False, because nobody logged in to expire, and so does a failed Redis call,
+        which logs one error, so the read goes on without the stored session.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
-        record = await self._load_record(domain, effective_profile)
+        record = await self._load_record_for_read(domain, effective_profile)
         if record is None:
             return False
 
         auth_entry: dict[str, Any] = record.get("auth") or {}
 
         return holds_login_state(auth_entry.get("storage_state", {}), domain)
+
+    async def login_digest(
+        self,
+        url: str,
+        profile: str | None = None,
+    ) -> str | None:
+        """The `storage_state_digest` of the stored auth state of *url* + *profile* whatever its validity, see
+        `_basis_of`, computed off the event loop. Empty when no auth entry is stored, None when a Redis call
+        failed, which logs one error."""
+        try:
+            record = await self._load_record(
+                self.registrable_domain(url), profile or settings.SESSION_DEFAULT_PROFILE
+            )
+        except SessionStoreUnavailableError:
+            return None
+        if record is None:
+            return ""
+
+        return await asyncio.to_thread(_basis_of, record.get("auth")) or ""
+
+    async def require_session_store(
+        self,
+        url: str,
+        profile: str | None = None,
+    ) -> None:
+        """Read the stored record of *url* + *profile* once, so a session operation starts only on a store
+        that answers.
+
+        Raises:
+            SessionStoreUnavailableError: when a Redis call failed, which logs one error.
+        """
+        await self._load_record(self.registrable_domain(url), profile or settings.SESSION_DEFAULT_PROFILE)
 
     async def has_session_record(
         self,
@@ -1513,6 +1560,9 @@ class CookieManager:
         auth entry whose jar is empty, still answers True. This is the question
         that tells a session which expired apart from one that was never
         established.
+
+        Raises:
+            SessionStoreUnavailableError: when a Redis call failed, which logs one error.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
@@ -1529,6 +1579,9 @@ class CookieManager:
         The timestamp moves on capture and on every slid TTL, so it reads as
         "last validated" to a caller. None means no auth entry is stored, or the
         stored one predates the field.
+
+        Raises:
+            SessionStoreUnavailableError: when a Redis call failed, which logs one error.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
@@ -1549,6 +1602,9 @@ class CookieManager:
         authenticating, or 0 if expired/absent. See
         `_auth_ttl_remaining_from_entry` for how cookie expiry and the
         configured ceiling combine.
+
+        Raises:
+            SessionStoreUnavailableError: when a Redis call failed, which logs one error.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
@@ -1566,7 +1622,11 @@ class CookieManager:
         profile: str | None = None,
         produced_by: str | None = None,
     ) -> None:
-        """Convert a flat cookie dict to Playwright storage_state format and persist."""
+        """Convert a flat cookie dict to Playwright storage_state format and persist.
+
+        Raises:
+            SessionStoreUnavailableError: when a Redis call failed, which logs one error and saves nothing.
+        """
         playwright_cookies = [
             {
                 "name": name,
@@ -1733,19 +1793,36 @@ class CookieManager:
         domain: str,
         profile: str,
     ) -> dict[str, Any] | None:
-        """The stored record, None when none is stored and when a Redis call failed, which logs one error."""
+        """The stored record, None when none is stored.
+
+        Raises:
+            SessionStoreUnavailableError: when a Redis call failed, which logs one error.
+        """
         if not stored_sessions_allowed():
             return None
+        read: _Read | None = None
         try:
             read = await self._read_for_update(domain, profile)
         except _RedisFailedError as failure:
             REDIS_OPS_TOTAL.labels(op="get", result="error").inc()
             self._log_redis_failure("read", domain, profile, failure)
-
-            return None
+        if read is None:
+            raise SessionStoreUnavailableError
         REDIS_OPS_TOTAL.labels(op="get", result="miss" if read.existing is None else "hit").inc()
 
         return read.existing
+
+    async def _load_record_for_read(
+        self,
+        domain: str,
+        profile: str,
+    ) -> dict[str, Any] | None:
+        """The stored record for a read, None when none is stored and when a Redis call failed, which logs one
+        error, so the read goes on without the stored session."""
+        try:
+            return await self._load_record(domain, profile)
+        except SessionStoreUnavailableError:
+            return None
 
     async def _save_record(
         self,

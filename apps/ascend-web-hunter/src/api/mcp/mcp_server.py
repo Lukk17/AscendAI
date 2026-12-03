@@ -33,7 +33,13 @@ from src.reader.browser_guard import web_hunter_fetch_policy
 from src.reader.cache_purge import publish_purge
 from src.reader.cloudflare.cookie_manager import cookie_manager
 from src.reader.novnc.flow_registry import flow_shape, novnc_flow_registry
-from src.reader.web_reader import SESSION_EXPIRED_STATUS, OutputFormat, TierName, WebReader
+from src.reader.web_reader import (
+    SESSION_EXPIRED_STATUS,
+    OutputFormat,
+    TierName,
+    WebReader,
+    purge_domain_everywhere,
+)
 from src.search.search_client import SearxngClient
 from src.session.profile import Profile, ReadUrl, SessionUrl
 from src.session.session_manager import session_manager
@@ -315,7 +321,7 @@ async def session_clear(url: SessionUrl, profile: Profile | None = None) -> dict
     except Exception as exc:
         _raise_mapped_error("session_clear", exc)
     domain = cookie_manager.registrable_domain(url)
-    cleared_cache_entries = web_reader.clear_cache_for_domain(domain)
+    cleared_cache_entries = purge_domain_everywhere(domain)
     await publish_purge(domain)
 
     return {

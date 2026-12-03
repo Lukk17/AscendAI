@@ -2,6 +2,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pydantic import SecretStr
 
 from src.api.exceptions import SessionStoreUnavailableError
 from src.config.config import settings
@@ -117,7 +118,7 @@ async def test_a_redis_miss_answers_no_session() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_redis_read_error_answers_no_session() -> None:
+async def test_a_redis_read_error_refuses_the_stored_session_question() -> None:
     # given
     manager = _fresh_manager()
     mock_redis = AsyncMock()
@@ -125,10 +126,8 @@ async def test_a_redis_read_error_answers_no_session() -> None:
     manager.redis_client = mock_redis
 
     # when
-    data = await manager.get_storage_state("https://example.com")
-
-    # then
-    assert data is None
+    with pytest.raises(SessionStoreUnavailableError):
+        await manager.get_storage_state("https://example.com")
 
 
 @pytest.mark.asyncio
@@ -158,10 +157,13 @@ async def test_a_redis_save_error_writes_nothing_more() -> None:
     manager.redis_client = mock_redis
 
     # when
-    await manager.save_session_data("https://example.com", {"k": "v"}, "UA")
+    with pytest.raises(SessionStoreUnavailableError) as refused:
+        await manager.save_session_data("https://example.com", {"k": "v"}, "UA")
 
     # then
     mock_redis.set.assert_not_awaited()
+    assert refused.value.__cause__ is None
+    assert refused.value.__context__ is None
 
 
 @pytest.mark.asyncio
@@ -171,7 +173,7 @@ async def test_init_with_a_redis_url_that_cannot_be_used_refuses_to_start() -> N
 
     # when
     with (
-        patch("src.reader.cloudflare.cookie_manager.settings.REDIS_URL", "redis://localhost:6379"),
+        patch("src.reader.cloudflare.cookie_manager.settings.REDIS_URL", SecretStr("redis://localhost:6379")),
         patch(
             "src.reader.cloudflare.cookie_manager.redis_from_url",
             side_effect=RuntimeError("REDIS_URL is not a Redis URL: ValueError"),

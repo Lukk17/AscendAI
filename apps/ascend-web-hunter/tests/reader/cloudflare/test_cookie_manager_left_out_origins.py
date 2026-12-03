@@ -11,6 +11,7 @@ import fakeredis
 import fakeredis.aioredis
 import pytest
 
+from src.api.exceptions import SessionStoreUnavailableError
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare import cookie_manager as cookie_manager_module
@@ -577,10 +578,15 @@ async def test_a_redis_failure_while_a_captcha_save_merges_writes_nothing_anywhe
     manager.redis_client = broken
 
     # when
-    with caplog.at_level(logging.WARNING, logger="src.reader.cloudflare.cookie_manager"):
+    with (
+        caplog.at_level(logging.WARNING, logger="src.reader.cloudflare.cookie_manager"),
+        pytest.raises(SessionStoreUnavailableError) as refused,
+    ):
         await _save(manager, _window_state(_other_site(0, "window")), replaces_login=False, window=window)
 
     # then
+    assert refused.value.__cause__ is None
+    assert refused.value.__context__ is None
     assert stored_record() == stored
     broken.set.assert_not_awaited()
     assert "redis is down" not in caplog.text
@@ -1000,10 +1006,13 @@ async def test_a_new_login_save_whose_last_write_to_redis_fails_writes_nothing_a
         caplog.at_level(logging.WARNING, logger="src.reader.cloudflare.cookie_manager"),
         _landing_on_every_merge(manager, direct, landings),
         patch.object(client, "set", new=AsyncMock(side_effect=ConnectionError("redis refused the write"))),
+        pytest.raises(SessionStoreUnavailableError) as refused,
     ):
         await _save(manager, new_login, replaces_login=True, window=window)
 
     # then
+    assert refused.value.__cause__ is None
+    assert refused.value.__context__ is None
     assert json.loads(_raw(direct))["auth"]["storage_state"] != new_login
     assert "redis refused the write" not in caplog.text
 

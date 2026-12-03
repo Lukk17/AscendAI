@@ -255,8 +255,8 @@ def test_a_redis_or_rediss_url_is_accepted_and_builds_the_real_clients(
     loaded = Settings(_env_file=None)  # type: ignore[call-arg]
 
     # then
-    assert redis_url == loaded.REDIS_URL
-    build_real_clients_and_pack_their_commands(loaded.REDIS_URL)
+    assert redis_url == loaded.REDIS_URL.get_secret_value()
+    build_real_clients_and_pack_their_commands(loaded.REDIS_URL.get_secret_value())
 
 
 def test_the_rule_builds_its_pools_and_connections_without_a_socket_or_a_thread() -> None:
@@ -577,7 +577,7 @@ def test_every_accepted_flag_spelling_means_the_same_in_both_packages(
     loaded = Settings(_env_file=None)  # type: ignore[call-arg]
 
     # then
-    assert loaded.REDIS_URL.endswith(spelling)
+    assert loaded.REDIS_URL.get_secret_value().endswith(spelling)
     assert _parsed(SYNC_QUERY_PARSERS, key, spelling) is meaning
     assert _parsed(ASYNC_QUERY_PARSERS, key, spelling) is meaning
 
@@ -672,3 +672,92 @@ def test_the_settings_refusal_carries_no_inner_exception_and_no_part_of_the_valu
     assert refused.__cause__ is None
     assert _PASSWORD not in str(refused)
     assert _PASSWORD not in str(refused.errors(include_input=False))
+
+
+@pytest.mark.parametrize(
+    ("redis_url", "database"),
+    [
+        ("redis://redis.internal:6379", 0),
+        ("redis://redis.internal:6379/", 0),
+        ("redis://redis.internal:6379/0", 0),
+        ("redis://redis.internal:6379/15", 15),
+        ("rediss://redis.internal:6380/12345", 12345),
+    ],
+    ids=["no-path", "slash-only", "database-0", "database-15", "five-digits"],
+)
+def test_a_redis_url_whose_path_is_empty_or_one_database_number_is_accepted(
+    redis_url: str, database: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    monkeypatch.setenv("REDIS_URL", redis_url)
+
+    # when
+    loaded = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # then
+    assert redis.asyncio.ConnectionPool.from_url(redis_url).connection_kwargs.get("db", 0) == database
+    assert loaded.REDIS_URL.get_secret_value() == redis_url
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/1/5", "/sessions", "/-1", "/123456", "/%31", "/1%2F5", "//0", "/0/", "/+1", f"/{chr(0x0661)}"],
+    ids=[
+        "two-segments",
+        "a-name",
+        "negative",
+        "six-digits",
+        "encoded-digit",
+        "encoded-slash",
+        "double-slash",
+        "trailing-slash",
+        "plus-sign",
+        "non-ascii-digit",
+    ],
+)
+def test_a_redis_url_whose_path_is_not_one_database_number_refuses_the_settings(
+    path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # when
+    refused = _refused_settings(f"redis://:{_PASSWORD}@redis.internal:6379{path}", monkeypatch)
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused)
+    assert _PASSWORD not in str(refused)
+
+
+@pytest.mark.parametrize(
+    "redis_url",
+    [f"redis://:{_PASSWORD}@redis.internal:0/0", f"rediss://:{_PASSWORD}@redis.internal:00/0"],
+    ids=["port-0", "port-00"],
+)
+def test_a_redis_url_with_port_0_refuses_the_settings(
+    redis_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # when
+    refused = _refused_settings(redis_url, monkeypatch)
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused)
+    assert _PASSWORD not in str(refused)
+
+
+@pytest.mark.parametrize(
+    "redis_url",
+    [
+        "redis://:redis+unixpw@redis.internal:6379/0",
+        "redis://redis+unix:pw@redis.internal:6379/0",
+        "rediss://h:6380/0?ssl_password=xredis+unixy&ssl_certfile=/c.pem",
+        "redis://redis.internal:6379/0#redis+unix",
+    ],
+    ids=["in-the-password", "in-the-user-name", "in-the-key-password", "in-the-fragment"],
+)
+def test_a_redis_url_holding_redis_plus_unix_anywhere_refuses_the_settings(
+    redis_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # when
+    refused = _refused_settings(redis_url, monkeypatch)
+
+    # then
+    assert f"REDIS_URL\n  Value error, {_REFUSAL}" in str(refused)
+    assert "redis+unix" not in str(refused)

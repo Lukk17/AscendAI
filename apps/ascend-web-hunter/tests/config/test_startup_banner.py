@@ -19,6 +19,7 @@ from ascend_python_common.startup_banner import (
     BannerSection,
     warning,
 )
+from pydantic import SecretStr
 
 from src.config.config import Settings, settings
 from src.config.startup_banner import (
@@ -106,7 +107,7 @@ def test_banner_redis_line_shows_no_user_info(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # given
-    monkeypatch.setattr(settings, "REDIS_URL", "redis://user:supersecret@127.0.0.1:6379/0")
+    monkeypatch.setattr(settings, "REDIS_URL", SecretStr("redis://user:supersecret@127.0.0.1:6379/0"))
     with (
         patch.object(urllib.request, "urlopen", return_value=_Resp200()),
         patch("src.config.startup_banner.socket.create_connection") as mock_conn,
@@ -255,7 +256,7 @@ def test_failed_redis_probe_logs_neither_the_password_nor_the_error_text(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # given
-    monkeypatch.setattr(settings, "REDIS_URL", "redis://user:supersecret@127.0.0.1:6379/0")
+    monkeypatch.setattr(settings, "REDIS_URL", SecretStr("redis://user:supersecret@127.0.0.1:6379/0"))
     failing = OSError("connect redis://user:supersecret@127.0.0.1:6379/0 refused")
 
     # when
@@ -447,7 +448,7 @@ def test_banner_redis_line_shows_no_query(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, reachable: bool
 ) -> None:
     # given
-    monkeypatch.setattr(settings, "REDIS_URL", "redis://127.0.0.1:6379/0?password=x")
+    monkeypatch.setattr(settings, "REDIS_URL", SecretStr("redis://127.0.0.1:6379/0?password=x"))
     connection = MagicMock(__enter__=MagicMock(), __exit__=MagicMock(return_value=False))
     outcome: dict[str, Any] = (
         {"return_value": connection} if reachable else {"side_effect": OSError("refused")}
@@ -484,7 +485,7 @@ def test_banner_redis_line_shows_no_part_of_a_password_or_user_name_with_an_unen
     redis_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     # given
-    monkeypatch.setattr(settings, "REDIS_URL", redis_url)
+    monkeypatch.setattr(settings, "REDIS_URL", SecretStr(redis_url))
 
     # when
     with (
@@ -505,7 +506,7 @@ def test_banner_redis_line_reports_an_address_the_parser_refuses_as_unreadable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # given
-    monkeypatch.setattr(settings, "REDIS_URL", "redis://:supersecret@[::1:6379/0")
+    monkeypatch.setattr(settings, "REDIS_URL", SecretStr("redis://:supersecret@[::1:6379/0"))
 
     # when
     check = _redis_check_sync()
@@ -783,3 +784,29 @@ def test_the_download_block_says_whether_clamd_answered(monkeypatch: pytest.Monk
     # then
     assert (answered.target, answered.status) == ("clamav:3310", CONNECTED)
     assert failed.status == FAILED
+
+
+@pytest.mark.parametrize(
+    ("redis_url", "address"),
+    [
+        ("redis://:supersecret@[fe80::1%25eth0]:6380/0", ("fe80::1%eth0", 6380)),
+        ("rediss://[fe80::1%25eth0]/0", ("fe80::1%eth0", 6379)),
+        ("redis://:supersecret@redis.internal:6381/0", ("redis.internal", 6381)),
+        ("redis://redis.internal", ("redis.internal", 6379)),
+    ],
+    ids=["ipv6-with-a-zone", "ipv6-with-a-zone-and-no-port", "host-and-port", "host-only"],
+)
+def test_banner_redis_check_connects_to_the_host_and_port_redis_py_reads(
+    redis_url: str, address: tuple[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    monkeypatch.setattr(settings, "REDIS_URL", SecretStr(redis_url))
+
+    # when
+    with patch("src.config.startup_banner.socket.create_connection") as connect:
+        check = _redis_check_sync()
+
+    # then
+    assert connect.call_args.args == (address,)
+    assert check.status == CONNECTED
+    assert "supersecret" not in check.target

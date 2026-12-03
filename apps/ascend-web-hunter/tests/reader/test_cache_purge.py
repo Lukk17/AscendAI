@@ -333,6 +333,27 @@ async def test_stop_while_reading_messages_ends_the_loop(stop: asyncio.Event) ->
 
 
 @pytest.mark.asyncio
+async def test_a_cancel_while_waiting_for_messages_ends_the_subscriber_without_a_reconnect(
+    stop: asyncio.Event, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    fake = _ClosingFakeRedis(stop)
+    reader = seeded_reader({domain_key("example.com", "a"): "kept"})
+    subscriber = asyncio.create_task(run_subscriber(reader, lambda: fake, stop))
+    await asyncio.sleep(0.05)
+
+    # when
+    subscriber.cancel()
+    outcome = await asyncio.gather(subscriber, return_exceptions=True)
+
+    # then
+    assert isinstance(outcome[0], asyncio.CancelledError)
+    assert len(fake.subscribers) == 1
+    assert "connection lost" not in caplog.text
+    assert reader._memory_cache != {}
+
+
+@pytest.mark.asyncio
 async def test_subscribe_failure_closes_pubsub(stop: asyncio.Event, caplog: pytest.LogCaptureFixture) -> None:
     # given
     fake = _ClosingFakeRedis(stop)
