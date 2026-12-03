@@ -606,7 +606,9 @@ after the last of them. The later three add their own lines.
   a plain `docker run` needs it through `--security-opt`. The new `BROWSER_SANDBOX_ENABLED` (default `true`) stops the
   service at startup when Chromium cannot start its sandbox, and `false` turns the sandbox off with one warning. The main
   browser process still runs outside the sandbox as the service user. ADR-022 D16 records it.
-- A page read by a browser that could not restore the whole stored login is no longer cached under that login, and the
+- A page read by a browser that could not restore the whole stored login is no longer cached under that login, nor is a
+  page an HTTP tier read with only the cookies of a login that also needs localStorage or IndexedDB, without a login
+  cookie stored for the other site of a redirect, or any tier read without a login cookie no browser restores. The
   refusal of a Chromium that cannot start its sandbox carries no inner error. An Ubuntu host needs no change for the
   sandbox while the container keeps Docker's default AppArmor profile. ADR-022 D10 and D16 record it.
 

@@ -153,7 +153,7 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
   site and profile ended
 - Session persistence in Redis. Only a page read goes on as if no session was stored when Redis fails, and a read
   cache entry is keyed by the digest of the stored login it was read with and stored only when the tier that answered
-  replayed that login and its browser restored it, so a read never answers the page of another login or a page read
+  replayed that whole login, so a read never answers the page of another login or a page read
   without its login
 - Every Chromium runs with its sandbox while `BROWSER_SANDBOX_ENABLED` is `true` (default), so a process that runs a
   page cannot open `/run/secrets/`. The main browser process runs outside the sandbox as the service user, see the

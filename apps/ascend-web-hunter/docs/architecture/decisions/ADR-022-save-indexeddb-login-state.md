@@ -151,6 +151,9 @@ compose files set, so a process that runs a page cannot open the secret files un
 Amended a thirty-seventh time on 2026-12-03 after the review of commit `d6bfdd4`: in D10 a page read by a browser that
 restored less than its replayed login is not cached, and in D16 the refusal of a Chromium that cannot start its sandbox
 carries no cause and no context, and the sandbox is measured on two Ubuntu hosts with AppArmor.
+Amended a thirty-eighth time on 2026-12-03 after a security review: in D10 a page an HTTP tier read without the
+localStorage or IndexedDB part of the stored login, or without a login cookie of another site, is not cached, and neither
+is a page any tier read without a login cookie no browser restores.
 
 ## Context
 
@@ -804,7 +807,11 @@ replays a remembered failed state. Before, `get_replay` had already recorded the
 IndexedDB login was cached under that login. The origins of other sites above `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS`
 are not part of the replayed state, every replay of that login leaves the same ones out and the site's own login is
 whole, so such a read counts as a full replay and is cached. A state above `SESSION_REPLAY_MAX_ORIGINS_RESTORED_ALONE`
-loses IndexedDB only after a restore failed, so that read is not cached. A session import or clear drops the cached reads of the site in
+loses IndexedDB only after a restore failed, so that read is not cached. Since the thirty-eighth amendment the HTTP tiers,
+which send only the stored cookies, call `record_partial_restore` when an origin of the replayed state holds login state
+in localStorage or IndexedDB, or when a redirect leaves the site and a login cookie stored for that hop is not sent.
+`get_replay` records no login when it drops a login cookie no browser restores. Analytics and consent entries and WAF
+clearance do not count, so a login that is only cookies stays cacheable. A session import or clear drops the cached reads of the site in
 every `WebReader` of the process with `purge_domain_everywhere`, so the REST and the MCP reader of one container no
 longer depend on the purge message to each other, and the message still reaches the other containers. The purge
 subscriber reads through its own Redis client built with `health_check_interval`
@@ -1261,6 +1268,8 @@ needed. The service image itself and the Azure kernel of the runner were not run
   the tier replay, is not cached.
 - A read of a site whose stored IndexedDB failed to restore is not cached while that process remembers the failure, at
   most one hour.
+- A read an HTTP tier answers is not cached while the stored login of its site holds login state in localStorage or
+  IndexedDB.
 - Every NoVNC window of a container draws on one display and x11vnc runs with `-shared`, so a person helping in one
   window sees every other window open at that moment, and the sites and profiles they show. This is fine while one
   operator owns every profile, and it needs a display per window once profiles belong to different people.

@@ -121,6 +121,11 @@ class StoredReplay:
 
         return StoredCookies.from_storage_state(self.storage_state)
 
+    @property
+    def needs_browser_storage(self) -> bool:
+        """True when an origin holds login state in localStorage or IndexedDB, which no cookie carries."""
+        return any(map(_holds_login_like_storage, (self.storage_state or {}).get("origins", [])))
+
 
 def is_waf_cookie(name: str) -> bool:
     """Return True for known short-lived WAF-clearance cookie names."""
@@ -654,6 +659,14 @@ def _restorable_cookies_only(storage_state: dict[str, Any] | None) -> dict[str, 
     return {**storage_state, "cookies": [cookie for cookie in cookies if is_restorable_cookie(cookie)]}
 
 
+def _loses_login_cookie(storage_state: dict[str, Any]) -> bool:
+    """True when `_restorable_cookies_only` drops a cookie `is_login_state_name` accepts."""
+    return any(
+        is_login_state_name(str(cookie.get("name", ""))) and not is_restorable_cookie(cookie)
+        for cookie in storage_state.get("cookies") or []
+    )
+
+
 def _refuse_non_finite_number(constant: str) -> NoReturn:
     raise ValueError(f"a stored session record holds the number {constant}")
 
@@ -771,8 +784,8 @@ _replayed_logins: ContextVar[list[str] | None] = ContextVar("cookie_manager_repl
 @contextmanager
 def recording_replayed_logins() -> Iterator[list[str]]:
     """Collect the `_basis_of` digest of the stored login each `get_replay` of this context replays, empty
-    for a replay of no stored login, of a stored auth entry it left out and for a failed Redis read, and one
-    empty entry for each `record_partial_restore`."""
+    for a replay of no stored login, of a stored auth entry it left out or lost a login cookie of and for a
+    failed Redis read, and one empty entry for each `record_partial_restore`."""
     replayed: list[str] = []
     token = _replayed_logins.set(replayed)
     try:
@@ -782,7 +795,7 @@ def recording_replayed_logins() -> Iterator[list[str]]:
 
 
 def record_partial_restore() -> None:
-    """Record, inside `recording_replayed_logins`, that a browser runs with less than its replayed login."""
+    """Record, inside `recording_replayed_logins`, that a tier runs with less than its replayed login."""
     replayed = _replayed_logins.get()
     if replayed is not None:
         replayed.append("")
@@ -989,7 +1002,8 @@ class CookieManager:
         computed off the event loop. A failed Redis call, which logs one error, replays nothing, so the read
         goes on without the stored session. Inside `recording_replayed_logins` the digest of the login it
         replays is recorded too, empty for none, which includes a stored auth entry it leaves out because its
-        lifetime ended or it holds no login state, also once the cookies no browser restores are dropped.
+        lifetime ended or it holds no login state, also once the cookies no browser restores are dropped, and
+        a login that loses a login cookie that way.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
@@ -1010,7 +1024,8 @@ class CookieManager:
             auth_digest = await asyncio.to_thread(_basis_of, record.get("auth"))
         auth_state = self._replayed_auth_state(record, domain)
         if replayed is not None:
-            replayed.append((auth_digest or "") if auth_state is not None else "")
+            whole = auth_state is not None and not _loses_login_cookie(record["auth"]["storage_state"])
+            replayed.append((auth_digest or "") if whole else "")
 
         return StoredReplay(
             storage_state=_merge_valid_states(

@@ -682,6 +682,30 @@ A read SHALL store nothing in the read cache when the browser of the tier that a
 - **WHEN** a replay leaves out origins of other sites above `SESSION_REPLAY_MAX_OTHER_SITE_ORIGINS` and the browser restores the rest
 - **THEN** the answer is stored in the read cache under the key of that login
 
+### Requirement: A page read with only part of the stored login is not cached
+
+A read SHALL store nothing in the read cache when the tier that answered sent only the cookies of a login that also holds login state in localStorage or IndexedDB, followed a redirect to another site without a login cookie stored for that site, or replayed the login without a login cookie no browser restores. Analytics, consent and WAF clearance entries SHALL not count as login state.
+
+#### Scenario: An HTTP tier that sends only the cookies of a login
+
+- **WHEN** login A is stored with a cookie and a localStorage token and an HTTP tier answers the read
+- **THEN** nothing is stored in the read cache under the key of A
+
+#### Scenario: An HTTP tier with a login that is only cookies
+
+- **WHEN** login A is stored with cookies and an analytics localStorage key only and an HTTP tier answers the read
+- **THEN** the answer is stored in the read cache under the key of A
+
+#### Scenario: A login cookie no browser restores
+
+- **WHEN** login A is stored with two login cookies, one of which no browser restores, and a tier answers the read
+- **THEN** nothing is stored in the read cache under the key of A
+
+#### Scenario: A redirect to another site with a stored login cookie
+
+- **WHEN** login A holds a login cookie of another site and an HTTP tier follows a redirect to that site without it
+- **THEN** nothing is stored in the read cache under the key of A
+
 ### Requirement: A new NoVNC login drops what the site held at the login wall
 
 A NoVNC save that replaces the login SHALL also keep no cookie, localStorage item or IndexedDB record of the site itself that the window held with the same identity and value at its last poll that still showed the login wall. One the login set or changed after that poll SHALL be kept.

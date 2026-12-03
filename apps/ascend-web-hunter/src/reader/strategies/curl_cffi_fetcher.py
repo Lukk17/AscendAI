@@ -29,6 +29,7 @@ from src.observability.safe_address import address_without_query, exception_text
 from src.proxy.proxy_provider import proxy_provider
 from src.reader.browser_guard import BrowserFamily, web_hunter_fetch_policy
 from src.reader.strategies.base_strategy import FetchedHtml
+from src.session.stored_cookies import StoredCookies
 
 __all__ = ["_resolve_entries", "fetch_with_curl_cffi"]
 from src.reader.cloudflare.challenge_detector import ChallengeDetector
@@ -38,7 +39,11 @@ from src.reader.cloudflare.challenge_signals import (
     record_verdict,
     set_cookie_names,
 )
-from src.reader.cloudflare.cookie_manager import cookie_manager
+from src.reader.cloudflare.cookie_manager import (
+    cookie_manager,
+    is_login_state_name,
+    record_partial_restore,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +177,10 @@ async def fetch_with_curl_cffi(
     9110 section 10.2.2, checked with the same guard an absolute URL faces, and
     pinned to the checked addresses through CURLOPT_RESOLVE. A hop the guard
     refuses raises UnsafeUriError and no request is sent to it.
+
+    Only the cookies of the stored login are sent, so `record_partial_restore` is
+    called when it also holds login state in localStorage or IndexedDB, or when a
+    redirect to another site goes without a login cookie stored for that site.
     """
     policy = web_hunter_fetch_policy()
     safe_url = address_without_query(url)
@@ -183,6 +192,8 @@ async def fetch_with_curl_cffi(
 
     replay = await cookie_manager.get_replay(url, profile, family=BrowserFamily.CHROMIUM)
     stored_cookies = replay.cookies
+    if replay.needs_browser_storage:
+        record_partial_restore()
 
     headers: dict[str, str] = {"User-Agent": replay.user_agent or user_agent_provider()}
 
@@ -205,7 +216,7 @@ async def fetch_with_curl_cffi(
                 stored_cookies,
                 settings.EXTRACT_TIMEOUT,
                 extra_kwargs,
-                cookies_stay_on_site(url),
+                _recording_withheld_cookies(url, stored_cookies),
             )
 
             async with asyncio.timeout(settings.EXTRACT_TIMEOUT):
@@ -231,6 +242,21 @@ async def fetch_with_curl_cffi(
         )
 
         return ""
+
+
+def _recording_withheld_cookies(first_url: str, cookies: StoredCookies) -> Callable[[str], bool]:
+    """`cookies_stay_on_site` that records a partial restore for a hop that goes without a login cookie."""
+    stays_on_site = cookies_stay_on_site(first_url)
+
+    def send_cookies_to(hop_url: str) -> bool:
+        if stays_on_site(hop_url):
+            return True
+        if any(is_login_state_name(cookie.name) for cookie in cookies.for_url(hop_url)):
+            record_partial_restore()
+
+        return False
+
+    return send_cookies_to
 
 
 SendHop = Callable[[FetchTarget], Awaitable[HopAnswer[Any]]]

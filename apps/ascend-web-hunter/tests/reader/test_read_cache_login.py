@@ -3,8 +3,10 @@ a new login or a clear, the cache never answers with the page of the old one, an
 that login, because its replay failed, is never cached under it."""
 
 import json
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -15,7 +17,7 @@ from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import cookie_manager, storage_state_digest
 from src.reader.document_router import RouteResult
-from src.reader.web_reader import WebReader
+from src.reader.web_reader import TierName, WebReader
 from src.session.replay_context import new_replay_context
 from tests.reader.cloudflare.stored_session_records import change_stored_auth
 
@@ -404,3 +406,132 @@ async def _read(reader: WebReader, links: bool) -> dict[str, Any]:
         return await reader.read_with_links(_URL)
 
     return await reader.read(_URL)
+
+
+_LOCAL_SITE = "127.0.0.1"
+_OTHER_LOCAL_SITE = "localhost"
+_PATH_OF_A_REDIRECT_TO_THE_OTHER_SITE = "/moved"
+
+
+class _PageHandler(BaseHTTPRequestHandler):
+    server: ThreadingHTTPServer
+
+    def log_message(self, *_args: object) -> None:
+        return
+
+    def do_GET(self) -> None:
+        if self.path == _PATH_OF_A_REDIRECT_TO_THE_OTHER_SITE:
+            self.send_response(302)
+            self.send_header("Location", f"http://{_OTHER_LOCAL_SITE}:{self.server.server_port}/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+            return
+        body = _ARTICLE.format(account="served over http").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@pytest.fixture
+def page_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    monkeypatch.setattr(settings, "ALLOWED_PRIVATE_HOSTS", (_LOCAL_SITE, _OTHER_LOCAL_SITE))
+    server = ThreadingHTTPServer((_LOCAL_SITE, 0), _PageHandler)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+    thread.start()
+    try:
+        yield f"http://{_LOCAL_SITE}:{server.server_port}"
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def _cookie(name: str, value: str = "v", domain: str = _LOCAL_SITE) -> dict[str, Any]:
+    return {"name": name, "value": value, "domain": domain, "path": "/", "expires": -1}
+
+
+async def _read_over_http(reader: WebReader, url: str, tier: TierName, links: bool) -> dict[str, Any]:
+    if links:
+        return await reader.read_with_links(url, tier=tier)
+
+    return await reader.read(url, tier=tier)
+
+
+_HTTP_TIERS = pytest.mark.parametrize("tier", ["1-beautifulsoup", "2-trafilatura"])
+
+
+@_HTTP_TIERS
+@pytest.mark.parametrize("links", [False, True], ids=["read", "read-with-links"])
+@pytest.mark.parametrize(
+    ("storage", "cached"),
+    [
+        ({"localStorage": [{"name": "token", "value": "t"}]}, 0),
+        ({"localStorage": [], "indexedDB": [_DATABASE]}, 0),
+        ({"localStorage": [{"name": "_ga_1", "value": "t"}]}, 1),
+        ({"localStorage": [], "indexedDB": [{**_DATABASE, "name": "firebase-heartbeat-database"}]}, 1),
+        (None, 1),
+    ],
+    ids=["local-storage", "indexed-db", "analytics-key", "database-without-login", "cookies-only"],
+)
+async def test_an_http_tier_caches_a_page_only_when_its_cookies_are_the_whole_login(
+    page_server: str, tier: TierName, links: bool, storage: dict[str, Any] | None, cached: int
+) -> None:
+    # given
+    reader = WebReader()
+    origins = [] if storage is None else [{"origin": page_server, **storage}]
+    await cookie_manager.save_storage_state(
+        page_server, {"cookies": [_cookie("session")], "origins": origins}, "ua", replaces_login=True
+    )
+
+    # when
+    answer = await _read_over_http(reader, page_server, tier, links)
+
+    # then
+    assert answer["mode"] == tier
+    assert "served over http" in answer["content"]
+    assert len(reader._memory_cache) == cached
+
+
+@pytest.mark.parametrize(("refused", "cached"), [("token", 0), ("_ga", 1)], ids=["login", "analytics"])
+async def test_a_page_read_without_a_login_cookie_no_browser_restores_is_not_cached(
+    page_server: str, refused: str, cached: int
+) -> None:
+    # given
+    reader = WebReader()
+    cookies = [_cookie("session"), _cookie(refused)]
+    await cookie_manager.import_login(page_server, {"cookies": cookies, "origins": []}, "ua", None)
+    stored = {"cookies": [_cookie("session"), _cookie(refused, "a;b")], "origins": []}
+    change_stored_auth("storage_state", stored, site=_LOCAL_SITE)
+
+    # when
+    answer = await reader.read(page_server, tier="1-beautifulsoup")
+
+    # then
+    assert answer["mode"] == "1-beautifulsoup"
+    assert len(reader._memory_cache) == cached
+
+
+@pytest.mark.parametrize(
+    ("other_site_cookie", "cached"), [("sso", 0), ("_ga", 1)], ids=["login", "analytics"]
+)
+async def test_a_page_whose_redirect_left_the_site_without_its_stored_login_cookie_is_not_cached(
+    page_server: str, other_site_cookie: str, cached: int
+) -> None:
+    # given
+    reader = WebReader()
+    cookies = [_cookie("session"), _cookie(other_site_cookie, domain=_OTHER_LOCAL_SITE)]
+    await cookie_manager.save_storage_state(
+        page_server, {"cookies": cookies, "origins": []}, "ua", replaces_login=True
+    )
+
+    # when
+    answer = await reader.read(
+        f"{page_server}{_PATH_OF_A_REDIRECT_TO_THE_OTHER_SITE}", tier="1-beautifulsoup"
+    )
+
+    # then
+    assert answer["mode"] == "1-beautifulsoup"
+    assert len(reader._memory_cache) == cached
