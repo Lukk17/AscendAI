@@ -13,7 +13,7 @@ purposes.
 
 This entry is shared by `add-file-download`, `scale-web-hunter-across-containers`,
 `separate-automatic-browsers-from-novnc-display` and `save-indexeddb-login-state`, which ship together as 0.0.16
-after the last of them. The later three add their own lines.
+after the last of them.
 
 ### Added
 - File downloads, on while `ASCEND_MODULES` holds `web-download`, recorded as ADR-020. The REST routes
