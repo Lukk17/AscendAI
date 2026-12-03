@@ -191,7 +191,7 @@ async def _convert_pdf(url: str, path: Path, client: httpx.AsyncClient) -> Route
             response = await client.post(
                 f"{base}{DOCLING_CONVERT_PATH}",
                 files={"files": (Path(_spool_name(url)).with_suffix(".pdf").name, handle, "application/pdf")},
-                data={"options": '{"to_formats": ["md"]}'},
+                data={"to_formats": "md", "image_export_mode": "placeholder"},
                 timeout=settings.OCR_ROUTE_TIMEOUT_SECONDS,
             )
         response.raise_for_status()

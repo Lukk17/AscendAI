@@ -619,6 +619,8 @@ after the last of them. The later three add their own lines.
   be converted, for example because `DOCLING_SERVE_URL` is empty, answers `all_tiers_failed` with a `routing_error` and
   asks for no human help. Before, the read could succeed with the menu of a browser's PDF viewer or the raw source of
   the file as the page text.
+- The Markdown of a converted PDF holds the placeholder `<!-- image -->` for each picture. Before, docling-serve ignored
+  the format options of the request and put every picture into the text as base64.
 - A crawl worker renews the claim of a page three times per `CRAWL_CLAIM_LEASE_SECONDS` while it reads the page. Before,
   a page that took longer than the lease, such as a long PDF, was read again by another worker and could count as failed
   while its first worker was still reading it. ADR-019 records it.

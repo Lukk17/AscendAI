@@ -117,6 +117,24 @@ async def test_pdf_converted_by_docling(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_pdf_conversion_asks_for_markdown_with_picture_placeholders(tmp_path: Path) -> None:
+    # given
+    sent: list[bytes] = []
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(await request.aread())
+        return httpx.Response(200, json={"document": {"md_content": "# Canary PDF text"}})
+
+    # when
+    with patch("src.reader.document_router._download", return_value=_write(tmp_path, _PDF_MAGIC)):
+        await route_document("https://cdn.example.com/doc.pdf", client=_stub_client(handle))
+
+    # then
+    assert b'name="to_formats"\r\n\r\nmd\r\n' in sent[0]
+    assert b'name="image_export_mode"\r\n\r\nplaceholder\r\n' in sent[0]
+
+
+@pytest.mark.asyncio
 async def test_a_served_pdf_is_converted_without_a_pdf_suffix(tmp_path: Path) -> None:
     # given
     posted: list[bytes] = []
