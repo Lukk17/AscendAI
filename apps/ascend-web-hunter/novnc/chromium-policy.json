@@ -1,6 +1,8 @@
 {
-  "URLBlocklist": ["file://*", "chrome://*", "view-source:*", "devtools://*"],
+  "URLBlocklist": ["file://*", "chrome://*", "chrome-untrusted://*", "view-source:*", "devtools://*"],
   "AllowFileSelectionDialogs": false,
   "PrintingEnabled": false,
-  "ExtensionInstallBlocklist": ["*"]
+  "ExtensionInstallBlocklist": ["*"],
+  "BrowserGuestModeEnabled": false,
+  "BrowserAddPersonEnabled": false
 }

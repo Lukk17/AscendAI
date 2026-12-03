@@ -133,8 +133,10 @@ docker run -d --name ascend-web-hunter --network ascend-ai_default --add-host=ho
 ```
 
 That command puts `REDIS_URL` into the configured environment of the container, which every process of the
-container can read. A URL with a password, and the object store keys, go in as a file the `_FILE` setting names
-instead, the way both compose files hand them over. Write the URL into a file named `redis-url` in the current folder,
+container can read. A URL with a password, the object store keys, the extraction key and a proxy URL with a user
+name and password go in as a file the `_FILE` setting names instead, the way both compose files hand them over. Such a
+file must be a regular file of at most 65536 bytes, and a link to one works. Never pass `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` or `AWS_SECURITY_TOKEN`, which the service refuses at start. Write the URL into a file named `redis-url` in the current folder,
 readable by user 10001, and replace `-e REDIS_URL=...` with a mount.
 
 Bash:

@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from ascend_python_common import uri_guard
 from ascend_python_common.uri_guard import FetchPolicy, FetchTarget, UnsafeUriError
+from pydantic import SecretStr
 
 from src.config.config import settings
 from src.reader.pinned_tunnel import PinnedTunnel, TunnelNotStartedError
@@ -974,8 +975,8 @@ async def test_stopping_a_tunnel_that_never_started_does_nothing() -> None:
 
 @pytest.fixture
 def chain_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "PROXY_URL", "http://user:p%40ss@127.0.0.1:39999")
-    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", "socks5://crawl-proxy:1080")
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr("http://user:p%40ss@127.0.0.1:39999"))
+    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", SecretStr("socks5://crawl-proxy:1080"))
 
 
 async def test_a_context_proxy_is_chained_through_a_tunnel_listener_of_its_own(chain_settings: None) -> None:
@@ -1021,7 +1022,7 @@ async def test_connect_through_a_chained_proxy_sends_the_name_and_the_credential
     seen: list[bytes] = []
     proxy = await site_factory(await _proxy_site(b"HTTP/1.1 200 Connected\r\n\r\n", seen))
     server = f"http://user:p%40ss@127.0.0.1:{proxy.port}"
-    monkeypatch.setattr(settings, "PROXY_URL", server)
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(server))
     policy = FetchPolicy(allowed_hosts=("public.example",), file_root=None, max_redirect_hops=3)
     tunnel = PinnedTunnel(lambda: policy)
     await tunnel.start()
@@ -1054,7 +1055,7 @@ async def test_a_chained_proxy_with_no_credentials_sends_no_authorization(
     seen: list[bytes] = []
     proxy = await site_factory(await _proxy_site(b"HTTP/1.1 200 Connected\r\n\r\n", seen))
     server = f"http://127.0.0.1:{proxy.port}"
-    monkeypatch.setattr(settings, "PROXY_URL", server)
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(server))
     tunnel = PinnedTunnel(lambda: _POLICY)
     await tunnel.start()
     chain_port = int(tunnel.chained_proxy({"server": server})["server"].rsplit(":", 1)[1])
@@ -1079,7 +1080,7 @@ async def test_a_refused_address_never_reaches_the_chained_proxy(
     seen: list[bytes] = []
     proxy = await site_factory(await _proxy_site(b"HTTP/1.1 200 Connected\r\n\r\n", seen))
     server = f"http://127.0.0.1:{proxy.port}"
-    monkeypatch.setattr(settings, "PROXY_URL", server)
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(server))
     tunnel = PinnedTunnel(lambda: _POLICY)
     await tunnel.start()
     chain_port = int(tunnel.chained_proxy({"server": server})["server"].rsplit(":", 1)[1])
@@ -1103,7 +1104,7 @@ async def test_a_chained_proxy_that_refuses_the_tunnel_answers_502(
     # given
     proxy = await site_factory(await _proxy_site(b"HTTP/1.1 407 Auth\r\n\r\n", []))
     server = f"http://127.0.0.1:{proxy.port}"
-    monkeypatch.setattr(settings, "PROXY_URL", server)
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(server))
     tunnel = PinnedTunnel(lambda: _POLICY)
     await tunnel.start()
     chain_port = int(tunnel.chained_proxy({"server": server})["server"].rsplit(":", 1)[1])
@@ -1129,7 +1130,7 @@ async def test_a_chained_proxy_that_closes_before_it_answers_answers_502(
 
     proxy = await site_factory(_closing)
     server = f"http://127.0.0.1:{proxy.port}"
-    monkeypatch.setattr(settings, "PROXY_URL", server)
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(server))
     tunnel = PinnedTunnel(lambda: _POLICY)
     await tunnel.start()
     chain_port = int(tunnel.chained_proxy({"server": server})["server"].rsplit(":", 1)[1])
@@ -1171,7 +1172,7 @@ async def test_a_socks_proxy_cannot_be_chained_and_answers_502(
 async def test_a_chained_https_proxy_is_reached_over_tls(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
     server = "https://proxy.example:8443"
-    monkeypatch.setattr(settings, "PROXY_URL", server)
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(server))
     tunnel = PinnedTunnel(lambda: _POLICY)
     await tunnel.start()
     chain_port = int(tunnel.chained_proxy({"server": server})["server"].rsplit(":", 1)[1])
@@ -1208,7 +1209,7 @@ async def test_plain_http_goes_through_a_chained_proxy_with_connect(
 
     proxy = await site_factory(_handler)
     server = f"http://127.0.0.1:{proxy.port}"
-    monkeypatch.setattr(settings, "PROXY_URL", server)
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(server))
     tunnel = PinnedTunnel(lambda: _POLICY)
     await tunnel.start()
     chain_port = int(tunnel.chained_proxy({"server": server})["server"].rsplit(":", 1)[1])
@@ -1500,7 +1501,7 @@ async def test_the_download_listener_sends_a_checked_connection_on_through_the_c
     seen: list[bytes] = []
     proxy = await site_factory(await _proxy_site(b"HTTP/1.1 200 Connected\r\n\r\n", seen))
     server = f"http://127.0.0.1:{proxy.port}"
-    monkeypatch.setattr(settings, "PROXY_URL", server)
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(server))
     policy = FetchPolicy(allowed_hosts=("public.example",), file_root=None, max_redirect_hops=3)
     tunnel = PinnedTunnel(lambda: policy)
     await tunnel.start()
@@ -1527,7 +1528,7 @@ async def test_a_chained_proxy_is_asked_for_the_address_the_guard_checked(
     seen: list[bytes] = []
     proxy = await site_factory(await _proxy_site(b"HTTP/1.1 200 Connected\r\n\r\n", seen))
     server = f"http://127.0.0.1:{proxy.port}"
-    monkeypatch.setattr(settings, "PROXY_URL", server)
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(server))
     tunnel = PinnedTunnel(lambda: _POLICY)
     await tunnel.start()
     chain_port = int(tunnel.chained_proxy({"server": server})["server"].rsplit(":", 1)[1])

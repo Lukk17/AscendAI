@@ -1,12 +1,13 @@
 import pytest
+from pydantic import SecretStr
 
 from src.config.config import settings
 from src.proxy.proxy_provider import ProxyProvider, crawl_proxy, proxy_provider
 
 
 def _provider(monkeypatch: pytest.MonkeyPatch, proxy_url: str, crawl_url: str) -> ProxyProvider:
-    monkeypatch.setattr(settings, "PROXY_URL", proxy_url)
-    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", crawl_url)
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(proxy_url))
+    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", SecretStr(crawl_url))
     return ProxyProvider()
 
 
@@ -67,7 +68,7 @@ def test_crawl_proxy_credentials_split_for_playwright(monkeypatch: pytest.Monkey
 
 def test_global_provider_serves_crawl_context(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
-    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", "http://crawl-proxy:8080")
+    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", SecretStr("http://crawl-proxy:8080"))
 
     # when / then the shared provider answers the crawl proxy in context
     with crawl_proxy():

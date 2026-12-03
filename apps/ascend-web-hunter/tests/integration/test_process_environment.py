@@ -24,7 +24,7 @@ from camoufox.async_api import AsyncCamoufox
 from patchright.async_api import async_playwright as patchright
 
 from src.config.config import settings
-from src.config.secret_files import SECRET_SETTINGS
+from src.config.secret_files import AWS_KEY_VARIABLES, SECRET_SETTINGS
 from src.reader.novnc.window_layout import rect_for_slot
 from src.reader.strategies.camoufox_strategy import _launch_kwargs
 from src.reader.strategies.novnc_strategy import _launch_window_browser
@@ -42,7 +42,7 @@ pytestmark = [
     ),
 ]
 
-_SECRET_NAMES: Final[frozenset[str]] = frozenset({*SECRET_SETTINGS, "VNC_PASSWORD"})
+_SECRET_NAMES: Final[frozenset[str]] = frozenset({*SECRET_SETTINGS, *AWS_KEY_VARIABLES, "VNC_PASSWORD"})
 _SERVICE_MODULE: Final[str] = "src.main:app"
 _DRIVER_COMMAND: Final[str] = "run-driver"
 _CHROMIUM_PROGRAMS: Final[frozenset[str]] = frozenset(

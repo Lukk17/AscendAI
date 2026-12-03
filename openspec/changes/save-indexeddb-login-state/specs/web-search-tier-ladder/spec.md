@@ -65,7 +65,7 @@ Every check of the address guard SHALL judge the address in the form a browser r
 
 ### Requirement: A NoVNC window opens no local address and no browser starts with the service secrets
 
-Every browser the service launches SHALL start with an environment of only `DISPLAY`, `HOME`, `PATH`, `LANG`, `LANGUAGE`, `TZ`, `TMPDIR`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the `LC_` locale names. The image SHALL install a managed Chromium policy that blocks `file://`, `chrome://`, `view-source:` and `devtools://` addresses and the file dialog in every Chromium a human can type into.
+Every browser the service launches SHALL start with an environment of only `DISPLAY`, `HOME`, `PATH`, `LANG`, `LANGUAGE`, `TZ`, `TMPDIR`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and the `LC_` locale names. The image SHALL install a managed Chromium policy that blocks `file://`, `chrome://`, `chrome-untrusted://`, `view-source:` and `devtools://` addresses, the file dialog, the guest profile and a new person in every Chromium a human can type into.
 
 #### Scenario: The environment of a window
 
@@ -77,6 +77,20 @@ Every browser the service launches SHALL start with an environment of only `DISP
 - **WHEN** a human opens `file:///proc/self/environ` in a NoVNC window inside the image
 - **THEN** the browser refuses it with `ERR_BLOCKED_BY_ADMINISTRATOR`
 - **AND** a web page still opens in a new tab
+
+#### Scenario: An untrusted browser page in the window
+
+- **WHEN** a human opens `chrome-untrusted://lens/` in a NoVNC window inside the image
+- **THEN** the browser refuses it with `ERR_BLOCKED_BY_ADMINISTRATOR`
+
+### Requirement: x11vnc takes no command from the NoVNC screen
+
+x11vnc SHALL run with `-safer -nocmds`, so no program that reaches the X screen can query or steer it or make it open a connection.
+
+#### Scenario: A remote control query from the screen
+
+- **WHEN** a program on the NoVNC screen runs `x11vnc -query ping` or sets the `VNC_CONNECT` property of the root window to an address it listens on
+- **THEN** x11vnc answers no query and opens no connection
 
 ### Requirement: The NoVNC desktop starts no program and its programs hold no service secret
 
@@ -104,16 +118,51 @@ The managed Chromium policy SHALL also turn printing off, its `devtools://` entr
 
 ### Requirement: No process of the container holds a service secret
 
-Both compose files SHALL hand `REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY` and `EXTRACTION_LLM_API_KEY` to the container as compose secret files and never as variables, and the settings SHALL put nothing into the process environment, so neither uvicorn nor any driver or browser it starts holds one in its environment.
+Both compose files SHALL hand `REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY`, `EXTRACTION_LLM_API_KEY`, `PROXY_URL` and `CRAWL_PROXY_URL` to the container as compose secret files and never as variables, and the settings SHALL put nothing into the process environment, so neither uvicorn nor any driver or browser it starts holds one in its environment.
 
 #### Scenario: The processes of the container
 
 - **WHEN** the container runs from either compose file with every secret set in `.env`, and the automatic tiers and a NoVNC window run
-- **THEN** neither uvicorn nor any Playwright, Patchright or Camoufox driver or browser process holds `REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY`, `EXTRACTION_LLM_API_KEY` or `VNC_PASSWORD` in its environment
+- **THEN** neither uvicorn nor any Playwright, Patchright or Camoufox driver or browser process holds `REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY`, `EXTRACTION_LLM_API_KEY`, `PROXY_URL`, `CRAWL_PROXY_URL` or `VNC_PASSWORD` in its environment
+
+#### Scenario: A proxy with a password
+
+- **WHEN** `PROXY_URL` is `http://user:pa55word@proxy.internal:3128` in `.env` and a read goes through the proxy
+- **THEN** the container holds only `PROXY_URL_FILE` in its environment
+- **AND** no log line and no error holds `pa55word`, and a dump of the settings shows `PROXY_URL` as `**********`
+
+### Requirement: An AWS key variable stops the service
+
+The settings SHALL refuse to load while `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` or `AWS_SECURITY_TOKEN` is in the process environment, even empty, with a message that names the variable and never its value, and SHALL keep the role-based credential chain when both store keys are empty.
+
+#### Scenario: A secret access key in the environment
+
+- **WHEN** the service starts with `AWS_SECRET_ACCESS_KEY` in its environment
+- **THEN** it stops at startup with `AWS_SECRET_ACCESS_KEY is set, remove it and give the store keys through OBJECT_STORE_S3_ACCESS_KEY_FILE and OBJECT_STORE_S3_SECRET_KEY_FILE`
+- **AND** the refusal holds no part of the value
+
+#### Scenario: A role and no key
+
+- **WHEN** the service starts with `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` and both store keys empty
+- **THEN** it starts and boto3 takes its credentials from the role-based chain
+
+### Requirement: The MiniMax key reaches only the MiniMax endpoint
+
+The development compose file SHALL hand `MINIMAX_API_KEY` to the container as the extraction key only while `EXTRACTION_LLM_API_KEY` is unset or empty and `EXTRACTION_LLM_BASE_URL` is unset, and the standalone compose file SHALL never hand it over.
+
+#### Scenario: A custom extraction endpoint
+
+- **WHEN** `.env` sets `MINIMAX_API_KEY` and `EXTRACTION_LLM_BASE_URL` and leaves `EXTRACTION_LLM_API_KEY` empty
+- **THEN** the extraction key file of the container is empty
+
+#### Scenario: The MiniMax default endpoint
+
+- **WHEN** `.env` sets `MINIMAX_API_KEY` and leaves `EXTRACTION_LLM_BASE_URL` and `EXTRACTION_LLM_API_KEY` unset
+- **THEN** the extraction key file of the container holds the MiniMax key
 
 ### Requirement: A secret is read from the file its file setting names
 
-The settings SHALL read each of those four secrets from the file its `<NAME>_FILE` setting names when that setting is set, once when they load, with the rules of the variable and one final line feed dropped. A secret and its file setting both set, or a file setting naming no file the service can read as UTF-8 text, SHALL stop the service at startup with a message that names the setting and never the value or the path.
+The settings SHALL read each of those six secrets from the file its `<NAME>_FILE` setting names when that setting is set, once when they load, with the rules of the variable and one final line feed dropped. A secret and its file setting both set, or a file setting naming no regular file of at most 65536 bytes, after its links are followed, that the service can read as UTF-8 text, SHALL stop the service at startup with a message that names the setting and never the value or the path.
 
 #### Scenario: A secret read from a file
 
@@ -132,6 +181,16 @@ The settings SHALL read each of those four secrets from the file its `<NAME>_FIL
 - **WHEN** `OBJECT_STORE_S3_SECRET_KEY_FILE` names a missing file, a folder or a file the service user cannot read
 - **THEN** the service stops at startup with `OBJECT_STORE_S3_SECRET_KEY_FILE names no file the service can read`
 - **AND** the refusal holds neither the path nor a value
+
+#### Scenario: A secret file that is no regular file or too large
+
+- **WHEN** `PROXY_URL_FILE` names a FIFO, a device or a file of more than 65536 bytes
+- **THEN** the service stops at startup with `PROXY_URL_FILE names no file the service can read`, without waiting on the FIFO or reading past 65537 bytes
+
+#### Scenario: A Kubernetes secret link
+
+- **WHEN** `REDIS_URL_FILE` names a link that leads through `..data` to a regular file
+- **THEN** the service reads the secret from that file
 
 ### Requirement: The NoVNC Chromium installs no extension
 

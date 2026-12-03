@@ -290,8 +290,8 @@ services:
       - CRAWL_JOB_RETENTION_SECONDS=${CRAWL_JOB_RETENTION_SECONDS:-604800}
       - CRAWL_DOMAIN_CONCURRENCY=${CRAWL_DOMAIN_CONCURRENCY:-2}
       - CRAWL_DEFAULT_DELAY_SECONDS=${CRAWL_DEFAULT_DELAY_SECONDS:-1}
-      - CRAWL_PROXY_URL=${CRAWL_PROXY_URL:-}
-      - PROXY_URL=${PROXY_URL:-}
+      - CRAWL_PROXY_URL_FILE=/run/secrets/crawl_proxy_url
+      - PROXY_URL_FILE=/run/secrets/proxy_url
       - CRAWL_CLAIM_LEASE_SECONDS=${CRAWL_CLAIM_LEASE_SECONDS:-120}
       - CRAWL_CLAIM_MAX_EXPIRIES=${CRAWL_CLAIM_MAX_EXPIRIES:-2}
       - CRAWL_WORKER_CONCURRENCY=${CRAWL_WORKER_CONCURRENCY:-4}
@@ -335,6 +335,10 @@ services:
         target: object_store_s3_secret_key
       - source: web_hunter_extraction_llm_api_key${EXTRACTION_LLM_API_KEY:+_from_env}
         target: extraction_llm_api_key
+      - source: web_hunter_proxy_url${PROXY_URL:+_from_env}
+        target: proxy_url
+      - source: web_hunter_crawl_proxy_url${CRAWL_PROXY_URL:+_from_env}
+        target: crawl_proxy_url
     tmpfs:
       - /run/vnc:uid=10001,gid=10001,mode=0700
     # 1gb rather than the development stack's 2gb. /dev/shm is charged to this
@@ -444,6 +448,14 @@ secrets:
     file: ./secret-defaults/empty
   web_hunter_extraction_llm_api_key_from_env:
     environment: EXTRACTION_LLM_API_KEY
+  web_hunter_proxy_url:
+    file: ./secret-defaults/empty
+  web_hunter_proxy_url_from_env:
+    environment: PROXY_URL
+  web_hunter_crawl_proxy_url:
+    file: ./secret-defaults/empty
+  web_hunter_crawl_proxy_url_from_env:
+    environment: CRAWL_PROXY_URL
 
 volumes:
   # Holds the bundled Redis's solved-session data (Cloudflare clearance

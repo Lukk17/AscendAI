@@ -170,8 +170,9 @@ async def _still_current(key: ReadCacheKey | None, profile: str | None) -> ReadC
 
 def _replayed_with(key: ReadCacheKey | None, replayed: list[str]) -> ReadCacheKey | None:
     """*key* while every login the serving tier replayed, see `recording_replayed_logins`, is the one *key*
-    names, a tier that replayed nothing counting as no login, else None, so a page read without the login of
-    its key is not cached under it."""
+    names, a tier that replayed nothing or left out a stored login whose lifetime ended or that holds no
+    login state counting as no login, else None, so a page read without the login of its key is not cached
+    under it."""
     if key is None:
         return None
     if any(login != key.login_digest for login in replayed or [""]):

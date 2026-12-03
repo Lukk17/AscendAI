@@ -1,3 +1,4 @@
+import os
 import tempfile
 from pathlib import Path
 from typing import Final, Literal
@@ -7,7 +8,7 @@ from ascend_python_common.settings import CsvTuple, RateLimit, ServiceSettings, 
 from pydantic import Field, SecretStr, field_validator, model_validator
 
 from src.config.display import check_display_pair, parse_display_size
-from src.config.secret_files import read_secret_files
+from src.config.secret_files import read_secret_files, refuse_aws_key_variables
 from src.download.families import DOWNLOAD_MODULE, FILE_FAMILIES
 from src.session.profile_pattern import PROFILE_PATTERN, is_valid_profile
 from src.storage.readable_redis_url import require_readable_redis_url
@@ -448,11 +449,17 @@ class Settings(ServiceSettings):
     )
 
     # Anti-bot evasion: proxy seam (off by default)
-    PROXY_URL: str = Field(
-        default="",
+    PROXY_URL: SecretStr = Field(
+        default=SecretStr(""),
         description=(
             "Optional outbound proxy URL for all fetch tiers (e.g. socks5://user:pass@host:port). "
             "Empty string (the default) disables proxy egress entirely."
+        ),
+    )
+    PROXY_URL_FILE: str = Field(
+        default="",
+        description=(
+            "Path of a file holding PROXY_URL, read once when the settings load. Set only one of the two."
         ),
     )
 
@@ -639,9 +646,16 @@ class Settings(ServiceSettings):
         ge=0,
         description="Least time between two fetches of one domain.",
     )
-    CRAWL_PROXY_URL: str = Field(
-        default="",
+    CRAWL_PROXY_URL: SecretStr = Field(
+        default=SecretStr(""),
         description="Customer proxy for crawl fetches only. Empty turns it off.",
+    )
+    CRAWL_PROXY_URL_FILE: str = Field(
+        default="",
+        description=(
+            "Path of a file holding CRAWL_PROXY_URL, read once when the settings load. "
+            "Set only one of the two."
+        ),
     )
     CRAWL_CLAIM_LEASE_SECONDS: int = Field(
         default=120,
@@ -961,6 +975,7 @@ class Settings(ServiceSettings):
     @model_validator(mode="before")
     @classmethod
     def _read_secret_files(cls, data: dict[str, object]) -> dict[str, object]:
+        refuse_aws_key_variables(os.environ)
         return read_secret_files(data)
 
     @model_validator(mode="after")

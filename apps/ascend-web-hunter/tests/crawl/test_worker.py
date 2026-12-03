@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from ascend_python_common.uri_guard import UnsafeUriError, check_fetch_uri
 from fakeredis.aioredis import FakeRedis
+from pydantic import SecretStr
 
 from src.config.config import settings
 from src.crawl import worker as worker_module
@@ -2899,7 +2900,7 @@ async def test_every_robots_ask_runs_inside_the_crawl_proxy_context(
     # given a crawl proxy and a robots fetch that records the proxy each ask would use
     from src.proxy.proxy_provider import proxy_provider
 
-    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", "http://crawl-proxy:8080")
+    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", SecretStr("http://crawl-proxy:8080"))
     proxies: list[dict[str, str] | None] = []
 
     async def robots_fetch(url: str, profile: str | None) -> RobotsFetch:

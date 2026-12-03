@@ -44,6 +44,15 @@ def test_x11vnc_lets_a_second_viewer_join_the_same_screen() -> None:
     assert "-localhost" in command
 
 
+def test_x11vnc_takes_no_remote_control_and_runs_no_external_command() -> None:
+    # when
+    command = _program_command("x11vnc")
+
+    # then
+    assert "-safer" in command
+    assert "-nocmds" in command
+
+
 def test_websockify_reaches_x11vnc_over_the_loopback_address() -> None:
     # when
     command = _program_command("novnc")

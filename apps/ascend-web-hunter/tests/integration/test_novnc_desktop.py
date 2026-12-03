@@ -1,5 +1,6 @@
-"""The NoVNC desktop gives a human no way to start a program, to open DevTools or to print, and the programs
-that draw it hold no secret of the service environment.
+"""The NoVNC desktop gives a human no way to start a program, to open DevTools or to print, the programs
+that draw it hold no secret of the service environment, and x11vnc takes no command from a client of the
+screen.
 
 The tests press keys and click on the live desktop at NOVNC_DISPLAY through XTEST, so they run only inside the
 image, where supervisord starts that desktop with the fluxbox configuration at `FLUXBOX_INIT`. Task 6.2 of
@@ -11,6 +12,8 @@ Not part of the unit gate: excluded through `--ignore=tests/integration` in
 
 import asyncio
 import shutil
+import socket
+import subprocess
 import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
@@ -20,7 +23,7 @@ from typing import Any, Final
 
 import pytest
 from patchright.async_api import async_playwright
-from Xlib import XK, X
+from Xlib import XK, X, Xatom
 from Xlib.display import Display
 from Xlib.error import XError
 from Xlib.ext import xtest
@@ -56,6 +59,10 @@ _PROGRAM_ENVIRONMENTS: Final[dict[str, frozenset[str]]] = {
     "fluxbox": frozenset({"HOME"}),
 }
 _LAUNCHERS: Final[tuple[str, ...]] = ("fbrun", "xdg-open", "x-terminal-emulator")
+_REMOTE_QUERY_SECONDS: Final[float] = 20.0
+_REVERSE_CONNECT_SECONDS: Final[float] = 6.0
+_VNC_CONNECT: Final[str] = "VNC_CONNECT"
+_X11VNC: Final[str] = "/usr/bin/x11vnc"
 _PAGE: Final[str] = (
     "data:text/html,<title>novnc-desktop-probe</title>"
     "<input id=probe style='width:100%;height:400px;font-size:40px'>"
@@ -300,3 +307,47 @@ async def test_the_window_browser_opens_no_print_preview() -> None:
         # then
         addresses = await _target_addresses(window.browser)
         assert [address for address in addresses if address.startswith("chrome://print")] == []
+
+
+def test_x11vnc_answers_no_remote_control_query_from_a_client_of_the_screen() -> None:
+    # when
+    query = subprocess.run(  # noqa: S603
+        [_X11VNC, "-display", settings.NOVNC_DISPLAY, "-query", "ping"],
+        capture_output=True,
+        text=True,
+        timeout=_REMOTE_QUERY_SECONDS,
+        check=False,
+    )
+
+    # then
+    assert "ans=ping" not in query.stdout + query.stderr
+
+
+def _connected_to(listener: socket.socket) -> bool:
+    try:
+        connection, _ = listener.accept()
+    except TimeoutError:
+        return False
+    connection.close()
+
+    return True
+
+
+def test_x11vnc_opens_no_reverse_connection_a_client_of_the_screen_asks_for() -> None:
+    # given
+    with socket.create_server(("127.0.0.1", 0)) as listener, _desktop() as display:
+        listener.settimeout(_REVERSE_CONNECT_SECONDS)
+        address = f"127.0.0.1:{listener.getsockname()[1]}".encode()
+        root = display.screen().root
+        connect_property = display.intern_atom(_VNC_CONNECT)
+        try:
+            # when
+            root.change_property(connect_property, Xatom.STRING, 8, address)
+            display.sync()
+            connected = _connected_to(listener)
+        finally:
+            root.delete_property(connect_property)
+            display.sync()
+
+    # then
+    assert not connected

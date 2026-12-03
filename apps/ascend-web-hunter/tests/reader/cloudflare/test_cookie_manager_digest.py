@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from playwright.async_api import Error as PlaywrightError
 
 from src.reader.browser_guard import BrowserFamily
@@ -108,6 +109,28 @@ async def test_a_replay_for_a_recording_read_with_no_stored_login_records_no_log
 
     # then
     assert replayed == [""]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("saved_at", 0), ("storage_state", {"cookies": [], "origins": []})],
+    ids=["expired", "no-login-state"],
+)
+async def test_a_replay_for_a_recording_read_that_drops_the_stored_auth_records_no_login(
+    field: str, value: object
+) -> None:
+    # given
+    manager = _fresh()
+    await _stored_login(manager)
+    change_stored_auth(field, value)
+
+    # when
+    with recording_replayed_logins() as replayed:
+        replay = await manager.get_replay(_URL, family=BrowserFamily.CHROMIUM)
+
+    # then
+    assert replayed == [""]
+    assert replay.storage_state is None
 
 
 async def test_a_save_without_a_window_replay_computes_no_digest() -> None:

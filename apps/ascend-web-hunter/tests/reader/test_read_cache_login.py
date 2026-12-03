@@ -14,6 +14,7 @@ from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily
 from src.reader.cloudflare.cookie_manager import cookie_manager, storage_state_digest
 from src.reader.web_reader import WebReader
+from tests.reader.cloudflare.stored_session_records import change_stored_auth
 
 _URL = "https://app.example.com/inbox"
 _SECRET = "redis://:hunter2@redis.internal:6379"
@@ -128,6 +129,51 @@ async def test_a_page_whose_tier_replay_failed_is_not_cached_under_the_stored_lo
 
     # then
     assert "anonymous" in answer["content"]
+    assert reader._memory_cache == {}
+
+
+@contextmanager
+def _auth_dropped_before_the_replay(reader: WebReader, field: str, value: object) -> Iterator[None]:
+    async def execute(name: str, _strategy: Any, url: str, **_kwargs: Any) -> dict[str, Any]:
+        change_stored_auth(field, value)
+        await _replay_like_a_tier(url, None)
+
+        return {"content": "logged out page", "status": "success", "mode": name}
+
+    async def execute_html(_name: str, _strategy: Any, url: str, **_kwargs: Any) -> str:
+        change_stored_auth(field, value)
+        await _replay_like_a_tier(url, None)
+
+        return _ARTICLE.format(account="logged out")
+
+    with (
+        patch.object(reader, "_execute_strategy", side_effect=execute),
+        patch.object(reader, "_execute_html_strategy", side_effect=execute_html),
+    ):
+        yield
+
+
+@pytest.mark.parametrize("links", [False, True], ids=["read", "read-with-links"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("saved_at", 0), ("storage_state", {"cookies": [], "origins": []})],
+    ids=["expired-during-the-read", "no-login-state"],
+)
+async def test_a_page_whose_tier_replay_dropped_the_stored_login_is_not_cached_under_it(
+    links: bool, field: str, value: object
+) -> None:
+    # given
+    reader = WebReader()
+    await cookie_manager.import_login(_URL, _login("alice"), "ua", None)
+    if field == "storage_state":
+        change_stored_auth(field, value)
+
+    # when
+    with _auth_dropped_before_the_replay(reader, field, value):
+        answer = await _read(reader, links)
+
+    # then
+    assert "logged out" in answer["content"]
     assert reader._memory_cache == {}
 
 

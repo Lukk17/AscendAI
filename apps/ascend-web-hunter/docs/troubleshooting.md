@@ -106,21 +106,28 @@ service at startup. The service never moves a session to memory when Redis fails
 
 ### The container stops at start because of a secret setting
 
-Both compose files hand `REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY` and
-`EXTRACTION_LLM_API_KEY` to the container as compose secret files and set `REDIS_URL_FILE`,
-`OBJECT_STORE_S3_ACCESS_KEY_FILE`, `OBJECT_STORE_S3_SECRET_KEY_FILE` and `EXTRACTION_LLM_API_KEY_FILE` to them, so
+Both compose files hand `REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY`,
+`EXTRACTION_LLM_API_KEY`, `PROXY_URL` and `CRAWL_PROXY_URL` to the container as compose secret files and set
+`REDIS_URL_FILE`, `OBJECT_STORE_S3_ACCESS_KEY_FILE`, `OBJECT_STORE_S3_SECRET_KEY_FILE`, `EXTRACTION_LLM_API_KEY_FILE`,
+`PROXY_URL_FILE` and `CRAWL_PROXY_URL_FILE` to them, so
 `docker inspect` and `docker compose exec ascend-web-hunter env` show none of the secrets. The settings refuse to load,
 and the container stops before supervisord starts, with one of these lines, which name the setting and never the value
 or the path:
 
 - `REDIS_URL and REDIS_URL_FILE are both set, set only one of them`: a `docker run` or an override file set the
   variable next to its file setting. Keep only one.
-- `REDIS_URL_FILE names no file the service can read`: the file is missing, is a folder, or the service user
+- `REDIS_URL_FILE names no file the service can read`: the file is missing, is a folder, a FIFO or a device rather
+  than a regular file once its symbolic links are followed, holds more than 65536 bytes, or the service user
   `webhunter` cannot read it. A compose secret is readable by every user of the container. A file mounted by hand
-  needs read access for user 10001.
+  needs read access for user 10001. A Kubernetes secret reached through its symbolic links is read as usual.
 - `REDIS_URL_FILE holds no UTF-8 text`: the file holds bytes that are no UTF-8 text.
+- `AWS_ACCESS_KEY_ID is set, remove it and give the store keys through OBJECT_STORE_S3_ACCESS_KEY_FILE and
+  OBJECT_STORE_S3_SECRET_KEY_FILE`: the environment of the service holds `AWS_ACCESS_KEY_ID`, which boto3 would read
+  when the store keys are empty and every process of the container would inherit. The same line names
+  `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` or `AWS_SECURITY_TOKEN`. Remove the variable, even an empty one, and
+  put the keys into the two secret files, or leave both keys empty to use the role-based credential chain.
 
-Each line reads the same for the other three settings. A file may end with one line feed, which is dropped. Under
+Each line about a secret reads the same for the other five settings. A file may end with one line feed, which is dropped. Under
 compose an unset variable mounts its default file, so leave the variable empty in `.env` rather than writing the
 default into it. A native run without Docker reads the plain variables and needs no file.
 

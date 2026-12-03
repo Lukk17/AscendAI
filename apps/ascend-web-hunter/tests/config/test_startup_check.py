@@ -242,6 +242,19 @@ def test_the_module_run_as_a_program_refuses_a_missing_secret_file_naming_only_t
     assert str(tmp_path) not in answer.stderr
 
 
+def test_the_module_run_as_a_program_refuses_an_aws_key_in_its_environment_without_showing_it(
+    tmp_path: Path,
+) -> None:
+    # when
+    answer = _run_the_check(tmp_path, **_BOTH_SCREENS, AWS_SECRET_ACCESS_KEY=_INPUT_MARKER)
+
+    # then
+    assert answer.returncode == 1
+    assert answer.stderr.startswith(_REFUSED)
+    assert "AWS_SECRET_ACCESS_KEY is set, remove it" in answer.stderr
+    assert _INPUT_MARKER not in answer.stderr
+
+
 @pytest.mark.parametrize(
     ("environment", "setting", "refused"),
     [

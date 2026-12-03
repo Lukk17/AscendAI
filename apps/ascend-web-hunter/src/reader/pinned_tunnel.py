@@ -431,7 +431,9 @@ class PinnedTunnel:
         if self._port is not None:
             return
 
-        proxy_urls = sorted({settings.PROXY_URL, settings.CRAWL_PROXY_URL} - {""})
+        proxy_urls = sorted(
+            {settings.PROXY_URL.get_secret_value(), settings.CRAWL_PROXY_URL.get_secret_value()} - {""}
+        )
         self._port = await self._listen(None, _browser_cap)
         for proxy_url in proxy_urls:
             self._chained_ports[proxy_url] = await self._listen(proxy_url, _browser_cap)

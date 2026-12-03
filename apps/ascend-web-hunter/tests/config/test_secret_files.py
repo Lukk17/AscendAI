@@ -3,6 +3,8 @@ compose secret, with the same rules as the plain variable, and loading the setti
 process environment."""
 
 import os
+import stat
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final
@@ -17,9 +19,14 @@ _SECRET_VALUES: Final[dict[str, str]] = {
     "OBJECT_STORE_S3_ACCESS_KEY": "hunter2-access-key",
     "OBJECT_STORE_S3_SECRET_KEY": "hunter2-secret-key",
     "EXTRACTION_LLM_API_KEY": "hunter2-llm-key",
+    "PROXY_URL": "http://proxy-user:hunter2-proxy@proxy.internal:8080",
+    "CRAWL_PROXY_URL": "socks5://crawl-user:hunter2-crawl-proxy@crawl-proxy.internal:1080",
 }
 _SECRET_NAMES: Final[tuple[str, ...]] = tuple(sorted(_SECRET_VALUES))
 _FILE_SUFFIX: Final[str] = "_FILE"
+_SECRET_FILE_MAX_BYTES: Final[int] = 65536
+_NULL_DEVICE: Final[Path] = Path("/dev/null")
+_FIFO_WRITER_JOIN_SECONDS: Final[float] = 5.0
 _UNREADABLE_REDIS_URL: Final[str] = (
     "REDIS_URL is not a redis:// or rediss:// URL that redis-py can read, "
     "percent-encode reserved characters in the password"
@@ -84,7 +91,14 @@ def test_one_final_line_feed_of_a_secret_file_is_dropped(
 
 
 @pytest.mark.parametrize(
-    "name", ["OBJECT_STORE_S3_ACCESS_KEY", "OBJECT_STORE_S3_SECRET_KEY", "EXTRACTION_LLM_API_KEY"]
+    "name",
+    [
+        "OBJECT_STORE_S3_ACCESS_KEY",
+        "OBJECT_STORE_S3_SECRET_KEY",
+        "EXTRACTION_LLM_API_KEY",
+        "PROXY_URL",
+        "CRAWL_PROXY_URL",
+    ],
 )
 def test_an_empty_secret_file_gives_an_empty_key(
     name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -146,10 +160,27 @@ def _unreadable(folder: Path) -> Path:
     return path
 
 
+def _too_large(folder: Path) -> Path:
+    return _secret_file(folder, "too-large", b"hunter2-" + b"a" * (_SECRET_FILE_MAX_BYTES - 7))
+
+
+def _device(_folder: Path) -> Path:
+    return _NULL_DEVICE
+
+
+def _link_to_device(folder: Path) -> Path:
+    link = folder / "link-to-device"
+    link.symlink_to(_NULL_DEVICE)
+
+    return link
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
 @pytest.mark.parametrize("name", _SECRET_NAMES)
 @pytest.mark.parametrize(
-    "unreadable", [_missing, _folder, _unreadable], ids=["missing", "folder", "no-read-mode"]
+    "unreadable",
+    [_missing, _folder, _unreadable, _too_large, _device, _link_to_device],
+    ids=["missing", "folder", "no-read-mode", "above-64-kib", "device", "link-to-device"],
 )
 def test_a_file_setting_naming_no_readable_file_is_refused_naming_only_the_setting(
     name: str, unreadable: Callable[[Path], Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -170,6 +201,100 @@ def test_a_file_setting_naming_no_readable_file_is_refused_naming_only_the_setti
     cause = refusal.value.errors()[0]["ctx"]["error"]
     assert cause.__cause__ is None
     assert cause.__context__ is None
+
+
+def _write_once(fifo: Path) -> None:
+    try:
+        with fifo.open("wb") as writer:
+            writer.write(b"hunter2-fifo")
+    except OSError:
+        return
+
+
+def _release_writer(fifo: Path, writer: threading.Thread) -> None:
+    reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        writer.join(_FIFO_WRITER_JOIN_SECONDS)
+    finally:
+        os.close(reader)
+
+
+@pytest.mark.parametrize("name", _SECRET_NAMES)
+def test_a_file_setting_naming_a_fifo_is_refused_without_waiting_for_a_writer(
+    name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # given
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    writer = threading.Thread(target=_write_once, args=(fifo,), daemon=True)
+    writer.start()
+    monkeypatch.setenv(f"{name}{_FILE_SUFFIX}", str(fifo))
+
+    # when
+    try:
+        refusal = _refusal()
+    finally:
+        _release_writer(fifo, writer)
+
+    # then
+    assert f"{name}{_FILE_SUFFIX} names no file the service can read" in refusal
+    assert "hunter2" not in refusal
+    assert str(tmp_path) not in refusal
+
+
+def test_a_secret_file_swapped_for_a_fifo_after_its_check_is_refused_when_opened(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # given
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    real_is_regular = stat.S_ISREG
+    answers = iter([True])
+    monkeypatch.setattr(stat, "S_ISREG", lambda mode: next(answers, real_is_regular(mode)))
+    monkeypatch.setenv("EXTRACTION_LLM_API_KEY_FILE", str(fifo))
+
+    # when
+    refusal = _refusal()
+
+    # then
+    assert "EXTRACTION_LLM_API_KEY_FILE names no file the service can read" in refusal
+    assert str(tmp_path) not in refusal
+
+
+def test_a_secret_file_of_exactly_64_kib_is_read_whole(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # given
+    value = "k" * _SECRET_FILE_MAX_BYTES
+    path = _secret_file(tmp_path, "EXTRACTION_LLM_API_KEY", value.encode())
+    monkeypatch.setenv("EXTRACTION_LLM_API_KEY_FILE", str(path))
+
+    # when
+    loaded = _load()
+
+    # then
+    assert loaded.EXTRACTION_LLM_API_KEY.get_secret_value() == value
+
+
+@pytest.mark.parametrize("name", _SECRET_NAMES)
+def test_a_secret_file_reached_through_symbolic_links_is_read_as_a_mounted_secret_is(
+    name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # given
+    value = _SECRET_VALUES[name]
+    timestamped = tmp_path / "..2026_12_03_10_00_00.000000001"
+    timestamped.mkdir()
+    _secret_file(timestamped, name, value.encode())
+    (tmp_path / "..data").symlink_to(timestamped.name)
+    mounted = tmp_path / name.lower()
+    mounted.symlink_to(Path("..data") / name.lower())
+    monkeypatch.setenv(f"{name}{_FILE_SUFFIX}", str(mounted))
+
+    # when
+    loaded = _load()
+
+    # then
+    assert getattr(loaded, name).get_secret_value() == value
 
 
 @pytest.mark.parametrize("name", _SECRET_NAMES)

@@ -761,7 +761,7 @@ _replayed_logins: ContextVar[list[str] | None] = ContextVar("cookie_manager_repl
 @contextmanager
 def recording_replayed_logins() -> Iterator[list[str]]:
     """Collect the `_basis_of` digest of the stored login each `get_replay` of this context replays, empty
-    for a replay of no stored login and for a failed Redis read."""
+    for a replay of no stored login, of a stored auth entry it left out and for a failed Redis read."""
     replayed: list[str] = []
     token = _replayed_logins.set(replayed)
     try:
@@ -901,18 +901,25 @@ class CookieManager:
         return (time.time() - saved_at) < settings.SESSION_WAF_TTL_SECONDS
 
     @classmethod
+    def _valid_auth_state(cls, record: dict[str, Any], domain: str) -> dict[str, Any] | None:
+        """The state of the auth entry of *record* while it still authenticates, else None."""
+        auth_entry = record.get("auth")
+        if not auth_entry or cls._auth_ttl_remaining_from_entry(auth_entry, domain) <= 0:
+            return None
+        auth_state: dict[str, Any] | None = auth_entry.get("storage_state")
+
+        return auth_state
+
+    @classmethod
     def _valid_storage_state(
         cls, record: dict[str, Any], domain: str, family: BrowserFamily | None
     ) -> dict[str, Any] | None:
         """The valid auth state merged with the valid WAF cookies, of *family* only when one is named."""
-        auth_entry = record.get("auth")
         waf_entry = record.get("waf")
 
-        auth_state: dict[str, Any] | None = None
+        auth_state = cls._valid_auth_state(record, domain)
         waf_state: dict[str, Any] | None = None
 
-        if auth_entry and cls._auth_ttl_remaining_from_entry(auth_entry, domain) > 0:
-            auth_state = auth_entry.get("storage_state")
         if cls._waf_entry_is_valid(waf_entry) and (family is None or cls._entry_family(waf_entry) == family):
             waf_state = waf_entry.get("storage_state")
 
@@ -957,7 +964,8 @@ class CookieManager:
         `with_auth_digest` adds the digest of the stored auth state whatever its validity, see `_basis_of`,
         computed off the event loop. A failed Redis call, which logs one error, replays nothing, so the read
         goes on without the stored session. Inside `recording_replayed_logins` the digest of the login it
-        replays is recorded too, empty for none.
+        replays is recorded too, empty for none, which includes a stored auth entry it leaves out because its
+        lifetime ended or it holds no login state.
         """
         domain = self.registrable_domain(url)
         effective_profile = profile or settings.SESSION_DEFAULT_PROFILE
@@ -977,7 +985,8 @@ class CookieManager:
         if with_auth_digest or replayed is not None:
             auth_digest = await asyncio.to_thread(_basis_of, record.get("auth"))
         if replayed is not None:
-            replayed.append(auth_digest or "")
+            replays_login = self._valid_auth_state(record, domain) is not None
+            replayed.append((auth_digest or "") if replays_login else "")
 
         return StoredReplay(
             storage_state=_restorable_cookies_only(self._valid_storage_state(record, domain, family)),

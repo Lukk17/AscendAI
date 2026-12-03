@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from ascend_python_common.uri_guard import FetchTarget
 from curl_cffi import CurlOpt
+from pydantic import SecretStr
 
 from src.config.config import settings
 from src.crawl.fetcher import ConditionalProbe, RobotsFetch, conditional_probe, fetch_robots_txt
@@ -129,7 +130,7 @@ async def test_probe_uses_crawl_proxy_in_crawl_context(
     from src.config.config import settings
     from src.proxy.proxy_provider import crawl_proxy
 
-    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", "http://crawl-proxy:8080")
+    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", SecretStr("http://crawl-proxy:8080"))
     session = _FakeSession(_response(200, {}))
 
     # when the probe runs inside the crawl context
@@ -431,7 +432,7 @@ async def test_robots_fetch_uses_crawl_proxy_in_crawl_context(monkeypatch: pytes
     from src.config.config import settings
     from src.proxy.proxy_provider import crawl_proxy
 
-    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", "http://crawl-proxy:8080")
+    monkeypatch.setattr(settings, "CRAWL_PROXY_URL", SecretStr("http://crawl-proxy:8080"))
     session = _FakeSession(_robots_response(200))
 
     # when

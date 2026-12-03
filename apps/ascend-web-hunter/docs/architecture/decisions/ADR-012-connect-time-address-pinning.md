@@ -350,6 +350,48 @@ Store offered its Add to Chrome button in the window, so a human could install a
   `openspec/changes/save-indexeddb-login-state/tasks.md` runs them. `tests/runtime/test_compose_secrets.py` proves both
   compose files give the service no secret as a variable.
 
+## Amendment, 2026-12-03 (security review of commit `a09b55e`): x11vnc takes no command and the window opens no untrusted page
+
+x11vnc took remote control commands from any X client of `NOVNC_DISPLAY` through the `X11VNC_REMOTE` property and
+opened a reverse connection to any address written into the `VNC_CONNECT` property of the root window, so a program on
+that screen could steer it. The window still opened `chrome-untrusted://` pages, and nothing kept a guest profile or a
+second person away from the human. `PROXY_URL` and `CRAWL_PROXY_URL` may hold a user name and password and still
+reached the container as variables.
+
+- supervisord starts x11vnc with `-safer -nocmds`. `-safer` is `-novncconnect -noremote` and refuses the `-gui` and the
+  `-connect` file, and `-nocmds` runs no external command at all. Measured on 2026-12-03 in throwaway containers of the
+  image built on 2026-11-23, x11vnc 0.9.16: with the flags of `a09b55e`, `x11vnc -display :99 -query ping` answered
+  `ans=ping:<host>:99` and a `VNC_CONNECT` of `127.0.0.1:<port>` made x11vnc connect to that port, with the new flags the
+  query got no answer and no connection came within 6 seconds. The viewer still connects through websockify.
+- websockify keeps its command line. The brief of this review asked for `--file-only`, so that `/usr/share/novnc/` is
+  served without a folder listing, but the websockify 0.10.0 of Ubuntu noble that the image installs refuses the option
+  (`websockify: error: no such option: --file-only`, exit 2, measured in the image), while its server class has the
+  setting and websockify 0.13.0 on PyPI offers the option. The folder holds only the public noVNC files and one link,
+  `vnc_auto.html` to `vnc.html`. The owner decides how to turn the listing off.
+- `URLBlocklist` adds `chrome-untrusted://*`, and the policy sets `BrowserGuestModeEnabled` and
+  `BrowserAddPersonEnabled` to false. Measured with the window launcher in the image: under the policy of `a09b55e`
+  `chrome-untrusted://lens/` opened and `chrome-untrusted://print/`, `chrome-untrusted://new-tab-page/`,
+  `chrome-untrusted://terminal/`, `chrome-untrusted://compose/` and `chrome-untrusted://data-sharing/` failed with other
+  errors, under the new policy each of them failed with `ERR_BLOCKED_BY_ADMINISTRATOR`.
+- `chrome-extension://*` is not blocked, because a tier needs a component extension. Measured with the policy of this
+  amendment and Playwright's Chromium started headed on the automatic screen, as the browser pool starts it: a PDF the
+  page opens and a PDF it embeds both render in `chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html`, the
+  built-in PDF viewer, and with `chrome-extension://*` added that frame became `about:blank`, the PDF was not shown and
+  no download started instead. The window also runs the component extension
+  `chrome-extension://nkeimhogjdpnpccoofpliimaahmaaome/background.html`. `ExtensionInstallBlocklist` still keeps every
+  installed extension out.
+- Both compose files hand `PROXY_URL` and `CRAWL_PROXY_URL` to the service as the secret files
+  `/run/secrets/proxy_url` and `/run/secrets/crawl_proxy_url`, an empty file while a variable is unset, and the settings
+  read them through `PROXY_URL_FILE` and `CRAWL_PROXY_URL_FILE` like the four secrets above. The proxy provider and the
+  tunnel unwrap them only where a tier proxy or a chained listener is built, and the tunnel errors name the proxy host
+  only. A secret file must be a regular file of at most 65536 bytes after its links are followed.
+- Every NoVNC window of a container shares one display and x11vnc runs with `-shared`, so a human in one window sees the
+  others, see ADR-022 Consequences.
+- The proof is `tests/integration/test_novnc_desktop.py`, whose two x11vnc tests failed in a throwaway container with the
+  `supervisord.conf` of `a09b55e` and passed with the new one, and `tests/integration/test_novnc_window_address_block.py`,
+  whose policy test and `chrome-untrusted://lens/` test failed under the policy of `a09b55e` and passed under the new one.
+  Task 6.2 of `openspec/changes/save-indexeddb-login-state/tasks.md` runs both inside the rebuilt image.
+
 ## Context
 
 `is_safe_external_url` resolves a hostname with `socket.getaddrinfo`, checks every address it gets back against the

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-11-11. Amended 2026-11-16 by the owner decisions 93, 94.1, 94.2, 97, 98 and 99 (D2, D5, D6, D8, D9, D13). Amended 2026-11-17 by the owner decisions 104, 106 and 107.1 and the review fixes of that day (D2, D5, D7, D8, D9). Amended 2026-12-02 by the thirtieth amendment of ADR-022 (D13).
+Accepted, 2026-11-11. Amended 2026-11-16 by the owner decisions 93, 94.1, 94.2, 97, 98 and 99 (D2, D5, D6, D8, D9, D13). Amended 2026-11-17 by the owner decisions 104, 106 and 107.1 and the review fixes of that day (D2, D5, D7, D8, D9). Amended 2026-12-02 by the thirtieth amendment of ADR-022 (D13). Amended 2026-12-03 by the thirty-fourth amendment of ADR-022 (D10, a decided non-change).
 
 ## Context
 
@@ -74,6 +74,8 @@ Measured on 2026-11-17 for the review re-check, a start on an empty signature vo
 ### D10, presigned links and the signing client
 
 Every get, list, create and keep answers a freshly signed link for `GET` on `content`, valid for `DOWNLOAD_LINK_TTL_SECONDS` (at most 24 hours), with a content disposition of `attachment` and the stored file name, and the sniffed content type. A link is a bearer credential until it expires, so it is never logged. Owner decision 79 of 2026-11-11, the signing client: the host of a version 4 signature cannot change after signing, and the address the owner's browser reaches is not the one the container reaches. A second boto3 client built on `OBJECT_STORE_S3_PUBLIC_ENDPOINT` with `signature_version="s3v4"` only signs and never makes a network call. Every network call stays on the client of `OBJECT_STORE_S3_ENDPOINT`. `OBJECT_STORE_S3_PUBLIC_ENDPOINT` is therefore the address ascend-ocr signs its result addresses with and the address download links are signed for. With the module on and the setting empty, the service refuses to start.
+
+Decided non-change of 2026-12-03, security review of commit `a09b55e`: every presigned `download_url` carries `OBJECT_STORE_S3_ACCESS_KEY` in its `X-Amz-Credential` query parameter, as `<access key ID>/<date>/<region>/s3/aws4_request`. Signature version 4 works this way, because the store needs the key ID to find the secret key it checks the signature with. An access key ID is an identifier, not a secret: it grants nothing without `OBJECT_STORE_S3_SECRET_KEY`, which never leaves the service, and the link carries only the signature made with it. The signing stays as it is, and whoever receives a link learns the key ID of the store.
 
 ### D13, expected and unexpected refusals
 

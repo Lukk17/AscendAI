@@ -576,6 +576,19 @@ after the last of them. The later three add their own lines.
   sets `ExtensionInstallBlocklist` to `*`, so the NoVNC window installs no extension. Before, the Chrome Web Store
   offered its Add to Chrome button there, because Patchright starts Chromium with extensions on. ADR-012 and ADR-022
   D10 record it.
+- `PROXY_URL` and `CRAWL_PROXY_URL` reach the container as compose secret files through the new `PROXY_URL_FILE`
+  and `CRAWL_PROXY_URL_FILE`, with the empty default file while unset, and are secret values unwrapped only where the
+  proxy is built. Before, a proxy password sat in the environment of every process. A secret file must now be a
+  regular file of at most 65536 bytes after its links are followed, so a FIFO, a device or a larger file stops the
+  service at startup with the same message as a missing file, and a Kubernetes secret link keeps working. The service
+  refuses to start, naming the variable only, while `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`
+  or `AWS_SECURITY_TOKEN` is in its environment, and keeps the role-based credential chain when no key is given. The
+  development compose file passes `MINIMAX_API_KEY` as the extraction key only while `EXTRACTION_LLM_BASE_URL` is
+  unset, so a custom extraction endpoint never receives the MiniMax key. A read whose tier left out a stored login
+  whose lifetime ended, or one that holds no login state, now counts as a read with no login and is never cached
+  under that login. x11vnc runs with `-safer -nocmds`, so a program on the NoVNC screen can neither query nor steer
+  it nor make it connect out, and the window's Chromium policy blocks `chrome-untrusted://` pages, which opened the
+  Lens page before, and turns the guest profile and a new person off. ADR-012, ADR-020 and ADR-022 D10 record it.
 
 ## [0.0.15] - <release date>
 

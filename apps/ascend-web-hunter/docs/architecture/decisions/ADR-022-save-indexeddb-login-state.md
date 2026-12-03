@@ -132,6 +132,13 @@ Amended a thirty-third time on 2026-12-03 after the security review of commit `e
 from the file `REDIS_URL_FILE` names, and both compose files hand it, the object store keys and `EXTRACTION_LLM_API_KEY`
 to the container as compose secret files, so neither uvicorn nor any driver or browser it starts holds one in its
 environment. ADR-012 records the secret files and the extension block of the NoVNC window from the same review.
+Amended a thirty-fourth time on 2026-12-03 after the security review of commit `a09b55e`: in D10 a stored session
+replay that leaves the stored auth entry out, because its lifetime ended or it holds no login state, records no login
+for the read, so a page read logged out is never cached under the key of a login, `PROXY_URL` and `CRAWL_PROXY_URL`
+reach the service as compose secret files like the other secrets, a secret file must be a regular file of at most 65536
+bytes after its symbolic links are followed, and the settings refuse to load while an AWS key variable boto3 reads is
+in the environment. ADR-012 records the x11vnc hardening and the wider address block of the NoVNC window from the same
+review, and ADR-020 that a download link names the access key ID of the object store.
 
 ## Context
 
@@ -770,7 +777,10 @@ the read that runs the tier, the digest of the login it replays, empty for none 
 `recording_replayed_logins`, and the read stores its answer only when every replay of the tier that answered recorded
 the digest of the cache key, a tier with no replay counting as no login. Before, a tier whose replay failed read the
 page without the login and the read stored it under the key of the stored login, so a later read with that login was
-answered with the page of nobody. A session import or clear drops the cached reads of the site in
+answered with the page of nobody. Since the thirty-fourth amendment a replay that leaves the stored auth entry out,
+because its lifetime ended between the session check of the read and the replay or it holds no cookie, localStorage key
+or IndexedDB record of login state, records no login as well, so the page that tier read logged out is not cached under
+the key of that entry. A read of a site whose stored auth entry holds no login state is therefore never cached. A session import or clear drops the cached reads of the site in
 every `WebReader` of the process with `purge_domain_everywhere`, so the REST and the MCP reader of one container no
 longer depend on the purge message to each other, and the message still reaches the other containers. The purge
 subscriber reads through its own Redis client built with `health_check_interval`
@@ -783,7 +793,17 @@ redis-py would read the rest. `REDIS_URL` is a pydantic `SecretStr`, so a repr o
 thirty-third amendment the settings read it from the file `REDIS_URL_FILE` names when that is set, once when they load,
 with the same rule, one final line feed dropped, and refuse a value set both ways or a file they cannot read as UTF-8
 text with a message that names the setting only. Both compose files mount it as the compose secret file
-`/run/secrets/redis_url`, so it is in the environment of no process of the container. The readiness probe
+`/run/secrets/redis_url`, so it is in the environment of no process of the container. Since the thirty-fourth
+amendment a secret file must be a regular file after its symbolic links are followed, so the links Kubernetes mounts a
+secret through still work, and the settings read at most 65536 bytes of it. They refuse a larger file, a FIFO, a device
+or a folder with the message of a file they cannot read, and open nothing that is no regular file, so a FIFO cannot hold
+the startup. `PROXY_URL` and `CRAWL_PROXY_URL` follow the same rules through `PROXY_URL_FILE` and
+`CRAWL_PROXY_URL_FILE`, are `SecretStr`, and are unwrapped only where the proxy provider builds the proxy of a tier and
+where the browser tunnel opens its chained listeners, whose errors name the proxy host only. The settings also refuse
+to load while `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` or `AWS_SECURITY_TOKEN` is in the
+process environment, naming the variable only, because boto3 reads them from there when the object store keys are
+empty and every process the service starts would inherit them. With both keys empty boto3 still takes the role-based
+credential chain, container credentials and instance metadata. The readiness probe
 pings through the client of the cookie manager instead of building a client per probe, and logs only the exception
 type. The startup banner takes the host and port of its Redis check from redis-py's `parse_url`, so a bracketed IPv6
 host with a zone is checked at the address redis-py connects to.
@@ -1137,6 +1157,18 @@ all seven checks of that time to the library guard, and its tests for status and
 - Under compose `REDIS_URL` reaches the service only as the file `/run/secrets/redis_url`, which needs Docker Compose
   2.6.0 or newer. `REDIS_URL` and `REDIS_URL_FILE` set together, or a `REDIS_URL_FILE` the service cannot read, stop it
   at settings load. A native run keeps reading the variable.
+- Under compose `PROXY_URL` and `CRAWL_PROXY_URL` reach the service only as files as well. A secret file above 65536
+  bytes, or a secret setting that names a FIFO or a device, stops the service at settings load.
+- An AWS key variable in the environment of the service stops it at settings load, an empty one too. The object store
+  then takes its keys from `OBJECT_STORE_S3_ACCESS_KEY_FILE` and `OBJECT_STORE_S3_SECRET_KEY_FILE`, or with both empty
+  from the role-based credential chain of boto3.
+- In the development compose file `MINIMAX_API_KEY` stands in for an empty `EXTRACTION_LLM_API_KEY` only while
+  `EXTRACTION_LLM_BASE_URL` is unset, so a custom extraction endpoint never receives the MiniMax key.
+- A read of a site whose stored auth entry holds no login state, or whose login expired between its session check and
+  the tier replay, is not cached.
+- Every NoVNC window of a container draws on one display and x11vnc runs with `-shared`, so a person helping in one
+  window sees every other window open at that moment, and the sites and profiles they show. This is fine while one
+  operator owns every profile, and it needs a display per window once profiles belong to different people.
 
 ## Alternatives considered
 

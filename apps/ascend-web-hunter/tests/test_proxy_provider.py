@@ -4,6 +4,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pydantic import SecretStr
 
 from src.proxy.proxy_provider import ProxyProvider
 from src.reader.cloudflare.cookie_manager import StoredReplay
@@ -13,7 +14,7 @@ from tests.reader.strategies.conftest import make_streaming
 
 def test_proxy_disabled_by_default() -> None:
     # when
-    with patch("src.proxy.proxy_provider.settings.PROXY_URL", ""):
+    with patch("src.proxy.proxy_provider.settings.PROXY_URL", SecretStr("")):
         p = ProxyProvider()
 
     # then
@@ -24,7 +25,7 @@ def test_proxy_disabled_by_default() -> None:
 
 def test_proxy_enabled_when_url_set() -> None:
     # when
-    with patch("src.proxy.proxy_provider.settings.PROXY_URL", "socks5://proxy:1080"):
+    with patch("src.proxy.proxy_provider.settings.PROXY_URL", SecretStr("socks5://proxy:1080")):
         p = ProxyProvider()
 
     # then

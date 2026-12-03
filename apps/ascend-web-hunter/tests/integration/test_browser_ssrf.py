@@ -61,6 +61,7 @@ from fastmcp.exceptions import ToolError
 from httpx import AsyncClient
 from patchright.async_api import Error as PatchrightError
 from playwright.async_api import Error as PlaywrightError
+from pydantic import SecretStr
 
 from src.config.config import settings
 from src.reader.browser_guard import BrowserFamily, browser_tunnel, guarded_goto, install_browser_guard
@@ -973,7 +974,7 @@ async def customer_proxy(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[tuple
     proxy = _CustomerProxy()
     proxy_url = await proxy.start()
     await browser_tunnel.stop()
-    monkeypatch.setattr(settings, "PROXY_URL", proxy_url)
+    monkeypatch.setattr(settings, "PROXY_URL", SecretStr(proxy_url))
     await browser_tunnel.start()
     yield proxy, proxy_url
     await proxy.stop()

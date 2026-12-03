@@ -4,7 +4,9 @@ Every feature that writes objects shares this client and its connection
 settings ``OBJECT_STORE_S3_ENDPOINT``, ``OBJECT_STORE_S3_ACCESS_KEY`` and
 ``OBJECT_STORE_S3_SECRET_KEY``. No other module of the service creates an
 S3 client. Blocking boto3 calls run in a thread through ``asyncio.to_thread``
-so the worker loop never stalls.
+so the worker loop never stalls. An empty key reaches boto3 as ``None``, so
+it takes the role-based credential chain, and the settings refuse to load
+while an AWS key variable sits in the environment boto3 would read it from.
 
 Presigned links are signed by a second client built with
 ``OBJECT_STORE_S3_PUBLIC_ENDPOINT`` and signature version 4, because the

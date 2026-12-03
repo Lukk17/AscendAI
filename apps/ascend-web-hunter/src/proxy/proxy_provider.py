@@ -36,7 +36,7 @@ def crawl_proxy() -> Iterator[None]:
 
 
 def _crawl_url() -> str | None:
-    url = settings.CRAWL_PROXY_URL or ""
+    url = settings.CRAWL_PROXY_URL.get_secret_value()
     if url and _crawl_mode.get():
         return url
     return None
@@ -56,7 +56,7 @@ class ProxyProvider:
     """Reads proxy configuration once from settings and provides per-tier helpers."""
 
     def __init__(self) -> None:
-        self._url: str | None = settings.PROXY_URL or None
+        self._url: str | None = settings.PROXY_URL.get_secret_value() or None
 
     @property
     def enabled(self) -> bool:
