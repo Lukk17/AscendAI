@@ -1148,7 +1148,8 @@ needed. The service image itself and the Azure kernel of the runner were not run
 - A clearance earned in `4b-camoufox` is not used by a Chromium tier for its user agent, which keeps the login agent
   or its own.
 - With a stored user agent the Crawlee tier reads with Chromium's own fingerprint and that user agent, not a drawn one.
-- The live check with a real Firebase login runs in the combined run of the change.
+- The live check of 2026-12-03 used the `indexeddb` area of the e2e fake site, which keeps its login where Firebase
+  Authentication keeps it. No login of a real Firebase project was checked.
 - A page whose database list holds a name of 10 MB makes Chromium's own `indexedDB.databases()` take 8.9 seconds and
   the whole page read 14.9 seconds, measured on 2026-11-26 in the installed Patchright Chromium with 1000 small
   databases beside it. Such an origin is read at most once in that time and its IndexedDB login is seen that much

@@ -46,6 +46,13 @@ Camoufox `headless="virtual"`, because headless is detectable and the virtual sc
 Xvfb, another fluxbox workspace or an off-screen position, because one X server has one input focus. One screen per
 flow stays rejected as Alternative 5 below.
 
+## Amendment, 2026-12-03 (ADR-012, commit `fcc3bb4`)
+
+The NoVNC launch no longer passes a full copy of the process environment, and `_launch_env` is gone. Every browser
+launch, the four automatic tiers and the NoVNC window alike, passes `env` built by `browser_environment` of
+`src/reader/browser_environment.py`, a short list of variables with the `DISPLAY` of the service process in it. Only
+the NoVNC launch also names a screen, `NOVNC_DISPLAY`, so the separation of the two screens does not change.
+
 ## Context
 
 ADR-003 gave the service one human-intervention flow at a time: one browser

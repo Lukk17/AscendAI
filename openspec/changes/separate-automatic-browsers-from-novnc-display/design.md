@@ -62,6 +62,8 @@ Why this way round:
 
 Rejected: setting `DISPLAY` per launch on the automatic tiers (four launch sites plus Crawlee options, wrong for Camoufox, and the unsafe default stays). Rejected: changing `os.environ["DISPLAY"]` around the NoVNC launch (process-wide, so a concurrent automatic launch would race onto the human screen).
 
+Amendment, 2026-12-03, commit `fcc3bb4` (ADR-012). No browser gets a full copy of `os.environ` any more. Every browser launch, the four automatic tiers and the NoVNC window alike, passes `env=browser_environment(os.environ)` of `src/reader/browser_environment.py`, a short list of variables with the `DISPLAY` of the service process in it. The NoVNC launch also passes `display=settings.NOVNC_DISPLAY`, which replaces that `DISPLAY` unless it is empty. The automatic tiers still name no screen of their own, so Camoufox measures the screen it draws on, and only the NoVNC launch names the human screen.
+
 ### D2: What must stay headed and what moves
 
 | Browser | Headed | Screen after this change | Reason |
