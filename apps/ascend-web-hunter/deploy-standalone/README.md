@@ -358,7 +358,7 @@ To scale up on a bigger host, raise ascend-web-hunter first, since that is where
 
 ### Logs
 
-Container logs are capped at 10 MB per file with 3 files kept, so 30 MB per container and 120 MB for the stack, permanently. Docker rotates at the size limit and deletes the oldest file, with no maintenance needed.
+Container logs are capped at 10 MB per file with 3 files kept, so 30 MB per container and 180 MB for the six containers that run by default, permanently. Each extra ascend-web-hunter copy of `WEB_HUNTER_REPLICAS` adds 30 MB, so two copies take 210 MB. Docker rotates at the size limit and deletes the oldest file, with no maintenance needed.
 
 Read them the usual way. The service name covers every copy, and each line starts with the container name of its copy.
 
