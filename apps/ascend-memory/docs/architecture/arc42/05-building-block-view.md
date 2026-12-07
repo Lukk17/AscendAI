@@ -51,7 +51,7 @@ FastAPI `APIRouter` prefixed at `/api/v1/memory`. Four handlers:
 | :---- | :----- | :------ | :------------ |
 | `/search` | GET | `search_memory` | Delegates to `client.search()`. Upstream failures re-raise and map to 500 problem documents. |
 | `/insert` | POST | `insert_memory` | Accepts `text` or `messages`. Raises `400` on `ValueError`, `500` on other errors. |
-| `/wipe` | POST | `wipe_memory` | Deletes all memories for `user_id` via `client.wipe_user()`. |
+| `/wipe` | POST | `wipe_memory` | Deletes all memories for `user_id`, from the `provider` collection via `client.wipe_user()`, or from every collection via `wipe_user_all_collections()`, which answers `503` `dependency_unavailable` naming each collection it could not reach. |
 | `` (empty path) | DELETE | `delete_memory` | Deletes a single memory by `memory_id`. Raises `400` if `memory_id` is blank. |
 
 All handlers resolve the provider via `settings.MEM0_DEFAULT_PROVIDER` when the caller omits the `provider` param.

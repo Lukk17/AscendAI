@@ -33,7 +33,7 @@ def _raise_mapped_error(operation: str, exc: Exception) -> NoReturn:
 
     entry = error_registry.lookup(exc)
     if entry is not None:
-        raise ToolError(f"{entry.code.code}: {resolve_detail(entry, exc)}") from exc
+        raise ToolError(f"{entry.code.code}: {resolve_detail(entry, exc)}", log_level=logging.DEBUG) from exc
 
     logger.exception(f"MCP {operation} failed")
 

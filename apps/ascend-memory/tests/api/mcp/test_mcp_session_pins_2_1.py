@@ -1,13 +1,22 @@
 import json
+import logging
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from asgi_lifespan import LifespanManager
 from fastmcp import Client
 from httpx import ASGITransport, AsyncClient
 
 from src.api.mcp.mcp_server import mcp
 from src.main import app
+from src.service.dependency_outage import dependency_outage
+from tests.outage_errors import (
+    capture_every_logger,
+    qdrant_connection_error,
+    records_at_or_above,
+    records_with_traceback,
+)
 
 EXPECTED_TOOL_NAMES = {"memory_insert", "memory_search", "memory_delete", "memory_wipe"}
 
@@ -175,3 +184,25 @@ async def test_client_without_explicit_era_documents_fastmcp3_default() -> None:
         tools = await client.list_tools()
 
     assert {tool.name for tool in tools} == EXPECTED_TOOL_NAMES
+
+
+@patch("src.api.mcp.mcp_server.get_memory_client")
+async def test_call_memory_search_on_an_unreachable_dependency_logs_one_warning_and_no_traceback(
+    mock_get_client: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    mock_service = MagicMock()
+    outage = dependency_outage(qdrant_connection_error(), "lmstudio")
+    assert outage is not None
+    mock_service.search.side_effect = outage
+    mock_get_client.return_value = mock_service
+    capture_every_logger(caplog)
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("memory_search", {"query": "q"}, raise_on_error=False)
+
+    assert result.is_error is True
+    assert _text_of(result) == f"dependency_unavailable: {outage}"
+    warnings = records_at_or_above(caplog, logging.WARNING)
+    assert [record.levelno for record in warnings] == [logging.WARNING]
+    assert "Qdrant is unavailable" in warnings[0].getMessage()
+    assert records_with_traceback(caplog) == []

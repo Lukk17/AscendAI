@@ -101,12 +101,22 @@ A request the router cannot validate answers `400` with code `validation` and an
 detail, so upstream stack traces and DSNs never reach the caller. The full exception is logged with
 `logger.exception` and correlated by `X-Request-ID` and `traceId`.
 
-`AscendMemoryClient.search` re-raises upstream failures (was previously swallowed and returned `[]`); the global
-handler maps them to 500 problem documents. This makes Qdrant outages observable end-to-end instead of disguising
-them as empty result sets.
+`AscendMemoryClient.search` re-raises upstream failures (was previously swallowed and returned `[]`). This makes
+Qdrant outages observable end-to-end instead of disguising them as empty result sets.
+
+A failed connection to Qdrant (`qdrant_client` `ResponseHandlingException`) or to the embedding API of the provider
+(`openai.APIConnectionError`, timeouts included) is an expected outage, not a defect. `src/service/dependency_outage.py`
+turns it into `DependencyUnavailableError`, which names the dependency and the reason, the type and text of the
+innermost error with its secrets and URL credentials masked, such as `embedding API of provider lmstudio is unavailable: ConnectError: [Errno 111] Connection
+refused`. The registry maps it to `503` with code `dependency_unavailable` as an expected refusal, so the library
+logs one WARNING line with the detail and no traceback. The memory client does not log it, the warmup loop logs one
+WARNING line per attempt, and a full wipe raises one `DependencyUnavailableError` naming each collection it could not
+reach. The error is raised after its `except` block, so it has neither `__cause__` nor `__context__` and no inner
+error text reaches a traceback. Every other failure keeps
+its `logger.exception` traceback and the `500` above.
 
 The MCP tools raise registered exceptions and map them to tool errors whose text starts with the registry code
-(`validation: ...`, `internal: ...` with the fixed detail). MCP tool results are JSON, so this is the MCP
+(`validation: ...`, `dependency_unavailable: ...`, `internal: ...` with the fixed detail). MCP tool results are JSON, so this is the MCP
 equivalent of an HTTP status code split.
 
 (`src/api/exception_handlers.py`, `src/api/mcp/mcp_server.py`, `src/service/memory_client.py`)

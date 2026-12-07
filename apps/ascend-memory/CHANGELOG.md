@@ -10,7 +10,25 @@ workflow does not read; if the two ever disagree, this file wins for release pur
 
 ## [0.1.5] - <release date>
 
+### Fixed
+- An unreachable Qdrant or embedding API (LM Studio off, for example) no longer fills the log with tracebacks. The
+  memory client turns a failed connection into `DependencyUnavailableError`, which REST answers with `503` and code
+  `dependency_unavailable` instead of `500` `internal`, and MCP with `dependency_unavailable: <detail>`. Each request
+  logs one WARNING line naming the dependency and the reason, and the warmup loop logs one WARNING line per attempt,
+  its last attempt included. Every other failure keeps its traceback. A registered MCP refusal no longer adds an
+  ERROR line `Error calling tool` from FastMCP.
+- `DependencyUnavailableError` is raised after its `except` block, with no `__cause__` and no `__context__`, so no inner error text can
+  reach a traceback or a log. Its reason masks secrets and URL credentials.
+- A wipe without `provider` no longer answers success when a collection could not be wiped. It still wipes every
+  other collection, then answers `503` `dependency_unavailable` naming each collection it could not reach, or `500`
+  `internal` for any other failure. A collection that no provider with an API key reaches is skipped with one INFO
+  line instead of an ERROR traceback per missing key.
+
 ### Changed
+- `qdrant-client` is raised from 1.16.2 to 1.19.1, within one minor version of the Qdrant server 1.19.0 and of the
+  planned 1.18.0 server of the continuous integration job, so neither logs a version warning.
+  mem0ai 2.0.4 asks for `qdrant-client>=1.12.0`. `openai==3.57.0` is pinned, because the service now imports its
+  exception types. Before, it came only through mem0ai.
 - The service pins `ascend-python-common==2.2.0`. `compose.yaml` hands `REDIS_URL` to the container as the compose
   secret file `/run/secrets/redis_url`, which the service reads through the new `REDIS_URL_FILE`, so it is no longer in
   the environment of any process. A run without Docker still reads `REDIS_URL`. An empty value, `memory://`, or a value

@@ -60,8 +60,11 @@ docker build -t ascend-memory:latest .
 **Platform behavior** (via `ascend-python-common`, wired in `src/main.py` with `create_service_app`):
 - REST errors are RFC 7807 problem bodies (`application/problem+json`) with `code` and `traceId`. Request
   validation failures answer `400` with code `validation` and an `errors` list sorted by `field`. Unexpected
-  failures answer `500` with code `internal` and a fixed detail. MCP refusals are tool errors whose text starts
-  with `<code>: ` (`validation: `, `internal: `).
+  failures answer `500` with code `internal` and a fixed detail. A request that cannot reach Qdrant or the embedding
+  API of its provider answers `503` with code `dependency_unavailable` and a detail naming the dependency and the
+  reason, and the service logs one WARNING line with that text and no traceback (the warmup loop does the same per
+  attempt). MCP refusals are tool errors whose text starts with `<code>: ` (`validation: `,
+  `dependency_unavailable: `, `internal: `).
 - `/health` answers `200 {"status": "ok", "service": "ascend-memory", "version": ...}` without touching a
   dependency. `/ready` aggregates the `qdrant`, `embedding_api`, and `mem0_client` probes and answers `200
   {"status": "ready", ...}` or `503 {"status": "not-ready", ...}`. `/health/legacy` keeps the pre-split contract.
@@ -72,7 +75,8 @@ docker build -t ascend-memory:latest .
 - `POST /api/v1/memory/insert` - Store a new memory
 - `GET /api/v1/memory/search` - Semantic search across memories
 - `DELETE /api/v1/memory` - Delete specific memory
-- `POST /api/v1/memory/wipe` - Wipe all memories for a user
+- `POST /api/v1/memory/wipe` - Wipe all memories for a user. Without `provider` it answers `503`
+  `dependency_unavailable` naming each collection it could not reach, the others stay wiped
 
 **Core Dependencies**:
 - mem0ai (2.0.4) - Memory management library

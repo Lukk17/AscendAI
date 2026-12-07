@@ -15,6 +15,7 @@ from src.observability.metrics import (
     MEMORY_SEARCH_DURATION_SECONDS,
     MEMORY_WIPE_DURATION_SECONDS,
 )
+from src.service.dependency_outage import DependencyUnavailableError
 
 
 @patch("src.api.mcp.mcp_server.get_memory_client")
@@ -398,3 +399,20 @@ def test_memory_wipe_unknown_provider_records_unknown_label() -> None:
         MEMORY_OPERATIONS_TOTAL.labels(operation="wipe", outcome="error")._value.get() == before_counter + 1
     )
     assert MEMORY_WIPE_DURATION_SECONDS.labels(provider="unknown")._sum.get() > before_duration
+
+
+@patch("src.api.mcp.mcp_server.wipe_user_all_collections")
+def test_memory_wipe_without_provider_refuses_when_a_collection_could_not_be_reached(
+    mock_wipe_all: MagicMock,
+) -> None:
+    # given
+    mock_wipe_all.side_effect = DependencyUnavailableError(
+        "Qdrant", "collection ascend_memory_1536 not wiped (ConnectError)"
+    )
+
+    # when
+    with pytest.raises(Exception, match=r"^dependency_unavailable: Qdrant is unavailable: ") as exc_info:
+        memory_wipe(user_id="u1")
+
+    # then
+    assert "ascend_memory_1536 not wiped" in str(exc_info.value)

@@ -9,9 +9,6 @@ mock_mem0.Memory.from_config.return_value = mock_memory_instance
 sys.modules["mem0"] = mock_mem0
 sys.modules["mem0.llms.openai"] = MagicMock()
 
-# Mock Qdrant Client (used in config/memory client)
-sys.modules["qdrant_client"] = MagicMock()
-
 # FastMCP is real here: the service error registry and rate limit wiring are
 # the library's FastMCP middleware, which the tests import for real.
 
@@ -68,6 +65,7 @@ def reset_global_mocks() -> Iterator[None]:
     mock_memory_instance.add.side_effect = None
     mock_memory_instance.search.side_effect = None
     mock_memory_instance.delete.side_effect = None
+    mock_memory_instance.delete_all.side_effect = None
     mock_memory_instance.get_all.side_effect = None
     mock_memory_instance.get_all.return_value = MagicMock()
 

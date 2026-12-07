@@ -302,7 +302,10 @@ Invoke-RestMethod -Uri "http://localhost:7020/api/v1/memory?memory_id=abc-123-de
 
 #### 4. Wipe user memory
 
-Delete ALL memories for a specific user.
+Delete ALL memories for a specific user. Without `provider` the wipe visits every Qdrant collection that a provider
+with an API key reaches. When a collection cannot be reached the call answers `503` with code
+`dependency_unavailable` and a detail naming each such collection, and the other collections stay wiped. Any other
+failure answers `500` `internal`. The MCP tool `memory_wipe` answers the same way.
 
 **Endpoint:** `POST /api/v1/memory/wipe`
 
@@ -401,13 +404,17 @@ application/problem+json`.
   service, safe to surface), and an `errors` array sorted by `field` (each entry has `field` and `message`).
 - `404` - unknown path (`code: "not_found"`). `405` - wrong method (`code: "method_not_allowed"`, with an `Allow`
   header).
+- `503` - Qdrant or the embedding API of the provider cannot be reached (`code: "dependency_unavailable"`). `detail`
+  names the dependency and the reason, such as `Qdrant is unavailable: ConnectError: [Errno 111] Connection refused`.
+  The service logs one WARNING line with the same text and no traceback.
 - `500` - unhandled exception (`code: "internal"`). Body carries a fixed generic detail to prevent leaking upstream
   stack traces or DSNs. Full diagnostics live in the service logs, correlated by `X-Request-ID` and `traceId`.
 
 Every body also carries `type`, `title`, `status`, `instance`, and `traceId` (32 lower case hex characters).
 
 MCP refusals are tool errors instead of HTTP status codes (MCP tool results are JSON). The error text starts with
-the registry code: `validation: ...` for refused input, `internal: ...` for unexpected failures.
+the registry code: `validation: ...` for refused input, `dependency_unavailable: ...` when Qdrant or the embedding
+API cannot be reached, `internal: ...` for unexpected failures.
 
 ### Startup readiness banner
 
@@ -489,7 +496,7 @@ Dependency management lives in [pyproject.toml](pyproject.toml). Add a new depen
 | [src/api/rest/rest_endpoints.py](src/api/rest/rest_endpoints.py)           | REST endpoints under `/api/v1/memory/*`.                            |
 | [src/api/readiness.py](src/api/readiness.py)                               | `/ready` probe - Qdrant, embedding-API, mem0 client construction.   |
 | [src/api/mcp/mcp_server.py](src/api/mcp/mcp_server.py)                     | FastMCP tool definitions.                                           |
-| [src/api/exception_handlers.py](src/api/exception_handlers.py)             | Service error registry (`ValueError` to `validation`, `internal` for the rest); handlers come from the library.|
+| [src/api/exception_handlers.py](src/api/exception_handlers.py)             | Service error registry (`ValueError` to `validation`, an unreachable dependency to `dependency_unavailable`, `internal` for the rest); handlers come from the library.|
 | [src/api/mcp/mcp_server.py](src/api/mcp/mcp_server.py)                     | FastMCP tools; refusals are `ToolError("<code>: <detail>")` via the registry. |
 | [src/observability/metrics.py](src/observability/metrics.py)               | Prometheus counters and histograms exposed at `/metrics`.           |
 | [docs/architecture/decisions/](docs/architecture/decisions/)               | ADRs 1-6 (mem0ai, Qdrant, user_id scope, MCP↔REST, observability, mem0 2.x upgrade). |

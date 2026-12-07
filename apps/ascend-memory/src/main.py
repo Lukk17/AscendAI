@@ -12,6 +12,7 @@ from src.api.mcp.mcp_server import mcp
 from src.api.rest.rest_endpoints import rest_router
 from src.config.config import settings
 from src.config.startup_banner import build_service_banner
+from src.service.dependency_outage import DependencyUnavailableError
 from src.service.memory_client import get_memory_client
 
 logger = logging.getLogger("uvicorn")
@@ -42,10 +43,7 @@ async def warmup_client() -> None:
             return
         except Exception as e:
             if attempt >= WARMUP_MAX_ATTEMPTS:
-                logger.exception(
-                    f"Background warmup failed after {WARMUP_MAX_ATTEMPTS} attempts; "
-                    "/health/legacy will stay 503 until a manual restart."
-                )
+                _log_warmup_gave_up(e)
                 return
             logger.warning(
                 f"Warmup attempt {attempt}/{WARMUP_MAX_ATTEMPTS} failed ({e}); "
@@ -53,6 +51,18 @@ async def warmup_client() -> None:
             )
 
             await asyncio.sleep(WARMUP_RETRY_DELAY_SECONDS)
+
+
+def _log_warmup_gave_up(error: Exception) -> None:
+    message = (
+        f"Background warmup failed after {WARMUP_MAX_ATTEMPTS} attempts; "
+        "/health/legacy will stay 503 until a manual restart."
+    )
+    if isinstance(error, DependencyUnavailableError):
+        logger.warning(f"{message} ({error})")
+        return
+
+    logger.exception(message)
 
 
 class _WarmupLifespan:

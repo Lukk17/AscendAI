@@ -11,6 +11,7 @@ from src.config.config import (
     settings,
     supported_providers,
 )
+from src.service.dependency_outage import DependencyUnavailableError, dependency_outage
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,12 @@ logger = logging.getLogger(__name__)
 # LLM clients - heavy and wasteful).
 _client_instances: dict[str, "AscendMemoryClient"] = {}
 _client_lock = threading.Lock()
+
+
+class WipeIncompleteError(Exception):
+    def __init__(self, collections: list[str]) -> None:
+        super().__init__(f"Memories were not wiped from collections {', '.join(collections)}")
+        self.collections = collections
 
 
 def resolve_provider(provider: str | None) -> str:
@@ -66,23 +73,68 @@ def get_memory_client(provider: str | None = None) -> "AscendMemoryClient":
 
 
 def wipe_user_all_collections(user_id: str) -> None:
-    """Wipe a user from every distinct provider collection (each delete is
-    user_id-filtered, so no other user is affected)."""
+    """Wipe a user from every distinct collection a provider with an API key reaches.
 
-    wiped_collections: set[str] = set()
+    Each delete is user_id-filtered, so no other user is affected.
+    A collection that fails leaves the others wiped.
+
+    Raises:
+        DependencyUnavailableError: when a collection could not be reached, naming each such collection.
+        WipeIncompleteError: when a collection failed for any other reason.
+    """
+
+    attempted: set[str] = set()
+    wiped: set[str] = set()
+    outages: dict[str, DependencyUnavailableError] = {}
+    failed_unexpectedly: set[str] = set()
     for provider in supported_providers():
         collection = PROVIDER_CONFIGS[provider]["collection_name"]
-        if collection in wiped_collections:
+        if collection in wiped or not provider_has_api_key(provider):
             continue
 
+        attempted.add(collection)
         try:
             get_memory_client(provider).wipe_user(user_id)
 
-            wiped_collections.add(collection)
+            wiped.add(collection)
+        except DependencyUnavailableError as outage:
+            outages[collection] = outage
         except Exception:
+            failed_unexpectedly.add(collection)
             logger.exception(
                 f"Error wiping collection={collection} provider={provider} user_hash={_hash_user_id(user_id)}"
             )
+
+    _log_unreachable_collections(attempted)
+    _raise_if_not_wiped(sorted(attempted - wiped), outages, failed_unexpectedly)
+
+
+def provider_has_api_key(provider: str) -> bool:
+    return bool(provider_settings_value(PROVIDER_CONFIGS[provider]["api_key_setting"]).strip())
+
+
+def _log_unreachable_collections(attempted: set[str]) -> None:
+    every_collection = {config["collection_name"] for config in PROVIDER_CONFIGS.values()}
+    for collection in sorted(every_collection - attempted):
+        logger.info(f"Skipped wiping collection={collection}: no provider of it has an API key")
+
+
+def _raise_if_not_wiped(
+    not_wiped: list[str],
+    outages: dict[str, DependencyUnavailableError],
+    failed_unexpectedly: set[str],
+) -> None:
+    if not not_wiped:
+        return
+    if failed_unexpectedly.intersection(not_wiped):
+        raise WipeIncompleteError(not_wiped)
+
+    dependencies = ", ".join(sorted({outages[collection].dependency for collection in not_wiped}))
+    reasons = ", ".join(
+        f"collection {collection} not wiped ({outages[collection].reason})" for collection in not_wiped
+    )
+
+    raise DependencyUnavailableError(dependencies, reasons)
 
 
 def get_default_memory_client() -> "AscendMemoryClient":
@@ -99,6 +151,17 @@ def _hash_user_id(user_id: str) -> str:
     return hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:12]
 
 
+def _memory_from_config(config: dict[str, Any], provider: str) -> Memory:
+    try:
+        return Memory.from_config(config)
+    except Exception as error:
+        outage = dependency_outage(error, provider)
+        if outage is None:
+            raise
+
+    raise outage
+
+
 class AscendMemoryClient:
     def __init__(self, provider: str) -> None:
         # Provider is assumed validated by resolve_provider before reaching
@@ -113,7 +176,7 @@ class AscendMemoryClient:
         base_url = provider_settings_value(provider_cfg["base_url_setting"])
         api_key = provider_settings_value(provider_cfg["api_key_setting"])
 
-        if not api_key or not api_key.strip():
+        if not provider_has_api_key(provider):
             raise ValueError(
                 f"Provider '{provider}' requires env var {provider_cfg['api_key_setting']} "
                 "but it is missing or blank. Set it before invoking this provider."
@@ -157,7 +220,7 @@ class AscendMemoryClient:
                 },
             },
         }
-        self.memory = Memory.from_config(config)
+        self.memory = _memory_from_config(config, provider)
         self.provider = provider
         logger.info(
             f"[AscendMemory] Initialized client | provider={provider} | "
@@ -187,11 +250,15 @@ class AscendMemoryClient:
             # mem0 2.x search/add both return a dict with a "results" list.
             results: list[dict[str, Any]] = result.get("results", [])
             return results
-        except Exception:
-            logger.exception(
-                f"Error searching memory user_hash={_hash_user_id(user_id)} provider={self.provider}"
-            )
-            raise
+        except Exception as error:
+            outage = dependency_outage(error, self.provider)
+            if outage is None:
+                logger.exception(
+                    f"Error searching memory user_hash={_hash_user_id(user_id)} provider={self.provider}"
+                )
+                raise
+
+        raise outage
 
     def add(
         self,
@@ -224,20 +291,30 @@ class AscendMemoryClient:
             # mem0 2.x search/add both return a dict with a "results" list.
             results: list[dict[str, Any]] = result.get("results", [])
             return results
-        except Exception:
-            logger.exception(
-                f"Error adding memory user_hash={_hash_user_id(user_id)} provider={self.provider}"
-            )
-            raise
+        except Exception as error:
+            outage = dependency_outage(error, self.provider)
+            if outage is None:
+                logger.exception(
+                    f"Error adding memory user_hash={_hash_user_id(user_id)} provider={self.provider}"
+                )
+                raise
+
+        raise outage
 
     def delete(self, memory_id: str) -> None:
         """Delete a single memory by ID."""
 
         try:
             self.memory.delete(memory_id=memory_id)
-        except Exception:
-            logger.exception(f"Error deleting memory_id={memory_id} provider={self.provider}")
-            raise
+
+            return
+        except Exception as error:
+            outage = dependency_outage(error, self.provider)
+            if outage is None:
+                logger.exception(f"Error deleting memory_id={memory_id} provider={self.provider}")
+                raise
+
+        raise outage
 
     def wipe_user(self, user_id: str) -> None:
         """Delete every memory for a user.
@@ -252,8 +329,14 @@ class AscendMemoryClient:
         try:
             self.memory.delete_all(user_id=user_id)
             logger.info(f"Wiped memories for user_hash={_hash_user_id(user_id)} provider={self.provider}")
-        except Exception:
-            logger.exception(
-                f"Error wiping memory user_hash={_hash_user_id(user_id)} provider={self.provider}"
-            )
-            raise
+
+            return
+        except Exception as error:
+            outage = dependency_outage(error, self.provider)
+            if outage is None:
+                logger.exception(
+                    f"Error wiping memory user_hash={_hash_user_id(user_id)} provider={self.provider}"
+                )
+                raise
+
+        raise outage

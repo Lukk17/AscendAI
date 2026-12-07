@@ -90,33 +90,41 @@ Source: `src/api/rest/rest_endpoints.py:20-32`, `src/service/memory_client.py:10
 
 ---
 
-### Scenario 4: Memory wipe (workaround path)
+### Scenario 4: Memory wipe
 
-The standard mem0ai `delete_all` resets the entire collection. The workaround fetches all memories for the user, then
-deletes them one by one.
+A wipe without `provider` visits every distinct Qdrant collection that a provider with an API key reaches, and tries
+the next provider of the same collection when one fails. mem0ai 2.0.4 `delete_all` deletes only the points of the
+user, so each collection takes one call. A collection that no provider with an API key reaches is skipped with one
+INFO line. A collection that could not be wiped leaves the others wiped and fails the whole call: an unreachable
+Qdrant or embedding API answers `503` `dependency_unavailable` naming each such collection, any other failure
+answers `500` `internal`. A wipe with `provider` wipes that provider's collection only.
 
 ```mermaid
 sequenceDiagram
     participant Caller
     participant REST as rest_endpoints.wipe_memory
+    participant Wipe as wipe_user_all_collections
     participant Client as AscendMemoryClient
     participant Mem0 as mem0.Memory
     participant Qdrant as Qdrant
 
     Caller->>REST: POST /api/v1/memory/wipe?user_id=U
-    REST->>Client: client.wipe_user(user_id=U)
-    Client->>Mem0: memory.get_all(user_id=U)
-    Mem0->>Qdrant: filter user_id=U
-    Qdrant-->>Mem0: [{id, ...}, ...]
-    loop for each memory
-        Client->>Mem0: memory.delete(memory_id=id)
-        Mem0->>Qdrant: delete point
+    REST->>Wipe: wipe_user_all_collections(user_id=U)
+    loop for each collection a provider with an API key reaches
+        Wipe->>Client: client.wipe_user(user_id=U)
+        Client->>Mem0: memory.delete_all(user_id=U)
+        Mem0->>Qdrant: delete the points of U
     end
-    Client-->>REST: (void)
-    REST-->>Caller: 200 {status: success}
+    alt every collection wiped
+        REST-->>Caller: 200 {status: success}
+    else a collection could not be reached
+        REST-->>Caller: 503 dependency_unavailable, detail names the collections
+    else a collection failed otherwise
+        REST-->>Caller: 500 internal
+    end
 ```
 
-Source: `src/service/memory_client.py:148-166`.
+Source: `wipe_user_all_collections` in `src/service/memory_client.py`.
 
 ---
 

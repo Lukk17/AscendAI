@@ -240,7 +240,7 @@ class _SlowHandler(http.server.BaseHTTPRequestHandler):
         # handler returns without writing, so no aborted socket is left open.
         time.sleep(0.3)
 
-    def log_message(self, *_args: object) -> None:
+    def log_message(self, *_args: object, **_kwargs: object) -> None:
         return None
 
 

@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -7,6 +8,14 @@ from src.observability.metrics import (
     MEMORY_DELETE_DURATION_SECONDS,
     MEMORY_OPERATIONS_TOTAL,
     MEMORY_WIPE_DURATION_SECONDS,
+)
+from src.service.dependency_outage import DependencyUnavailableError, dependency_outage
+from src.service.memory_client import WipeIncompleteError
+from tests.outage_errors import (
+    capture_every_logger,
+    embedding_api_connection_error,
+    records_at_or_above,
+    records_with_traceback,
 )
 
 
@@ -445,3 +454,63 @@ async def test_wipe_memory_rate_limited_records_wipe_rate_limited(
     # then
     assert response.status_code == 500
     assert MEMORY_OPERATIONS_TOTAL.labels(operation="wipe", outcome="rate_limited")._value.get() == before + 1
+
+
+@pytest.mark.asyncio
+async def test_unreachable_dependency_maps_to_503_with_one_warning_and_no_traceback(
+    client: AsyncClient, override_dependencies: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    mock_service = override_dependencies
+    error = embedding_api_connection_error()
+    outage = dependency_outage(error, "lmstudio")
+    assert outage is not None
+    mock_service.search.side_effect = outage
+    capture_every_logger(caplog)
+
+    # when
+    response = await client.get("/api/v1/memory/search", params={"user_id": "u1", "query": "test"})
+
+    # then
+    assert response.status_code == 503
+    body = response.json()
+    assert body["type"].endswith("/dependency-unavailable")
+    assert body["code"] == "dependency_unavailable"
+    assert body["detail"] == str(outage)
+    warnings = records_at_or_above(caplog, logging.WARNING)
+    assert [record.levelno for record in warnings] == [logging.WARNING]
+    assert "embedding API of provider lmstudio is unavailable" in warnings[0].getMessage()
+    assert "Connection refused" in warnings[0].getMessage()
+    assert records_with_traceback(caplog) == []
+
+
+@pytest.mark.asyncio
+async def test_wipe_of_every_collection_answers_503_naming_the_collection_it_could_not_reach(
+    client: AsyncClient, override_dependencies: MagicMock
+) -> None:
+    # given
+    outage = DependencyUnavailableError("Qdrant", "collection ascend_memory_1536 not wiped (ConnectError)")
+    with patch("src.api.rest.rest_endpoints.wipe_user_all_collections", side_effect=outage):
+        # when
+        response = await client.post("/api/v1/memory/wipe", params={"user_id": "u1"})
+
+    # then
+    assert response.status_code == 503
+    body = response.json()
+    assert body["code"] == "dependency_unavailable"
+    assert "ascend_memory_1536 not wiped" in body["detail"]
+
+
+@pytest.mark.asyncio
+async def test_wipe_of_every_collection_answers_500_when_a_collection_failed_unexpectedly(
+    client: AsyncClient, override_dependencies: MagicMock
+) -> None:
+    # given
+    failure = WipeIncompleteError(["ascend_memory_768"])
+    with patch("src.api.rest.rest_endpoints.wipe_user_all_collections", side_effect=failure):
+        # when
+        response = await client.post("/api/v1/memory/wipe", params={"user_id": "u1"})
+
+    # then
+    assert response.status_code == 500
+    assert response.json()["code"] == "internal"
