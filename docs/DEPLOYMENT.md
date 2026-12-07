@@ -151,8 +151,11 @@ stack on its own host, a homelab box or a VPS, without the rest of AscendAI. It 
 published image tags, an `.env.example`, a copy of the SearXNG settings overlay, and a README covering prerequisites,
 verification, resource sizing, and what is deliberately absent.
 
-Three things differ from the development stack in a way worth knowing before deploying:
+Four things differ from the development stack in a way worth knowing before deploying:
 
+- It runs ascend-web-hunter as one container named `ascend-web-hunter` that publishes port 7021 itself, with no edge
+  proxy and no copies. The edge proxy `ascend-web-hunter-edge` is for the development stack and the Kubernetes
+  deployment only (owner order of 2026-12-07).
 - It ships its own Redis container (`redis`), which runs unconditionally and publishes no port, and `REDIS_URL`
   defaults to it. An external Redis replaces it by overriding `REDIS_URL` and scaling the `redis` service to zero.
 - Telemetry is absent. The OpenTelemetry collector, Tempo, and Grafana live in the platform stack. With

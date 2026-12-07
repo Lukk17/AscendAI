@@ -680,11 +680,11 @@ Human intervention required (HTTP 428 problem body on REST, structured result on
   "title": "Precondition Required",
   "status": 428,
   "code": "human_intervention_required",
-  "detail": "Manual Captcha resolution required. Please visit: https://abc123.ngrok.app/vnc.html?autoconnect=true&v=0.0.16",
+  "detail": "Manual Captcha resolution required. Please visit: https://abc123.ngrok.app/vnc.html?autoconnect=true&v=0.0.17",
   "instance": "/api/v2/web/read",
   "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
   "intervention_type": "captcha",
-  "vnc_url": "https://abc123.ngrok.app/vnc.html?autoconnect=true&v=0.0.16"
+  "vnc_url": "https://abc123.ngrok.app/vnc.html?autoconnect=true&v=0.0.17"
 }
 ```
 

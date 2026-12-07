@@ -6,7 +6,7 @@
   against a live container on port 7021. Every assertion is observable only: HTTP status, headers, problem body fields,
   the MCP tool result and the Prometheus counter `/metrics` serves.
 - `/health` answers 200 with `status` `ok`, `service` `ascend-web-hunter` and a non-empty `version`, and `/ready`
-  answers 200 with `status` `ready`, the same `service`, a `version` equal to the one `/health` answered (`0.0.16`,
+  answers 200 with `status` `ready`, the same `service`, a `version` equal to the one `/health` answered (`0.0.17`,
   the `version` in `pyproject.toml`, at the time of writing), and every `checks` entry with `status` `ok` or
   `skipped`.
 - An unknown path answers a 404 problem body with `Content-Type: application/problem+json`, `code` `not_found`, `type`

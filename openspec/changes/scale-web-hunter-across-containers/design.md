@@ -279,6 +279,9 @@ already holds. Its image tag is not
 changed by this change: it moves to `lukk17/ascend-ai-ascend-web-hunter:v0.0.16` in the shared release (D12). The
 bundle's Redis is already bundled and always on, which every shared mechanism needs.
 
+Superseded on 2026-12-07 by owner order, see "Owner order of 2026-12-07" at the end: the bundle runs one container and
+no edge proxy.
+
 ### D12: Version
 
 Owner decision 83 of 2026-11-11, which replaces "one named version per change, in build order" of 2026-10-08 for the
@@ -534,3 +537,19 @@ dropped except `NET_BIND_SERVICE` and `no-new-privileges` set. A non-root user n
 capability of the Caddy binary removed, which the standalone bundle would have to publish with every release. Accepted
 risk: code run through a future Caddy bug runs as root inside the container, still without any special rights. Risks
 carries it, and ADR-021 D9 records it.
+
+## Owner order of 2026-12-07
+
+The standalone bundle `apps/ascend-web-hunter/deploy-standalone/` runs no edge proxy. "Standalone" means one plain
+service container. The edge proxy `ascend-web-hunter-edge` stays only in the development stack
+`compose.ascend-web-hunter.yaml` and in the Kubernetes deployment of `plan-scaled-deployment`. This replaces D11 and every
+statement of this design that the bundle runs the edge proxy, `WEB_HUNTER_REPLICAS` copies, `NOVNC_PUBLIC_URL` or a
+Caddyfile copy. The model is the owner's home server copy, which ran this way and was checked on 2026-12-07.
+
+In the bundle the `ascend-web-hunter` service has the fixed container name and host name `ascend-web-hunter`, publishes
+`${WEB_HUNTER_HOST_PORT:-7021}:${WEB_HUNTER_API_PORT:-7021}` itself, has no `deploy.replicas` and no `NOVNC_PUBLIC_URL`,
+and `FORWARDED_ALLOW_IPS` defaults to `127.0.0.1,::1`, because the service is published directly and must not trust a
+caller's own `X-Forwarded-For`. Ngrok runs `http ascend-web-hunter:7900` on the network `web-hunter-ngrok`, which only
+the service shares with it. `deploy-standalone/edge/Caddyfile` is deleted and leaves the sync rule of
+`apps/ascend-web-hunter/AGENTS.md`. The bundle keeps its own Redis and Floci. The change ships in ascend-web-hunter
+`0.0.17`, and the bundle keeps the image pin `v0.0.16`, which already runs this way.

@@ -10,14 +10,13 @@ The AscendAI repository runs this stack as part of a larger platform. That devel
 
 This directory is the deployment counterpart. It pulls published images instead of building, drops everything that depends on services which are not here, and is written for Docker Engine on Linux. The two are kept deliberately different, and every difference is listed under [Differences from the development stack](#differences-from-the-development-stack) below.
 
-Six containers run by default, and one more per extra copy when `WEB_HUNTER_REPLICAS` is above 1:
+Five containers run. The service runs as one container with a fixed name and no edge proxy in front of it. The edge proxy `ascend-web-hunter-edge`, which spreads requests over several copies of the service, belongs to the development stack and the Kubernetes deployment only (owner order of 2026-12-07).
 
 | Container | Purpose | Reachable from |
 |---|---|---|
-| ascend-web-hunter-edge | Edge proxy and the only entry point. Spreads every request over the ascend-web-hunter copies and routes `/novnc/<host name>/` to the NoVNC desktop of that copy. | Host, on port 7021 |
-| ascend-web-hunter | The service itself. REST API and MCP server. One container per `WEB_HUNTER_REPLICAS` (default 1), each with its short container ID as host name and no fixed container name. | Inside the stack only |
+| ascend-web-hunter | The service itself. REST API and MCP server. One container with the fixed name and host name `ascend-web-hunter`. | Host, on port 7021 |
 | searxng | Meta-search engine the service queries. | Inside the stack only |
-| ngrok-ascend-web-hunter | Public tunnel to the NoVNC desktop for CAPTCHA solving. | Outbound only. Its agent API on port 4040 only from the network `web-hunter-edge` |
+| ngrok-ascend-web-hunter | Public tunnel to the NoVNC desktop of the service, port 7900 inside the stack, for CAPTCHA solving. | Outbound only. Its agent API on port 4040 only from the network `web-hunter-ngrok`, which only the service shares with it |
 | redis | Session/cookie cache, so a solved Cloudflare challenge stays solved across requests. | Inside the stack only |
 | floci | S3-compatible object store for crawl results, downloads and kept files. | Host, on `FLOCI_HOST_PORT` (default 4566) |
 
@@ -29,9 +28,9 @@ Six containers run by default, and one more per extra copy when `WEB_HUNTER_REPL
 |---|---|
 | Docker Engine | 20.10 or newer, with the Compose plugin 2.6.0 or newer, the first that reads a secret from an environment variable |
 | Redis | Bundled and starts automatically with the stack. Point at your own instead; see below. |
-| Free RAM | Roughly 3.9 GiB free, on top of whatever the host already uses. See [Resource footprint](#resource-footprint) |
+| Free RAM | Roughly 3.7 GiB free, on top of whatever the host already uses. See [Resource footprint](#resource-footprint) |
 | CPU | 2 cores is enough. CPU contention costs scraping speed, not stability. |
-| Free ports | 7021 for the edge proxy `ascend-web-hunter-edge`, which publishes the service, and `FLOCI_HOST_PORT` (default 4566) for the bundled object store, both on the host. Nothing else is published. Neither has a login, so keep both ports reachable only from trusted devices. |
+| Free ports | 7021 for the service `ascend-web-hunter` and `FLOCI_HOST_PORT` (default 4566) for the bundled object store, both on the host. Nothing else is published. Neither has a login, so keep both ports reachable only from trusted devices. |
 | Ngrok account | Free tier, for the CAPTCHA-intervention tunnel |
 
 Redis holds authentication cookies and Cloudflare clearance tokens between requests, so that a challenge solved once keeps working afterwards. Without it the service still runs, but every request starts from a cold session and `/ready` answers `not-ready` with the `redis` check reading `error`.
@@ -50,7 +49,7 @@ The service needs Redis. Left empty in `.env`, `REDIS_URL` takes the compose def
 
 ### Quick start
 
-Copy this whole directory to the host. It needs all nine files, including `searxng/settings.yml`, which SearXNG will not start without, `edge/Caddyfile`, which the edge proxy will not start without, `seccomp/chromium-sandbox.json`, which compose cannot create the ascend-web-hunter container without, the empty file `vnc/no-password`, which compose mounts as the VNC password while VNC_PASSWORD is empty, and the two files of `secret-defaults/`, which compose mounts as REDIS_URL, the object store keys and EXTRACTION_LLM_API_KEY while those are empty.
+Copy this whole directory to the host. It needs all eight files, including `searxng/settings.yml`, which SearXNG will not start without, `seccomp/chromium-sandbox.json`, which compose cannot create the ascend-web-hunter container without, the empty file `vnc/no-password`, which compose mounts as the VNC password while VNC_PASSWORD is empty, and the two files of `secret-defaults/`, which compose mounts as REDIS_URL, the object store keys and EXTRACTION_LLM_API_KEY while those are empty.
 
 Updating an existing deployment that still has the old `docker-compose.yaml` from before this bundle was renamed to `compose.yaml`? Delete that old file after copying the new one. Compose prefers `compose.yaml` and silently ignores `docker-compose.yaml` when both are present, so a leftover copy is not read, and edits made to it do nothing.
 
@@ -88,9 +87,9 @@ SEARXNG_SECRET and NGROK_AUTHTOKEN are required. Compose refuses to start and na
 
 ### Verifying it works
 
-Containers come up in order. SearXNG, Redis and Floci must report healthy before ascend-web-hunter is allowed to start, and ascend-web-hunter must report healthy before the edge proxy `ascend-web-hunter-edge` starts. That takes about 30 seconds from cold. Redis and Floci report healthy well before that.
+Containers come up in order. SearXNG, Redis and Floci must report healthy before ascend-web-hunter is allowed to start, and ngrok starts after ascend-web-hunter. That takes about 30 seconds from cold. Redis and Floci report healthy well before that.
 
-Watch the status until every container is up and all but ngrok show healthy (ngrok has no healthcheck): `searxng`, `redis`, `floci`, `ascend-web-hunter-edge` and as many `ascend-web-hunter` copies as `WEB_HUNTER_REPLICAS` sets.
+Watch the status until every container is up and all but ngrok show healthy (ngrok has no healthcheck): `searxng`, `redis`, `floci` and `ascend-web-hunter`.
 
 ```bash
 docker compose ps
@@ -124,14 +123,9 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | VNC_PASSWORD | No | Password for the NoVNC desktop. Compose hands it to the container as the secret `vnc_password_from_env` with the source `environment: VNC_PASSWORD`, which needs Docker Compose 2.6.0 or newer, so it is not in the configured environment of the container and neither `docker inspect` nor a `docker compose exec` session shows it. Empty or unset, compose mounts the empty file `vnc/no-password` instead. At container start the password is written to a file on a memory-only file system (tmpfs) only the service user can open, then removed from the environment, so it is on no command line and in no other process. Empty or unset means x11vnc runs with `-nopw`, the desktop accepts any client, and the container logs a warning at boot. |
 | NGROK_AUTHTOKEN | Yes | Authenticates the ngrok tunnel. |
 | REDIS_URL | No | Where ascend-web-hunter's cookie/session cache lives. Defaults to the bundled Redis (`redis://redis:6379/0`). Override it to point at an external Redis instead. A value that does not start with the lowercase `redis://` or `rediss://`, that holds `redis+unix`, that has no host or port 0, whose path is not a database number, that redis-py cannot read or build a connection pool from, that holds an `@` after the host or a `%` in the host name, whose user name or password is no UTF-8, or that holds a query key outside the written list in [Prerequisites](#prerequisites) or a value its rule refuses, stops the service at startup. Percent-encode a `/` or another reserved character in the password. Certificate files are read at the first TLS connection, not at startup. Compose hands it to the container as a secret file, never as a variable, so no process of the container holds it in its environment, and mounts `secret-defaults/redis-url` while it is empty. |
-| WEB_HUNTER_API_PORT | No | Service port of every ascend-web-hunter copy and of the API listener of the edge proxy. Code default `7021` applies when unset. |
-| WEB_HUNTER_HOST_PORT | No | Host port of the edge proxy `ascend-web-hunter-edge`, the only published port of the service. Default `7021` applies when unset. |
-| WEB_HUNTER_REPLICAS | No | Number of ascend-web-hunter copies behind the edge proxy. Each copy adds its own 2560M memory limit, see [Resource footprint](#resource-footprint), and several copies need `NOVNC_PUBLIC_URL`. Default `1` applies when unset. |
-| FORWARDED_ALLOW_IPS | No | Addresses whose `X-Forwarded-For` header each copy trusts, so the rate limit counts the caller in front of the edge proxy and not the proxy. Compose default `*` applies when unset. No copy publishes a port, but a process on this host or another container of the stack that reaches a copy directly can send its own `X-Forwarded-For` and choose the address its rate limit counts under, a risk the owner accepted (ADR-021 D3). |
-| WEB_HUNTER_EDGE_DNS_REFRESH_SECONDS | No | Seconds between two lookups of the copies by the edge proxy, so a new copy gets requests within that time. Default `5` applies when unset. |
-| WEB_HUNTER_EDGE_TRY_DURATION_SECONDS | No | Seconds the edge proxy tries other copies for one request when a copy cannot be reached. Default `5` applies when unset. |
-| WEB_HUNTER_EDGE_STREAM_TIMEOUT_SECONDS | No | Seconds after which the edge proxy closes a NoVNC WebSocket, on its `/novnc/<host name>/` routes and on its NoVNC listener. The time counts from when the WebSocket opened. Keep it above `NOVNC_TIMEOUT_SECONDS` (600) plus `NOVNC_FLOW_LEASE_GRACE_SECONDS` (30) whenever either of them changes, so a window opened when a flow starts outlives the flow. A tab opened earlier may be closed during a later flow and needs a reload. The API on port 7021 has no such limit. Default `900` applies when unset. |
-| WEB_HUNTER_EDGE_READ_HEADER_TIMEOUT_SECONDS | No | Seconds the edge proxy waits for the request headers of one request before it closes the connection, so a slow client cannot hold a connection open by sending headers slowly. Default `10` applies when unset. |
+| WEB_HUNTER_API_PORT | No | Service port of ascend-web-hunter inside the container. Code default `7021` applies when unset. |
+| WEB_HUNTER_HOST_PORT | No | Host port ascend-web-hunter publishes. Default `7021` applies when unset. |
+| FORWARDED_ALLOW_IPS | No | Addresses whose `X-Forwarded-For` header the service trusts. Compose default `127.0.0.1,::1` applies when unset, so a caller on port 7021 cannot choose the address its rate limit counts under with its own `X-Forwarded-For`. Behind a reverse proxy of your own, every request counts against the one rate limit of the proxy's address. Never set `*` here, the service is published directly. |
 | NGROK_DOMAIN | No | Optional fixed ngrok domain your ngrok account holds, host name only, no `https://`. Set, the tunnel starts on `https://<NGROK_DOMAIN>` and keeps that address across restarts. Empty keeps a random address that changes on every restart. |
 | API_HOST | No | Bind address. Code default `0.0.0.0` applies when unset. |
 | LOG_LEVEL | No | Logging level. Code default `INFO` applies when unset. |
@@ -142,7 +136,6 @@ Three secrets live in `.env` and nothing else should, plus one optional connecti
 | SECURITY_HSTS_MAX_AGE_SECONDS | No | Max age of the strict-transport-security header. Code default `63072000` applies when unset. |
 | WEB_HUNTER_FETCH_MAX_REDIRECT_HOPS | No | Redirect hops the URI fetch guard follows. Code default `10` applies when unset. |
 | WEB_HUNTER_MCP_ALLOWED_HOST_HEADERS | No | Host names the `/mcp` endpoint accepts in the `Host` header, filling `MCP_ALLOWED_HOST_HEADERS` of the container. Default `ascend-web-hunter,localhost,127.0.0.1` applies when unset. Set it when callers reach the service under another host name. |
-| NOVNC_PUBLIC_URL | No | One base address shared by every ascend-web-hunter copy, with no user part, path, query or fragment: the edge proxy, `http://<this host>:7021`, or `https://<NGROK_DOMAIN>` from the internet. Several copies need it. Empty works with one copy only, through the ngrok tunnel's random address. |
 | NOVNC_MAX_CONCURRENT_FLOWS | No | Maximum concurrent intervention windows per container. Code default `4` applies when unset. |
 | NOVNC_DISPLAY_SIZE | No | Size of the screen the human sees in NoVNC as `<width>x<height>`, read by Xvfb and the service. Code default `1920x1080` applies when unset. |
 | NOVNC_DISPLAY | No | X screen the NoVNC windows draw on and the remote viewer shows, a colon and a number, different from `AUTOMATIC_BROWSER_DISPLAY`. Default `:99` applies when unset. |
@@ -288,12 +281,9 @@ The desktop you open shows only these intervention windows. The automatic browse
 
 The window's browser opens no address of the container itself: the image's Chromium policy blocks `file://`, `chrome://`, `view-source:` and `devtools://` addresses, DevTools, printing and the file dialog, and every browser starts without the service's secrets in its environment. A new tab shows the blocked page, so type the site address in it. The desktop has no menu and no key that starts a program: a click on the empty desktop does nothing, and a window moves by its title bar or with Alt and a drag.
 
-The ngrok tunnel points at the NoVNC listener of the edge proxy `ascend-web-hunter-edge`, port 7900 inside the stack, which carries only NoVNC and never the API. Port 7021 of the host serves the same NoVNC routes under `/novnc/<host name>/`, behind the same VNC password. Each copy has its own desktop, and the 428 answer names the address of the copy that holds the window:
+The ngrok tunnel points at the NoVNC server of the service, port 7900 inside the stack, which no port of the host publishes. The 428 answer carries the tunnel address, which the service reads from the ngrok agent API. `NOVNC_PUBLIC_URL` is not set here, because the addresses it builds, `/novnc/<host name>/`, exist only behind the edge proxy, which this bundle does not run.
 
-- One copy and `NOVNC_PUBLIC_URL` empty: the answer carries the tunnel address, and the tunnel reaches the one copy.
-- Several copies: set `NOVNC_PUBLIC_URL`. With `http://<this host>:7021` the address works from the trusted network. With `NGROK_DOMAIN` set to a domain your ngrok account holds and `NOVNC_PUBLIC_URL=https://<that domain>`, the tunnel keeps that fixed address across restarts and every copy is reachable from the internet. Without `NOVNC_PUBLIC_URL` the tunnel's root address reaches a copy chosen at random, often not the one that holds the window.
-
-Find the current tunnel address. While `NGROK_DOMAIN` is empty, ngrok generates a new one every time the container restarts. The ngrok agent API on port 4040 answers only on the network `web-hunter-edge`, so ask it from inside an ascend-web-hunter copy, which reads the same address itself:
+Find the current tunnel address. While `NGROK_DOMAIN` is empty, ngrok generates a new one every time the container restarts. The ngrok agent API on port 4040 answers only on the network `web-hunter-ngrok`, so ask it from inside the service, which reads the same address itself:
 
 ```bash
 docker compose exec ascend-web-hunter curl -s http://ngrok-ascend-web-hunter:4040/api/tunnels
@@ -301,7 +291,7 @@ docker compose exec ascend-web-hunter curl -s http://ngrok-ascend-web-hunter:404
 
 Opening that address prompts for the VNC password from `.env` when VNC_PASSWORD is set. When it is empty, the desktop opens with no password and the container logs a warning at boot.
 
-Two things to understand about this. The tunnel is a public internet address for as long as the container runs, and port 7021 of the host serves the same desktops. Without a password, anyone who reaches that address can control the browser, including any login a human is part way through, so a deployment reachable beyond a trusted network should set one. With a password, the VNC protocol truncates it at 8 characters, so anything longer is silently cut and the extra characters do nothing. If you do not need interactive CAPTCHA solving, the safest configuration is to not run the tunnel at all.
+Two things to understand about this. The tunnel is a public internet address for as long as the container runs. Without a password, anyone who reaches that address can control the browser, including any login a human is part way through, so a deployment reachable beyond a trusted network should set one. With a password, the VNC protocol truncates it at 8 characters, so anything longer is silently cut and the extra characters do nothing. If you do not need interactive CAPTCHA solving, the safest configuration is to not run the tunnel at all.
 
 ```bash
 docker compose up -d --scale ngrok-ascend-web-hunter=0
@@ -317,7 +307,7 @@ This is not a degraded mode. The service reads `OTEL_EXPORTER_OTLP_ENDPOINT` onc
 
 To get traces back you would need a collector accepting OTLP over gRPC on port 4317, plus somewhere to store and view what it collects. The working configuration for all of that is in the repository root: the `otel-collector`, `tempo` and `grafana` services in `compose.yaml`, with their config files under `infra/observability/`. Add them here, then set `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_SERVICE_NAME` on the ascend-web-hunter service. The service version on every span comes from the installed package, so no `OTEL_RESOURCE_ATTRIBUTES` is needed for it.
 
-Metrics are a separate matter. The service exposes Prometheus metrics on its own HTTP port regardless of whether OpenTelemetry is configured. Port 7021 of the host goes through the edge proxy, so a Prometheus outside the stack reads one copy per scrape. With several copies, scrape each copy on its own from inside the stack network, with DNS service discovery on the name `ascend-web-hunter` and port 7021, as the development stack does.
+Metrics are a separate matter. The service exposes Prometheus metrics on its own HTTP port regardless of whether OpenTelemetry is configured. Port 7021 of the host reaches the one service container, so a Prometheus outside the stack scrapes `http://<this host>:7021/metrics`.
 
 ---
 
@@ -329,22 +319,19 @@ The shipped numbers are sized for an 8 GiB host that is already running other th
 
 | Container | CPU limit | Memory limit | CPU reserved | Memory reserved |
 |---|---|---|---|---|
-| ascend-web-hunter (each copy) | 1.5 | 2560M | 0.25 | 512M |
-| ascend-web-hunter-edge | 0.25 | 160M | 0.05 | 32M |
+| ascend-web-hunter | 1.5 | 2560M | 0.25 | 512M |
 | searxng | 0.5 | 384M | 0.1 | 128M |
 | ngrok-ascend-web-hunter | 0.25 | 96M | 0.05 | 32M |
 | redis | 0.25 | 256M | 0.05 | 64M |
 | floci | 1.0 | 512M | 0.25 | 256M |
 
-The floci ceiling comes from a measurement of 2026-11-16 on Floci 2.4.0 with this file's hardening. The idle container used 35 MB. Two parallel uploads of 100 MiB, the `DOWNLOAD_MAX_BYTES` default, peaked at 482 MiB (cgroup `memory.peak`). A 256M limit was killed for out of memory twice, and the 512M limit with 1 CPU survived six parallel uploads of 100 MiB. Parallel uploads are the number of copies times `DOWNLOAD_MAX_CONCURRENT` (default 2), so more than 3 copies at the default exceed what was measured.
+The floci ceiling comes from a measurement of 2026-11-16 on Floci 2.4.0 with this file's hardening. The idle container used 35 MB. Two parallel uploads of 100 MiB, the `DOWNLOAD_MAX_BYTES` default, peaked at 482 MiB (cgroup `memory.peak`). A 256M limit was killed for out of memory twice, and the 512M limit with 1 CPU survived six parallel uploads of 100 MiB. Parallel uploads are at most `DOWNLOAD_MAX_CONCURRENT` (default 2) with the one service container here.
 
-The edge proxy ceiling comes from a measurement of 2026-11-21 in the development stack: after the one copy and two copy checks its cgroup `memory.peak` read 77.0 MiB against the 128M it then had, and the ceiling is 160M.
+Memory ceilings total 3808M, 3.7 GiB, with the bundled Redis running as it does by default. Scale Redis to zero to use an external instance instead and the ceiling drops to 3552M, 3.5 GiB. Reservations, which is what the stack actually holds at rest, total 992M, just under 1 GiB, and 0.7 CPU with the bundled Redis running, or 928M, 0.9 GiB, and 0.65 CPU with it scaled to zero.
 
-Memory ceilings total 3968M, 3.9 GiB, with one copy, with the bundled Redis running as it does by default. Scale Redis to zero to use an external instance instead and the ceiling drops to 3712M, 3.6 GiB. Reservations, which is what the stack actually holds at rest, total 1024M, 1.0 GiB, and 0.75 CPU with the bundled Redis running, or 960M, 0.9 GiB, and 0.7 CPU with it scaled to zero.
+Redis's own 256M ceiling is sized against its measured 46 MiB peak elsewhere on the platform (`docs/architecture/memory-budget.md`), with headroom for session growth.
 
-Each extra copy of `WEB_HUNTER_REPLICAS` adds the ascend-web-hunter ceiling again, 2560M and 1.5 CPU, and 512M and 0.25 CPU of reservations. Two copies bring the memory ceilings to 6528M, 6.4 GiB (3968M plus 2560M), and the reservations to 1536M, 1.5 GiB, and 1.0 CPU, which no longer fits the 8 GiB example host below. Run several copies only on a host with that much memory free, or lower the ceiling of each copy together with its `shm_size`. Redis's own 256M ceiling is sized against its measured 46 MiB peak elsewhere on the platform (`docs/architecture/memory-budget.md`), with headroom for session growth.
-
-Do the arithmetic before deploying. Take the host's total RAM, subtract what it already uses, and the remainder must exceed 3.9 GiB, the stack's default footprint with one copy, with something left over for page cache. Scaling the bundled Redis to zero to use an external instance instead brings that down to 3.6 GiB. On an 8 GiB host already using 2.3 GiB, that leaves 5.7 GiB free, the stack can claim at most 3.9 GiB of it, and about 1.8 GiB stays spare. On a 4 GiB host these numbers do not fit and the stack will start killing containers under load.
+Do the arithmetic before deploying. Take the host's total RAM, subtract what it already uses, and the remainder must exceed 3.7 GiB, the stack's default footprint, with something left over for page cache. Scaling the bundled Redis to zero to use an external instance instead brings that down to 3.5 GiB. On an 8 GiB host already using 2.3 GiB, that leaves 5.7 GiB free, the stack can claim at most 3.7 GiB of it, and about 2.0 GiB stays spare. On a 4 GiB host these numbers do not fit and the stack will start killing containers under load.
 
 Two things interact and are easy to miss.
 
@@ -358,19 +345,15 @@ To scale up on a bigger host, raise ascend-web-hunter first, since that is where
 
 ### Logs
 
-Container logs are capped at 10 MB per file with 3 files kept, so 30 MB per container and 180 MB for the six containers that run by default, permanently. Each extra ascend-web-hunter copy of `WEB_HUNTER_REPLICAS` adds 30 MB, so two copies take 210 MB. Docker rotates at the size limit and deletes the oldest file, with no maintenance needed.
+Container logs are capped at 10 MB per file with 3 files kept, so 30 MB per container and 150 MB for the five containers of the stack, permanently. Docker rotates at the size limit and deletes the oldest file, with no maintenance needed.
 
-Read them the usual way. The service name covers every copy, and each line starts with the container name of its copy.
+Read them the usual way.
 
 ```bash
 docker compose logs -f ascend-web-hunter
 ```
 
-The edge proxy writes its own start and error lines, and one access line per request on its NoVNC listener, the ngrok target, with the address ngrok saw in `X-Forwarded-For`. Requests on port 7021 get no access line.
-
-```bash
-docker compose logs -f ascend-web-hunter-edge
-```
+The service writes one access line per request with the client address. A request on port 7021 shows the address of the caller, and a request through a reverse proxy of your own shows the address of the proxy, because the service trusts no `X-Forwarded-For` header, see `FORWARDED_ALLOW_IPS` under [Configuration](#configuration).
 
 There is no log aggregation in this stack. The Loki and Grafana setup used in development is part of the platform's observability stack, covered under [What does not work here, and why](#what-does-not-work-here-and-why).
 
@@ -395,6 +378,18 @@ docker compose up -d ascend-web-hunter
 Published tags are listed at [hub.docker.com/r/lukk17/ascend-ai-ascend-web-hunter/tags](https://hub.docker.com/r/lukk17/ascend-ai-ascend-web-hunter/tags). The same images are published to `ghcr.io/lukk17/ascend-ai-ascend-web-hunter` if you prefer GitHub's registry. Both are public and neither needs a login to pull.
 
 Upstream images, SearXNG, the bundled Redis and the bundled Floci, are pinned too. SearXNG ships a new build most days and its search engines break as the sites they scrape change, so it is worth bumping every few months even when nothing appears wrong.
+
+A deployment that ran an earlier copy of this bundle with the edge proxy `ascend-web-hunter-edge` moves to this one by copying the new files, deleting its old `edge` folder, and recreating the stack with the orphaned edge proxy removed. The service container then takes port 7021 itself. No volume is touched.
+
+```bash
+docker compose up -d --remove-orphans
+```
+
+Remove the network the edge proxy used, if `docker network ls` still lists it.
+
+```bash
+docker network rm ascend-scrapper_web-hunter-edge
+```
 
 The stored objects live in the named volume `flocidata`. `docker compose down` keeps it, so crawl results, downloads and kept files survive. `docker compose down -v` deletes it and with it every stored object.
 
@@ -428,7 +423,7 @@ The three alert lines do not cover one case: clamd does not alert when it cuts a
 
 ### Security notes
 
-The service has no authentication. Anything that can reach port 7021 can make it fetch arbitrary URLs, and port 7021 also serves the NoVNC desktop of every copy under `/novnc/<host name>/`, behind the VNC password when one is set. That is fine on a trusted network and not fine on an untrusted one. If the host is exposed beyond your own network, put it behind a reverse proxy with authentication rather than publishing the port directly.
+The service has no authentication. Anything that can reach port 7021 can make it fetch arbitrary URLs. That is fine on a trusted network and not fine on an untrusted one. If the host is exposed beyond your own network, put it behind a reverse proxy with authentication rather than publishing the port directly.
 
 SearXNG publishes no ports at all here. It is reachable only from inside the stack.
 
@@ -436,9 +431,9 @@ Floci 2.4.0 checks no credential and no signature. Whoever reaches `FLOCI_HOST_P
 
 The floci container drops every Linux capability except the four its entrypoint needs to hand the volume to its own user and switch to it (`CHOWN`, `SETGID`, `SETUID`, `SYS_CHROOT`), and runs with `no-new-privileges`. Floci itself then runs as the unprivileged user with UID 1001.
 
-The ascend-web-hunter-edge container drops every Linux capability except `NET_BIND_SERVICE`, which the official Caddy binary carries as a file capability and needs to start at all, runs with `no-new-privileges`, a read-only root file system and at most 64 processes, and writes only to two in-memory folders. It reads request headers for at most `WEB_HUNTER_EDGE_READ_HEADER_TIMEOUT_SECONDS` (default 10) and takes at most 16 KiB of them, Caddy's own limit, and it closes a NoVNC WebSocket after `WEB_HUNTER_EDGE_STREAM_TIMEOUT_SECONDS`. Its NoVNC listener, the ngrok target, carries no route to the API or the metrics and logs every request. It sits on its own network, `web-hunter-edge`, which only the ascend-web-hunter copies (beside their other network) and ngrok join, so its `/novnc/<host name>/` route reaches port 7900 of a copy and nothing else. Its name lookups never leave Docker: a name that is no container on that network gets no answer and the route answers 502, so a name the host's DNS or the local network knows cannot be reached through it. A request that already passed the edge proxy once answers 404, so the route cannot loop through the proxy itself.
+The service publishes port 7021 itself and trusts the `X-Forwarded-For` header only from its own loopback address (`FORWARDED_ALLOW_IPS` is `127.0.0.1,::1`), so no caller chooses the address its rate limit counts under.
 
-The ngrok container is on the network `web-hunter-edge` only. Its agent API on port 4040 can open a public tunnel to any address, so only the copies, which read the tunnel address from it, and the edge proxy reach it. Redis, SearXNG and Floci do not. ngrok still reaches the internet through that network.
+The ngrok container is on the network `web-hunter-ngrok` only, which it shares with the service and nothing else. Its agent API on port 4040 can open a public tunnel to any address, so only the service, which reads the tunnel address from it, reaches it. Redis, SearXNG and Floci do not. ngrok still reaches the internet through that network.
 
 The NoVNC desktop has no password unless VNC_PASSWORD is set, and the ngrok tunnel puts it on the internet. See [NoVNC and CAPTCHA solving](#novnc-and-captcha-solving).
 
@@ -455,8 +450,11 @@ The equivalent file in the repository root is `compose.ascend-web-hunter.yaml`. 
 | Topic | Development stack | This file |
 |---|---|---|
 | ascend-web-hunter image | Built from source with `build:` | Pulled, pinned to a published version tag |
-| Published address of port 7021 | `127.0.0.1` only, on the edge proxy `ascend-web-hunter-edge` | Every interface, on the edge proxy `ascend-web-hunter-edge` |
-| Caddyfile of the edge proxy | Mounted from `./infra/web-hunter-edge/Caddyfile` | Mounted from `./edge/Caddyfile`, a byte-identical copy |
+| Edge proxy `ascend-web-hunter-edge` | Runs Caddy in front of `WEB_HUNTER_REPLICAS` copies of the service, publishes port 7021, and is the ngrok target, with its Caddyfile mounted from `./infra/web-hunter-edge/Caddyfile` | Absent. The edge proxy is for the development stack and the Kubernetes deployment only (owner order of 2026-12-07). One service container publishes port 7021 and is the ngrok target on its port 7900 |
+| ascend-web-hunter container | `WEB_HUNTER_REPLICAS` copies (default 1) of one service, with no fixed container name and the short container ID as host name | One container with the fixed name and host name `ascend-web-hunter`. `WEB_HUNTER_REPLICAS`, `NOVNC_PUBLIC_URL` and the `WEB_HUNTER_EDGE_` settings are absent |
+| Published address of port 7021 | `127.0.0.1` only, on the edge proxy `ascend-web-hunter-edge` | Every interface, on the service `ascend-web-hunter` |
+| FORWARDED_ALLOW_IPS default | `*`, trusted behind the edge proxy | `127.0.0.1,::1`, because the service is published directly |
+| ngrok network | `web-hunter-edge`, shared with the edge proxy and the copies | `web-hunter-ngrok`, shared with the service only |
 | Seccomp profile of ascend-web-hunter | `./infra/web-hunter-seccomp/chromium-sandbox.json` | `./seccomp/chromium-sandbox.json`, a byte-identical copy |
 | Empty password file of the `vnc_password` secret | `./infra/web-hunter-vnc/no-password` | `./vnc/no-password`, a byte-identical copy |
 | Empty default file of the key secrets | `./infra/web-hunter-secret-defaults/empty`, for EXTRACTION_LLM_API_KEY, PROXY_URL and CRAWL_PROXY_URL | `./secret-defaults/empty`, a byte-identical copy, for EXTRACTION_LLM_API_KEY, PROXY_URL, CRAWL_PROXY_URL and both object store keys |
@@ -493,12 +491,6 @@ The equivalent file in the repository root is `compose.ascend-web-hunter.yaml`. 
 
 ```bash
 diff searxng/settings.yml ../../../infra/searxng/settings.yml
-```
-
-`edge/Caddyfile` here is a copy of `infra/web-hunter-edge/Caddyfile` in the repository root, kept byte-identical the same way.
-
-```bash
-diff edge/Caddyfile ../../../infra/web-hunter-edge/Caddyfile
 ```
 
 `vnc/no-password` here is a copy of `infra/web-hunter-vnc/no-password` in the repository root, an empty file kept byte-identical the same way.

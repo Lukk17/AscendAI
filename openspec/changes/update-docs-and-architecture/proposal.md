@@ -44,7 +44,7 @@ Build group 2 (web-hunter):
 - `remove-flaresolverr-tier`: the FlareSolverr tier and its container removed
 - `add-web-session-import`: importing a browser login session into ascend-web-hunter
 - `add-file-download`: web file downloads, their 24-hour retention inside ascend-web-hunter and the `clamav` companion (web-hunter only since 2026-10-04, its agent part is `add-download-ingestion`)
-- `scale-web-hunter-across-containers`: ascend-web-hunter as several containers of one compose service behind the edge proxy `ascend-web-hunter-edge`, which publishes port 7021 and routes each NoVNC window to its container, in the development stack and in the standalone bundle
+- `scale-web-hunter-across-containers`: ascend-web-hunter as several containers of one compose service behind the edge proxy `ascend-web-hunter-edge`, which publishes port 7021 and routes each NoVNC window to its container, in the development stack, while the standalone bundle runs one container without the edge proxy (owner order of 2026-12-07)
 
 Build group 3 (base):
 

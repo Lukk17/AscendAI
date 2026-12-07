@@ -17,6 +17,11 @@ Nothing spreads requests over several containers, nothing routes a human to the 
 it (`open-several-novnc-windows-at-once` Decision 11 assumes a router that does not exist before build group 3), and no
 end to end check has ever run two containers together.
 
+Owner order of 2026-12-07: the standalone bundle runs no edge proxy and no copies. It runs one plain service container
+with the fixed name `ascend-web-hunter` that publishes port 7021 itself. The edge proxy stays only in the development
+stack and in the Kubernetes deployment. Every statement below that the bundle gets the edge proxy, `WEB_HUNTER_REPLICAS`,
+`NOVNC_PUBLIC_URL` or a Caddyfile copy is replaced by this order, see the design part "Owner order of 2026-12-07".
+
 ## What Changes
 
 - The `ascend-web-hunter` service of `compose.ascend-web-hunter.yaml` and of `deploy-standalone/compose.yaml` loses its
@@ -71,7 +76,8 @@ end to end check has ever run two containers together.
 ### New Capabilities
 
 - `web-search-multi-container-deployment`: ascend-web-hunter runs as several copies of one compose service behind one
-  edge proxy, in the development stack and in the standalone bundle, and every copy shares the service's state. No
+  edge proxy in the development stack, the standalone bundle runs one container without the edge proxy (owner order of
+  2026-12-07), and every copy shares the service's state. No
   existing capability describes how ascend-web-hunter is deployed, so the deployment requirements need their own.
 
 ### Modified Capabilities

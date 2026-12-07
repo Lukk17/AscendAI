@@ -125,7 +125,7 @@ sequenceDiagram
     NoVNC->>NoVNC: spawn _monitor_for_cookies task (background)
     NoVNC-->>WR: raises HumanInterventionRequiredException(vnc_url)
     WR-->>Handler: exception propagates
-    Handler-->>Agent: 428 problem body {code:"human_intervention_required", intervention_type:..., vnc_url:"https://abc.ngrok.io/vnc.html?autoconnect=true&v=0.0.16"}
+    Handler-->>Agent: 428 problem body {code:"human_intervention_required", intervention_type:..., vnc_url:"https://abc.ngrok.io/vnc.html?autoconnect=true&v=0.0.17"}
 ```
 
 ---

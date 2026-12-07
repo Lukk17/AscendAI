@@ -9,6 +9,20 @@ bump it before every release. The `version` in `pyproject.toml` is a cosmetic la
 release workflow does not read; if the two ever disagree, this file wins for release
 purposes.
 
+## [0.0.17] - <release date>
+
+### Changed
+- The standalone bundle `deploy-standalone/` runs no edge proxy, by owner order of 2026-12-07. The service runs as one
+  container with the fixed container name and host name `ascend-web-hunter`, publishes
+  `${WEB_HUNTER_HOST_PORT:-7021}:${WEB_HUNTER_API_PORT:-7021}` itself, and trusts `X-Forwarded-For` only from its own
+  loopback address (`FORWARDED_ALLOW_IPS` defaults to `127.0.0.1,::1`). Ngrok runs `http ascend-web-hunter:7900` on the
+  network `web-hunter-ngrok`, which only the service shares with it. The service `ascend-web-hunter-edge`,
+  `WEB_HUNTER_REPLICAS`, `NOVNC_PUBLIC_URL`, the four `WEB_HUNTER_EDGE_` settings and the copy
+  `deploy-standalone/edge/Caddyfile` are gone from the bundle, so the Caddyfile leaves the sync rule. The edge proxy
+  and several copies stay in the development stack and in the Kubernetes deployment. The bundle keeps the image pin
+  `v0.0.16`, which runs this way, and its memory ceilings drop from 3968M to 3808M. A deployment that ran the bundle
+  with the edge proxy moves over with `docker compose up -d --remove-orphans`, as its README describes.
+
 ## [0.0.16] - 2026-12-07
 
 This entry is shared by `add-file-download`, `scale-web-hunter-across-containers`,

@@ -144,22 +144,21 @@ LM Studio, when used as the local model provider on port 1234, is also outside c
 
 ### Per-service inventory: standalone bundle
 
-The [ascend-web-hunter standalone bundle](../../apps/ascend-web-hunter/deploy-standalone/README.md) targets a separate 8 GiB, 2-core host running only six containers: ascend-web-hunter, the edge proxy ascend-web-hunter-edge, searxng, redis, floci, and the ngrok tunnel. Its own resource footprint is already measured and documented there, and this document does not re-derive it, only carries the headline numbers forward for comparison.
+The [ascend-web-hunter standalone bundle](../../apps/ascend-web-hunter/deploy-standalone/README.md) targets a separate 8 GiB, 2-core host running only five containers: ascend-web-hunter, searxng, redis, floci, and the ngrok tunnel. It runs no edge proxy (owner order of 2026-12-07). Its own resource footprint is already measured and documented there, and this document does not re-derive it, only carries the headline numbers forward for comparison.
 
 | Container | Limit | Reservation |
 | :--- | :--- | :--- |
 | ascend-web-hunter | 2560 MiB | 512 MiB |
-| ascend-web-hunter-edge | 160 MiB | 32 MiB |
 | searxng | 384 MiB | 128 MiB |
 | redis | 256 MiB | 64 MiB |
 | ngrok-ascend-web-hunter | 96 MiB | 32 MiB |
 | floci | 512 MiB | 256 MiB |
 
-Limits total 3968 MiB, 3.9 GiB. Reservations total 1024 MiB, 1.0 GiB. The bundle's own README states the arithmetic an operator needs against the 8 GiB host directly: subtract what the host already uses from its total RAM, and the remainder must clear 3.9 GiB with headroom left for page cache. The floci limit was measured on 2026-11-16 on Floci 2.4.0: idle 35 MB, two parallel 100 MiB uploads peaked at 482 MiB (`memory.peak`), 256 MiB was killed for out of memory twice, and 512 MiB with 1 CPU survived six parallel 100 MiB uploads. The bundle still fits its 8 GiB host. See [Resource footprint in deploy-standalone/README.md](../../apps/ascend-web-hunter/deploy-standalone/README.md#resource-footprint) for the full worked example and for why `shm_size` is charged against the same ceiling as the process using it.
+Limits total 3808 MiB, 3.7 GiB. Reservations total 992 MiB, just under 1 GiB. The bundle's own README states the arithmetic an operator needs against the 8 GiB host directly: subtract what the host already uses from its total RAM, and the remainder must clear 3.7 GiB with headroom left for page cache. The floci limit was measured on 2026-11-16 on Floci 2.4.0: idle 35 MB, two parallel 100 MiB uploads peaked at 482 MiB (`memory.peak`), 256 MiB was killed for out of memory twice, and 512 MiB with 1 CPU survived six parallel 100 MiB uploads. The bundle still fits its 8 GiB host. See [Resource footprint in deploy-standalone/README.md](../../apps/ascend-web-hunter/deploy-standalone/README.md#resource-footprint) for the full worked example and for why `shm_size` is charged against the same ceiling as the process using it.
 
 The bundle ships its own Redis and its own Floci object store, so it has no external prerequisite. An operator can scale either container to zero and point `REDIS_URL` or the object store settings at an external instance instead, per its own README. It carries neither PostgreSQL nor Qdrant, because it runs none of the services that need them.
 
-The 2026-11-16 revision added only the floci row above to this bundle. The 2026-11-24 revision added the ascend-web-hunter-edge row, which the bundle has run since 2026-11-18 and no earlier revision counted, with the 160 MiB limit set from its 77.0 MiB peak measured on 2026-11-21 in the development stack. It targets its own 8 GiB machine, which did not change, so its limits are sized against 8 GiB and stay correct at that size. Every recomputation below is about the development host only.
+The 2026-11-16 revision added only the floci row above to this bundle. The 2026-11-24 revision added the ascend-web-hunter-edge row, which the bundle ran from 2026-11-18, with the 160 MiB limit set from its 77.0 MiB peak measured on 2026-11-21 in the development stack. The 2026-12-07 revision removed that row again, because the bundle runs no edge proxy since the owner order of that day, and the edge proxy stays counted in the development stack only. It targets its own 8 GiB machine, which did not change, so its limits are sized against 8 GiB and stay correct at that size. Every recomputation below is about the development host only.
 
 ---
 

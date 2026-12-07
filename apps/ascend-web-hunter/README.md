@@ -84,6 +84,10 @@ Each copy adds its own memory limit. A copy that stops does not drain: calls alr
 to the other copies. Why and how is in
 [ADR-021](docs/architecture/decisions/ADR-021-several-containers-behind-an-edge-proxy.md).
 
+Copies and the edge proxy run in the development stack and in Kubernetes only. The standalone bundle in
+[deploy-standalone/](deploy-standalone/README.md) runs the service as one container named `ascend-web-hunter` that
+publishes port 7021 itself, with no edge proxy.
+
 ---
 
 ### Architecture

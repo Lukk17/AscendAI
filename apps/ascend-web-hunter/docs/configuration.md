@@ -10,10 +10,10 @@ against environment variables and `.env`. The source of truth is
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `API_PORT` | `7021` | Service port. Compose passes `WEB_HUNTER_API_PORT`, which also sets the API listener of the edge proxy `ascend-web-hunter-edge` |
-| `WEB_HUNTER_HOST_PORT` | `7021` | Host port of the edge proxy `ascend-web-hunter-edge`, the only published port of the service in both compose files. Added by `add-ascend-python-common`. |
-| `WEB_HUNTER_REPLICAS` | `1` | Number of ascend-web-hunter copies behind the edge proxy, read by compose as `deploy.replicas` in both compose files. Each copy adds its own memory limit, and several copies need `NOVNC_PUBLIC_URL`. Added by `scale-web-hunter-across-containers`. |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Addresses whose `X-Forwarded-For` header uvicorn trusts, so the rate limit keys on the caller in front of the edge proxy. A native run keeps uvicorn's own default, and both compose files set `*` behind the edge proxy. A caller that reaches a copy directly can still choose the address its rate limit counts under, an accepted risk (ADR-021 D3). Added by `scale-web-hunter-across-containers`. |
+| `API_PORT` | `7021` | Service port. Compose passes `WEB_HUNTER_API_PORT`, which in the development stack also sets the API listener of the edge proxy `ascend-web-hunter-edge` |
+| `WEB_HUNTER_HOST_PORT` | `7021` | Host port of the service: of the edge proxy `ascend-web-hunter-edge` in the development stack, and of the one service container in the standalone bundle, which runs no edge proxy. Added by `add-ascend-python-common`. |
+| `WEB_HUNTER_REPLICAS` | `1` | Number of ascend-web-hunter copies behind the edge proxy, read by the development compose file as `deploy.replicas`. Each copy adds its own memory limit, and several copies need `NOVNC_PUBLIC_URL`. The standalone bundle runs one container and has no such setting (owner order of 2026-12-07). Added by `scale-web-hunter-across-containers`. |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | Addresses whose `X-Forwarded-For` header uvicorn trusts, so the rate limit keys on the caller in front of the edge proxy. A native run keeps uvicorn's own default, and so does the standalone bundle, which publishes the service directly. The development compose file sets `*` behind the edge proxy, where a caller that reaches a copy directly can still choose the address its rate limit counts under, an accepted risk (ADR-021 D3). Added by `scale-web-hunter-across-containers`. |
 | `API_HOST` | `0.0.0.0` | Bind address (deliberately broad for the container case) |
 | `LOG_LEVEL` | `INFO` | `DEBUG | INFO | WARNING | ERROR | CRITICAL` |
 | `LOG_FORMAT` | `json` | `json` for log sinks, `color` for a local terminal |
@@ -109,7 +109,7 @@ scoring ensemble result wins, with ties going to trafilatura. Changed by
 | `CAMOUFOX_ENABLED` | `true` | Route reads through the 4b-camoufox tier. Added by `enhance-web-search-tier-ladder`. |
 | `SELENIUM_BROWSER_CDP_URL` | `ws://localhost:4444/playwright` | CDP URL for remote browser (legacy naming) |
 | `SELENIUM_BROWSER_VNC_URL` | `http://localhost:7900` | Local NoVNC fallback |
-| `PUBLIC_VNC_URL` | `http://localhost:7900` | Public NoVNC URL; `http://ngrok-ascend-web-hunter:4040/api/tunnels` for dynamic Ngrok, which both compose files set and which answers only on the network `web-hunter-edge` |
+| `PUBLIC_VNC_URL` | `http://localhost:7900` | Public NoVNC URL, or `http://ngrok-ascend-web-hunter:4040/api/tunnels` for dynamic Ngrok, which both compose files set and which answers only on the network `web-hunter-edge` in development and `web-hunter-ngrok` in the standalone bundle |
 | `NOVNC_TIMEOUT_SECONDS` | `600` | NoVNC monitor task lifetime (cookie capture window) |
 | `CHALLENGE_CLEAR_WAIT_SECONDS` | `12.0` | How long the headful Playwright tier waits for a Cloudflare challenge to auto-clear before escalating to NoVNC |
 | `CHALLENGE_DETECTION_MAX_BYTES` | `50000` | Prefix length scanned by the vendor, structure and phrase families. Only the first bytes of a page are read for those signals |
@@ -153,7 +153,7 @@ scoring ensemble result wins, with ties going to trafilatura. Changed by
 | `NOVNC_FLOW_SWEEP_INTERVAL_SECONDS` | `30.0` | Interval in seconds between lease-sweeper runs, one lease grace period. Added by `open-several-novnc-windows-at-once`. |
 | `NOVNC_FLOW_CANCEL_GRACE_SECONDS` | `10.0` | Bounds reclamation, shutdown and a window close by `DELETE /api/v2/session/interventions/{flow_id}`, after which the slot is freed even if the window has not finished closing. Added by `open-several-novnc-windows-at-once`. |
 | `NOVNC_BUSY_RETRY_AFTER_SECONDS` | `30` | Short actionable poll interval answered in the 409 `Retry-After` header, not the flow timeout. Added by `open-several-novnc-windows-at-once`. |
-| `NOVNC_PUBLIC_URL` | unset | One base address shared by every ascend-web-hunter copy, with no user part, path, query or fragment: the edge proxy `ascend-web-hunter-edge` (`http://127.0.0.1:7021` in development, `http://<host>:7021` in the bundle), or a fixed ngrok tunnel address, or a gateway that forwards `/novnc/` to the edge proxy, from which each container builds `<NOVNC_PUBLIC_URL>/novnc/<hostname>/vnc.html` for its own flows, with `v=<service version>` in the query so a browser never opens a saved copy after an update. No NoVNC port is published by any copy. Several copies need it. Unset keeps `PUBLIC_VNC_URL` and the one Ngrok tunnel, which works with one copy only. Added by `open-several-novnc-windows-at-once`. |
+| `NOVNC_PUBLIC_URL` | unset | One base address shared by every ascend-web-hunter copy, with no user part, path, query or fragment: the edge proxy `ascend-web-hunter-edge` (`http://127.0.0.1:7021` in development), or a fixed ngrok tunnel address, or a gateway that forwards `/novnc/` to the edge proxy, from which each container builds `<NOVNC_PUBLIC_URL>/novnc/<hostname>/vnc.html` for its own flows, with `v=<service version>` in the query so a browser never opens a saved copy after an update. No NoVNC port is published by any copy. Several copies need it. Unset keeps `PUBLIC_VNC_URL` and the one Ngrok tunnel, which works with one copy only. The standalone bundle runs no edge proxy and never sets it. Added by `open-several-novnc-windows-at-once`. |
 
 ---
 
@@ -171,7 +171,7 @@ Two further variables belong to sibling containers in the scrapper compose stack
 are mandatory there. `SEARXNG_SECRET` is SearXNG's session-signing key, which is why the settings overlay carries no
 `secret_key` entry, and `NGROK_AUTHTOKEN` authenticates the NoVNC tunnel.
 
-These optional variables also belong to sibling containers of the scrapper stack, in both compose files:
+These optional variables also belong to sibling containers of the scrapper stack. `NGROK_DOMAIN` is read in both compose files, the four `WEB_HUNTER_EDGE_` settings only in the development one, because the standalone bundle runs no edge proxy:
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
@@ -378,7 +378,8 @@ How the settings work together:
   limits and keep each NoVNC flow in the copy that opened it until Redis returns, and in that time no copy remembers a
   tier or reads or saves a stored session. Several
   copies need `NOVNC_PUBLIC_URL` set to the edge proxy,
-  `http://127.0.0.1:7021` on the development host, or to the fixed ngrok domain with `https://`. See
+  `http://127.0.0.1:7021` on the development host, or to the fixed ngrok domain with `https://`. Copies run only in
+  the development stack and in Kubernetes, the standalone bundle runs one container without the edge proxy. See
   [ADR-021](architecture/decisions/ADR-021-several-containers-behind-an-edge-proxy.md).
 
 - **`READ_TOTAL_BUDGET`**: 90 s is the default; tune up if your typical Playwright sites take more than 30 s
@@ -391,7 +392,8 @@ How the settings work together:
   for the human; the local URL is the in-cluster fallback when Ngrok cannot be reached. The dynamic Ngrok
   path uses `http://ngrok-ascend-web-hunter:4040/api/tunnels` to discover the active public URL at runtime. The
   Ngrok container is on the network `web-hunter-edge` only, which every copy joins, so only the copies and the edge
-  proxy reach that agent API.
+  proxy reach that agent API. In the standalone bundle it is on the network `web-hunter-ngrok` only, shared with the one
+  service container.
 - **`READ_TOTAL_BUDGET` and `STRATEGY_DURATION_SECONDS` histogram buckets**: the metrics histogram buckets at
   `[0.1, 0.5, 1, 2, 5, 10, 30, 60, 90, 120, 300, 600]` cover up to NoVNC's full timeout. If you raise the
   budget past 90 s, also widen the histogram buckets so the upper tail is observable.

@@ -179,7 +179,8 @@ Redis is not part of that stack. It has to be running separately on port 6379, w
 `SEARXNG_SECRET` must be set in the root `.env` or compose refuses to start.
 
 To deploy this stack to a host of its own, use the ready-made bundle in [../deploy-standalone/](../deploy-standalone/README.md) instead. It
-pulls published images rather than building and needs no checkout of this repository.
+pulls published images rather than building, needs no checkout of this repository, and runs the service as one
+container without the edge proxy.
 
 ---
 

@@ -6,6 +6,24 @@ Accepted, 2026-11-18. Change `scale-web-hunter-across-containers` (owner answers
 100.6 of 2026-10-09, owner decisions 1 to 7 of 2026-11-18, security review fixes of 2026-11-18 in D9, owner decisions
 118 and 119 of 2026-11-19).
 
+## Amendment, 2026-12-07 (the standalone bundle runs no edge proxy)
+
+Owner order of 2026-12-07: the standalone bundle `deploy-standalone/` runs no edge proxy. "Standalone" means one plain
+service container. The edge proxy `ascend-web-hunter-edge` and the copies of D1 stay only in the development stack
+`compose.ascend-web-hunter.yaml` and in the future Kubernetes deployment. Every statement below that the bundle runs the
+edge proxy, `WEB_HUNTER_REPLICAS` copies or a Caddyfile copy holds for the development stack only.
+
+In the bundle the service has the fixed container name and host name `ascend-web-hunter`, publishes
+`${WEB_HUNTER_HOST_PORT:-7021}:${WEB_HUNTER_API_PORT:-7021}` itself and declares no `deploy.replicas` and no
+`NOVNC_PUBLIC_URL`. D3 does not apply there: `FORWARDED_ALLOW_IPS` defaults to `127.0.0.1,::1`, so a caller on port 7021
+cannot choose the address its rate limit counts under, and the accepted risk of decision 118 does not exist in the
+bundle. Ngrok runs `http ascend-web-hunter:7900` on the network `web-hunter-ngrok`, which only the service shares with
+it, so fix F keeps its effect. Fixes A to E and G concern the proxy and have nothing to act on in the bundle.
+`deploy-standalone/edge/Caddyfile` is deleted, so `infra/web-hunter-edge/Caddyfile` has no copy, and the Floci
+measurement of the Consequences covers the bundle with room to spare, because one container makes at most
+`DOWNLOAD_MAX_CONCURRENT` parallel uploads. The owner's home server ran the bundle this way on 2026-12-07 with image
+`v0.0.16`, and ascend-web-hunter `0.0.17` records the change.
+
 ## Context
 
 The owner deploys ascend-web-hunter on its own through `deploy-standalone/` and runs it as several containers. Every piece

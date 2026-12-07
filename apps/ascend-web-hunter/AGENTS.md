@@ -8,7 +8,7 @@ ascend-web-hunter is an MCP server and REST API for web search and content extra
 
 - **Language**: Python 3.12
 - **Framework**: FastAPI + Uvicorn, FastMCP
-- **Version**: 0.0.16
+- **Version**: 0.0.17
 - **Docker Base**: `mcr.microsoft.com/playwright/python:v1.60.0-noble`
 
 ## Build & Run Commands
@@ -228,10 +228,10 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 
 - `SEARXNG_BASE_URL` - SearXNG endpoint (default: `http://searxng:8080`)
 - `API_HOST` - Bind address, read by supervisord (default: `0.0.0.0`)
-- `API_PORT` - Service port (default: 7021). Compose passes `WEB_HUNTER_API_PORT`, which also sets the API listener of the edge proxy `ascend-web-hunter-edge`
-- `WEB_HUNTER_HOST_PORT` - Host port of the edge proxy `ascend-web-hunter-edge`, the only published port of the service (default: 7021)
-- `WEB_HUNTER_REPLICAS` - Number of ascend-web-hunter copies behind the edge proxy, consumed by compose as `deploy.replicas` (default: `1`)
-- `FORWARDED_ALLOW_IPS` - Addresses whose `X-Forwarded-For` header uvicorn trusts, so the rate limit keys on the caller in front of the edge proxy, consumed by uvicorn (default: `127.0.0.1,::1` natively, `*` in both compose files)
+- `API_PORT` - Service port (default: 7021). Compose passes `WEB_HUNTER_API_PORT`, which in the development stack also sets the API listener of the edge proxy `ascend-web-hunter-edge`
+- `WEB_HUNTER_HOST_PORT` - Host port of the service, published by the edge proxy `ascend-web-hunter-edge` in the development stack and by the one service container in `deploy-standalone/` (default: 7021)
+- `WEB_HUNTER_REPLICAS` - Number of ascend-web-hunter copies behind the edge proxy, consumed by the development compose file as `deploy.replicas`, absent from `deploy-standalone/` (default: `1`)
+- `FORWARDED_ALLOW_IPS` - Addresses whose `X-Forwarded-For` header uvicorn trusts, so the rate limit keys on the caller in front of the edge proxy, consumed by uvicorn (default: `127.0.0.1,::1` natively and in `deploy-standalone/`, which publishes the service directly, `*` in the development compose file behind the edge proxy)
 - `LOG_LEVEL` - Logging level (default: `INFO`)
 - `LOG_FORMAT` - Log format, `json` or `color` (default: `json`)
 - `OTEL_EXPORTER_OTLP_ENDPOINT` - OTLP trace export endpoint, export whenever it is set, unset by default
@@ -322,7 +322,7 @@ A domain that succeeded at a tier before restarts at the remembered tier for `TI
 - `NOVNC_FLOW_SWEEP_INTERVAL_SECONDS` - Interval in seconds between lease-sweeper runs (default: `30.0`)
 - `NOVNC_FLOW_CANCEL_GRACE_SECONDS` - Bounds reclamation, shutdown and a window close (default: `10.0`)
 - `NOVNC_BUSY_RETRY_AFTER_SECONDS` - Short poll interval answered in the 409 Retry-After header (default: `30`)
-- `NOVNC_PUBLIC_URL` - One base address shared by every container, the address of the web-hunter edge proxy, with no user part, path, query or fragment; unset keeps `PUBLIC_VNC_URL` and the one Ngrok tunnel (default: unset)
+- `NOVNC_PUBLIC_URL` - One base address shared by every container, the address of the web-hunter edge proxy, with no user part, path, query or fragment. Unset keeps `PUBLIC_VNC_URL` and the one Ngrok tunnel. `deploy-standalone/` runs no edge proxy and never sets it (default: unset)
 - `VNC_PASSWORD` - Password for the NoVNC desktop, set in `.env`. Consumed by `docker-entrypoint.sh`,
   not by `config.py`. Unset or empty means x11vnc runs with `-nopw` and the container logs a warning at boot. Optional
   in the standalone deployment too. Without a password anyone who reaches the NoVNC address can control the browser,
@@ -414,7 +414,7 @@ Two more are consumed by sibling containers rather than by this service, and bot
 `SEARXNG_SECRET` (SearXNG's session key, which is why `infra/searxng/settings.yml` carries no `secret_key`) and
 `NGROK_AUTHTOKEN`.
 
-Five optional ones are consumed by sibling containers too:
+Five optional ones are consumed by sibling containers too. The four `WEB_HUNTER_EDGE_` settings exist only in the development stack, because `deploy-standalone/` runs no edge proxy:
 
 - `NGROK_DOMAIN` - Fixed ngrok domain the ngrok account holds, host name only. Set, the tunnel starts on `https://<NGROK_DOMAIN>` and keeps it across restarts. Consumed by the Ngrok container (default: unset, a random address)
 - `WEB_HUNTER_EDGE_DNS_REFRESH_SECONDS` - Seconds between two lookups of the copies by the edge proxy, consumed by `ascend-web-hunter-edge` (default: `5`)
@@ -434,8 +434,9 @@ Two compose files run this service and they are deliberately different:
   with `../../compose.ascend-web-hunter.platform.yaml`, which sets the endpoint to the platform collector
   `http://otel-collector:4317`. A value in the root `.env` wins in both projects.
 - [`deploy-standalone/compose.yaml`](deploy-standalone/README.md). Standalone single-host deployment. Pulls published images pinned to
-  a version tag, publishes port 7021 on every interface for the edge proxy and `FLOCI_HOST_PORT` (default 4566) for
-  its bundled Floci and nothing else, no telemetry. It runs downloads (`ASCEND_MODULES` defaults to `web-download` there) and has no
+  a version tag, runs the service as one container named `ascend-web-hunter` with no edge proxy, publishes port 7021 of
+  that container and `FLOCI_HOST_PORT` (default 4566) for its bundled Floci on every interface and nothing else, no
+  telemetry. It runs downloads (`ASCEND_MODULES` defaults to `web-download` there) and has no
   `clamav` service.
 
 Both files hand the service its secrets the same way: `REDIS_URL`, `OBJECT_STORE_S3_ACCESS_KEY`, `OBJECT_STORE_S3_SECRET_KEY`,
@@ -450,7 +451,7 @@ variables.
 The full list of intended differences is in [deploy-standalone/README.md](deploy-standalone/README.md). Anything not on that list should be
 identical in both files.
 
-In both files the service runs as `WEB_HUNTER_REPLICAS` copies (default 1) of one compose service, with no fixed container name,
+In the development file the service runs as `WEB_HUNTER_REPLICAS` copies (default 1) of one compose service, with no fixed container name,
 no fixed host name and no published port. Each copy has its short container ID as host name. The edge proxy
 `ascend-web-hunter-edge` (Caddy, configuration in `../../infra/web-hunter-edge/Caddyfile`) is the only entry point: it spreads
 every request over the copies it finds under the service name and routes `/novnc/<host name>/` to the NoVNC server of that copy, except a NoVNC path that ends in `/`, which answers 404 because websockify would list the folder.
@@ -459,6 +460,12 @@ network `web-hunter-edge`, which only the copies (beside their other networks) a
 reach its agent API on port 4040) join, and it never resolves a name outside Docker, so it reaches only the copies. Several copies need
 `NOVNC_PUBLIC_URL`. A command inside the service names it, `docker compose exec ascend-web-hunter <command>`, with
 `--index <n>` for one copy. See [ADR-021](docs/architecture/decisions/ADR-021-several-containers-behind-an-edge-proxy.md).
+
+`deploy-standalone/` runs no edge proxy and no copies (owner order of 2026-12-07). Its service is one plain container with
+the fixed container name and host name `ascend-web-hunter`, publishes port 7021 itself, trusts `X-Forwarded-For` only from
+its own loopback address (`FORWARDED_ALLOW_IPS` defaults to `127.0.0.1,::1`), and is the Ngrok target on its port 7900
+over the network `web-hunter-ngrok`, which only the service and Ngrok join. The edge proxy is for the development stack and
+the Kubernetes deployment only.
 
 The development file and the main stack (`../../compose.yaml`, project `ascend-ai`, which pulls the development file in through
 `include:`) create the same containers with fixed names, `searxng` and `ngrok-ascend-web-hunter`, plus `ascend-scrapper-redis` and
@@ -487,8 +494,7 @@ docker compose up -d
 ```
 
 **Sync rule.** [`deploy-standalone/searxng/settings.yml`](deploy-standalone/searxng/settings.yml) is a byte-identical copy of
-`../../infra/searxng/settings.yml`, and [`deploy-standalone/edge/Caddyfile`](deploy-standalone/edge/Caddyfile) is a byte-identical
-copy of `../../infra/web-hunter-edge/Caddyfile`, and [`deploy-standalone/vnc/no-password`](deploy-standalone/vnc/no-password) is a
+`../../infra/searxng/settings.yml`, and [`deploy-standalone/vnc/no-password`](deploy-standalone/vnc/no-password) is a
 byte-identical copy of `../../infra/web-hunter-vnc/no-password`, an empty file, and
 [`deploy-standalone/secret-defaults/empty`](deploy-standalone/secret-defaults/empty) is a byte-identical copy of
 `../../infra/web-hunter-secret-defaults/empty`, an empty file, and
