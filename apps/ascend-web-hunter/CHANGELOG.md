@@ -9,7 +9,7 @@ bump it before every release. The `version` in `pyproject.toml` is a cosmetic la
 release workflow does not read; if the two ever disagree, this file wins for release
 purposes.
 
-## [0.0.16] - <release date>
+## [0.0.16] - 2026-12-07
 
 This entry is shared by `add-file-download`, `scale-web-hunter-across-containers`,
 `separate-automatic-browsers-from-novnc-display` and `save-indexeddb-login-state`, which ship together as 0.0.16
