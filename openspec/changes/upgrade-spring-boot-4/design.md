@@ -443,7 +443,7 @@ ascend-agent main code:
 | `service/cache/AnthropicPromptCacheStrategy.java` | D7, D8 |
 | `service/cache/OpenAiPromptCacheStrategy.java` | D7, D8 |
 | `service/cache/NoopPromptCacheStrategy.java` | D7 |
-| `service/cache/GenAiTokenUsageRecorder.java` | D8, if the `Usage` accessors it calls changed type (checked by compile) |
+| `service/provider/ProviderChatModelObservationConvention.java` | No decision of this design, listed because it overrides `aiProvider(...)` of Spring AI's `DefaultChatModelObservationConvention` (checked by compile) |
 | `service/memory/SemanticMemoryExtractor.java` | D7, D10 |
 | `memory/ChatHistoryCompactionService.java` | D7, D10 |
 | `memory/PersistentChatMemory.java` | D10, and `org.springframework.lang.NonNull` (deprecated in Spring Framework 7) to `org.jspecify.annotations.NonNull` |
