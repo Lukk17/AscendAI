@@ -145,7 +145,7 @@ ascend-agent SHALL emit prompt-cache token counters from each provider strategy'
 - **AND** `AnthropicPromptCacheStrategy.recordOutcome(...)` runs
 - **THEN** `prompt_cache_tokens_read_total{provider="anthropic"}` increments by 487
 - **AND** `prompt_cache_tokens_creation_total{provider="anthropic"}` increments by 0
-- **AND** `gen_ai_client_token_usage_total{gen_ai_system="anthropic",gen_ai_token_type="input"}` increments by 612
+- **AND** Spring AI's chat model observation of the same call increments `gen_ai_client_token_usage_total{gen_ai_system="anthropic",gen_ai_token_type="input"}` by 612
 - **AND** no `prompt_cache_tokens_total` series exists
 
 ### Requirement: The cache counters and the denominator of the hit rate
@@ -162,18 +162,29 @@ The denominator of the hit rate SHALL be the `input` series of `gen_ai.client.to
 - **WHEN** an OpenAI chat response carries `promptTokensDetails.cachedTokens=512`, `promptTokens=1024`
 - **AND** `OpenAiPromptCacheStrategy("openai").recordOutcome(...)` runs
 - **THEN** `prompt_cache_tokens_read_total{provider="openai"}` increments by 512
-- **AND** `gen_ai_client_token_usage_total{gen_ai_system="openai",gen_ai_token_type="input"}` increments by 1024
+- **AND** Spring AI's chat model observation of the same call increments `gen_ai_client_token_usage_total{gen_ai_system="openai",gen_ai_token_type="input"}` by 1024
 - **AND** `prompt_cache_tokens_creation_total` is NOT incremented for `provider="openai"` (cache writes are implicit on OpenAI)
 
 ### Requirement: Spring AI generative AI metrics auto-collection
 
-ascend-agent SHALL expose `gen_ai_client_token_usage_total` at `/actuator/prometheus` with the tags `gen_ai_system` (the provider), `gen_ai_request_model` and `gen_ai_token_type` (`input`, `output`, `total`). `GenAiTokenUsageRecorder` records it from the `recordOutcome(...)` of every prompt cache strategy, so every provider is counted whether or not prompt caching is active. The `gen_ai_system` tag is required so the L1 Token Cost dashboard can multiply by the per-provider price series.
+ascend-agent SHALL expose `gen_ai_client_token_usage_total` at `/actuator/prometheus` with the tags `gen_ai_operation_name`, `gen_ai_system`, `gen_ai_request_model`, `gen_ai_response_model` and `gen_ai_token_type` (`input`, `output`, `total`). Spring AI's chat model observation SHALL be its only source, so every chat model call is counted once, chat, memory extraction and compaction included, and no prompt cache strategy SHALL register a meter of that name.
 
 #### Scenario: Token usage metric is exposed with provider tag
 
 - **WHEN** ascend-agent processes a prompt that invokes any chat provider
 - **AND** `/actuator/prometheus` is then scraped
 - **THEN** the body contains a line matching `gen_ai_client_token_usage_total{...,gen_ai_system="...",...,gen_ai_token_type="(input|output|total)",...}`
+
+### Requirement: The token usage metric names the configured provider
+
+Each chat model built by `ChatModelResolver` SHALL carry `ProviderChatModelObservationConvention`, so `gen_ai_system` is the configured provider name (`openai`, `anthropic`, `gemini`, `minimax`, `lmstudio`) and an OpenAI-compatible provider is never counted as `openai`. The L1 Token Cost dashboard needs this tag to multiply by the per-provider price series.
+
+#### Scenario: An OpenAI-compatible provider keeps its own name
+
+- **WHEN** ascend-agent processes a prompt with the provider `gemini`, which is called through the OpenAI-compatible API
+- **AND** `/actuator/prometheus` is then scraped
+- **THEN** the `input` series of `gen_ai_client_token_usage_total` carries `gen_ai_system="gemini"`
+- **AND** the Prometheus registry refuses no meter registration
 
 ### Requirement: Cardinality discipline on tag values
 

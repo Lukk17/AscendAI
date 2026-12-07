@@ -120,6 +120,44 @@ class McpClientStatusRegistryTest {
     }
 
     @Test
+    @DisplayName("markConnected promotes a FAILED client and keeps the URL it was recorded with")
+    void markConnected_FailedEntry_PromotedAndUrlPreserved() {
+        // given
+        registry.record("ascend-web-hunter", "http://localhost:7021", McpClientStatus.FAILED);
+
+        // when
+        registry.markConnected("ascend-web-hunter");
+
+        // then
+        assertThat(registry.connectedNames()).containsExactly("ascend-web-hunter");
+        assertThat(registry.entries().iterator().next().url()).isEqualTo("http://localhost:7021");
+    }
+
+    @Test
+    @DisplayName("markConnected on an unknown name records nothing")
+    void markConnected_UnknownName_RecordsNothing() {
+        // when
+        registry.markConnected("never-recorded");
+
+        // then
+        assertThat(registry.entries()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("failedNames returns only FAILED entries when registry has mixed states")
+    void failedNames_MixedStates_ReturnsOnlyFailed() {
+        // given
+        registry.record("ascend-audio-scribe", "http://localhost:7017", McpClientStatus.CONNECTED);
+        registry.record("ascend-web-hunter", "http://localhost:7021", McpClientStatus.FAILED);
+
+        // when
+        Set<String> failed = registry.failedNames();
+
+        // then
+        assertThat(failed).containsExactly("ascend-web-hunter");
+    }
+
+    @Test
     @DisplayName("entries returns an immutable copy so a caller cannot mutate the registry through it")
     void entries_MutationAttempt_LeavesRegistryUntouched() {
         // given

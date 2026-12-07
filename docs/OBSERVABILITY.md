@@ -49,7 +49,7 @@ Prometheus scrapes every 15 seconds. Scrape targets are in `infra/observability/
 
 - All JVM metrics via Micrometer: `jvm_memory_used_bytes`, `jvm_gc_pause_seconds`, `jvm_threads_*`, etc.
 - HTTP request metrics: `http_server_requests_seconds_count/sum/max` with `uri`, `method`, `status` tags.
-- Spring AI auto-instrumented metrics: `gen_ai_client_token_usage_total` with `gen_ai_system`, `gen_ai_request_model`, `gen_ai_token_type` tags.
+- Spring AI auto-instrumented metrics: `gen_ai_client_token_usage_total` with `gen_ai_system`, `gen_ai_request_model`, `gen_ai_token_type` tags, plus `gen_ai_operation_name` and `gen_ai_response_model`. In ascend-agent `gen_ai_system` is the configured provider name (`openai`, `anthropic`, `gemini`, `minimax`, `lmstudio`), set by `ProviderChatModelObservationConvention`, so an OpenAI-compatible provider is not counted as `openai`. Spring AI is the only source of this counter, and every chat model call counts, memory extraction and compaction included.
 - Custom domain metrics (see Metrics Inventory below).
 
 **Python services (ports 7017, 7020, 7021, 7022 at /metrics)**
@@ -117,7 +117,7 @@ Every custom metric emitted by the application services. Micrometer converts dot
 
 | Service | Metric | Prometheus name | Type | Tags | Dashboards |
 |---|---|---|---|---|---|
-| ascend-agent | `gen_ai.client.token.usage` | `gen_ai_client_token_usage_total` | counter (auto, Spring AI) | `gen_ai_system`, `gen_ai_request_model`, `gen_ai_token_type` | AI Pipeline, L1 Token Cost |
+| ascend-agent | `gen_ai.client.token.usage` | `gen_ai_client_token_usage_total` | counter (auto, Spring AI) | `gen_ai_system` (configured provider name), `gen_ai_request_model`, `gen_ai_response_model`, `gen_ai_operation_name`, `gen_ai_token_type` | AI Pipeline, L1 Token Cost |
 | ascend-agent | `memory.extraction.parse_failed` | `memory_extraction_parse_failed_total` | counter | `provider`, `model` | AI Pipeline |
 | ascend-agent | `memory.insert.failed` | `memory_insert_failed_total` | counter | `embedding_provider`, `reason` | - |
 | ascend-agent | `memory.search.duration` | `memory_search_duration_seconds_*` | timer | `embedding_provider`, `outcome` | - |

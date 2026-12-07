@@ -277,6 +277,8 @@ app:
   mcp:
     startup:
       init-timeout: 5s
+    reconnect:
+      interval: ${APP_MCP_RECONNECT_INTERVAL:60s}
     tool-cache:
       ttl: 60s
 
@@ -368,6 +370,10 @@ spring:
   integration:
     jdbc:
       initialize-schema: always
+  task:
+    scheduling:
+      pool:
+        size: 2
   datasource:
     url: jdbc:postgresql://localhost:5432/ascend_ai
     username: postgres

@@ -36,6 +36,6 @@ Detailed ADRs for the ascend-ai-agent internal architecture live in [apps/ascend
 | [ADR-005](../../../apps/ascend-agent/docs/architecture/decisions/ADR-005-thinking-model-response-resolution.md) | Thinking model response resolution. |
 | [ADR-006](../../../apps/ascend-agent/docs/architecture/decisions/ADR-006-multi-provider-semantic-memory-routing.md) | Multi-provider semantic memory routing. |
 | [ADR-007](../../../apps/ascend-agent/docs/architecture/decisions/ADR-007-ingestion-auto-default-off.md) | Ingestion auto-poller off by default. |
-| [ADR-008](../../../apps/ascend-agent/docs/architecture/decisions/ADR-008-mcp-startup-tolerance.md) | MCP startup tolerance via `initialized=false` and deferred init loop. |
+| [ADR-008](../../../apps/ascend-agent/docs/architecture/decisions/ADR-008-mcp-startup-tolerance.md) | MCP startup tolerance via `initialized=false` and deferred init loop, failed servers retried in the background. |
 | [ADR-009](../../../apps/ascend-agent/docs/architecture/decisions/ADR-009-docling-bounded-retry-fanout-cap.md) | Bounded retry and fan-out cap for Docling page conversion. |
 | [ADR-010](../../../apps/ascend-agent/docs/architecture/decisions/ADR-010-mcp-tool-listing-cache.md) | MCP tool listing cached per connected-server set, with a 60 s expiry and invalidation on tools-changed notifications. |

@@ -1,6 +1,5 @@
 package com.lukk.ascend.ai.agent.config.mcp;
 
-import com.lukk.ascend.ai.agent.config.properties.McpStartupProperties;
 import io.modelcontextprotocol.client.McpSyncClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.mcp.client.common.autoconfigure.properties.McpStreamableHttpClientProperties;
@@ -8,8 +7,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
 import java.util.List;
@@ -24,22 +21,22 @@ public class McpClientStartupInitializer {
 
     private final List<McpSyncClient> mcpSyncClients;
     private final McpClientStatusRegistry registry;
-    private final McpStartupProperties startupProperties;
+    private final McpClientHandshake handshake;
     private final McpStreamableHttpClientProperties streamableHttpProperties;
 
     public McpClientStartupInitializer(List<McpSyncClient> mcpSyncClients,
                                        McpClientStatusRegistry registry,
-                                       McpStartupProperties startupProperties,
+                                       McpClientHandshake handshake,
                                        McpStreamableHttpClientProperties streamableHttpProperties) {
         this.mcpSyncClients = mcpSyncClients;
         this.registry = registry;
-        this.startupProperties = startupProperties;
+        this.handshake = handshake;
         this.streamableHttpProperties = streamableHttpProperties;
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void initialize() {
-        Duration timeout = startupProperties.getInitTimeout();
+        Duration timeout = handshake.timeout();
         Map<String, McpStreamableHttpClientProperties.ConnectionParameters> connections =
                 streamableHttpProperties.getConnections();
 
@@ -65,10 +62,7 @@ public class McpClientStartupInitializer {
             connectionName = McpConnectionNames.resolve(client);
             url = resolveUrl(connectionName, connections);
 
-            Mono.fromRunnable(client::initialize)
-                    .subscribeOn(Schedulers.boundedElastic())
-                    .timeout(timeout)
-                    .block();
+            handshake.initialize(client, connectionName);
 
             registry.record(connectionName, url, McpClientStatus.CONNECTED);
             log.info("MCP client '{}' at {} connected", connectionName, url);

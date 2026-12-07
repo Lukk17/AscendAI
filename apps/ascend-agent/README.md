@@ -620,6 +620,11 @@ The readiness banner lists each configured MCP server with a `[Connected]` or `[
 `MCP servers:`, followed by an `Aggregate: N/M connected` counter. FAILED clients' tools are not advertised to the
 LLM; the agent still serves requests using the remaining providers and MCP servers.
 
+A `FAILED` server is retried in the background every `app.mcp.reconnect.interval` (default `60s`, environment variable
+`APP_MCP_RECONNECT_INTERVAL`), so a server that starts after the agent is connected within one interval with no agent
+restart. A successful retry writes one INFO line naming the server, and its tools are offered from the next prompt on.
+See [ADR-008](docs/architecture/decisions/ADR-008-mcp-startup-tolerance.md).
+
 `spring.ai.mcp.client.toolcallback.enabled` is set to `false` so Spring AI's own unfiltered tool-callback provider
 never enters the context. `FilteredToolCallbackProvider` is then the only `ToolCallbackProvider` bean, and a FAILED
 server's tools have no route to the model. A client whose session goes stale is reconnected once per tool listing,

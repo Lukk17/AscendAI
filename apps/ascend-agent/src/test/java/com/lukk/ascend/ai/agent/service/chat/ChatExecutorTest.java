@@ -75,7 +75,7 @@ class ChatExecutorTest {
 
     @BeforeEach
     void setupGlobalFields() {
-        PromptCacheStrategy noop = new NoopPromptCacheStrategy("lmstudio", new SimpleMeterRegistry());
+        PromptCacheStrategy noop = new NoopPromptCacheStrategy("lmstudio");
         org.mockito.Mockito.lenient().when(cacheStrategyResolver.resolve(any())).thenReturn(noop);
     }
 

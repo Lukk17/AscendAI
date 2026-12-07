@@ -1,6 +1,5 @@
 package com.lukk.ascend.ai.agent.config.mcp;
 
-import com.lukk.ascend.ai.agent.config.properties.McpStartupProperties;
 import io.modelcontextprotocol.client.McpSyncClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ToolContext;
@@ -15,17 +14,12 @@ import org.springframework.ai.tool.metadata.ToolMetadata;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 
 /**
@@ -44,20 +38,19 @@ public class FilteredToolCallbackProvider implements ToolCallbackProvider {
 
     private final List<McpSyncClient> allClients;
     private final McpClientStatusRegistry registry;
-    private final McpStartupProperties startupProperties;
+    private final McpClientHandshake handshake;
     private final McpToolCallbackCache toolCallbackCache;
-    private final Map<String, ReconnectGate> reconnectGates = new ConcurrentHashMap<>();
 
     /** OpenAI and Anthropic require tool function names to match this pattern. */
     private static final Pattern ILLEGAL_TOOL_NAME_CHARS = Pattern.compile("[^a-zA-Z0-9_-]");
 
     public FilteredToolCallbackProvider(List<McpSyncClient> allClients,
                                         McpClientStatusRegistry registry,
-                                        McpStartupProperties startupProperties,
+                                        McpClientHandshake handshake,
                                         McpToolCallbackCache toolCallbackCache) {
         this.allClients = allClients;
         this.registry = registry;
-        this.startupProperties = startupProperties;
+        this.handshake = handshake;
         this.toolCallbackCache = toolCallbackCache;
     }
 
@@ -89,14 +82,13 @@ public class FilteredToolCallbackProvider implements ToolCallbackProvider {
 
     private List<ToolCallback> discoverToolCallbacks(McpSyncClient client) {
         String name = McpConnectionNames.resolve(client);
-        ReconnectGate gate = reconnectGates.computeIfAbsent(name, key -> new ReconnectGate());
-        long generationBeforeDiscovery = gate.generation().get();
+        long generationBeforeDiscovery = handshake.generation(name);
         try {
             return listTools(client);
         } catch (RuntimeException firstFailure) {
             log.warn("MCP client '{}' tool discovery failed, attempting reconnect: {}",
                     name, firstFailure.getMessage());
-            if (!reconnect(client, name, gate, generationBeforeDiscovery)) {
+            if (!reconnect(client, name, generationBeforeDiscovery)) {
                 return List.of();
             }
             try {
@@ -121,31 +113,20 @@ public class FilteredToolCallbackProvider implements ToolCallbackProvider {
         return List.of(singleClientProvider.getToolCallbacks());
     }
 
-    private boolean reconnect(McpSyncClient client, String name, ReconnectGate gate, long generationBeforeDiscovery) {
-        gate.lock().lock();
+    private boolean reconnect(McpSyncClient client, String name, long generationBeforeDiscovery) {
         try {
-            if (gate.generation().get() != generationBeforeDiscovery) {
+            if (!handshake.initializeUnlessDoneSince(client, name, generationBeforeDiscovery)) {
                 log.debug("MCP {} already reconnected by a concurrent request, skipping duplicate initialise", name);
-
-                return true;
             }
-
-            Mono.fromRunnable(client::initialize)
-                    .subscribeOn(Schedulers.boundedElastic())
-                    .timeout(startupProperties.getInitTimeout())
-                    .block();
-            gate.generation().incrementAndGet();
 
             return true;
         } catch (RuntimeException e) {
             log.warn("MCP client '{}' reconnect failed within {}: {}",
-                    name, startupProperties.getInitTimeout(), e.getMessage());
+                    name, handshake.timeout(), e.getMessage());
             log.debug("MCP {} reconnect failed", name, e);
             registry.markFailed(name);
 
             return false;
-        } finally {
-            gate.lock().unlock();
         }
     }
 
@@ -237,12 +218,5 @@ public class FilteredToolCallbackProvider implements ToolCallbackProvider {
         }
 
         return result;
-    }
-
-    private record ReconnectGate(ReentrantLock lock, AtomicLong generation) {
-
-        private ReconnectGate() {
-            this(new ReentrantLock(), new AtomicLong());
-        }
     }
 }

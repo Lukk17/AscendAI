@@ -55,8 +55,6 @@ public class OpenAiPromptCacheStrategy implements PromptCacheStrategy {
                 providerName, userId, hit, cached, prompt);
 
         Counter.builder(METRIC_TOKENS_READ).tag("provider", providerName).register(meterRegistry).increment(cached);
-
-        GenAiTokenUsageRecorder.record(meterRegistry, response, providerName);
     }
 
     private static Integer extractCachedTokens(Object nativeUsage) {

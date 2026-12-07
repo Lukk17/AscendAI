@@ -160,6 +160,7 @@ services:
       # per-provider compaction-model map stays yaml-only (Spring Boot env-var
       # binding for nested Map<String,String> is awkward).
       - APP_MEMORY_CHATHISTORY_COMPACTION_ENABLED=${APP_MEMORY_CHATHISTORY_COMPACTION_ENABLED:-true}
+      - APP_MCP_RECONNECT_INTERVAL=${APP_MCP_RECONNECT_INTERVAL:-60s}
       - OBJECT_STORE_S3_ENDPOINT=${OBJECT_STORE_S3_ENDPOINT:-http://host.docker.internal:4566}
       - OBJECT_STORE_S3_PUBLIC_ENDPOINT=${OBJECT_STORE_S3_PUBLIC_ENDPOINT:-http://localhost:4566}
       - MANAGEMENT_OTLP_TRACING_ENDPOINT=${MANAGEMENT_OTLP_TRACING_ENDPOINT:-http://otel-collector:4318/v1/traces}

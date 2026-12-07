@@ -157,7 +157,7 @@ class McpClientStartupInitializerTest {
         McpSyncClient weather = clientNamed(WEATHER);
 
         // when
-        new McpClientStartupInitializer(List.of(weather), registry, startupProperties, propertiesWithoutMap)
+        new McpClientStartupInitializer(List.of(weather), registry, new McpClientHandshake(startupProperties), propertiesWithoutMap)
                 .initialize();
 
         // then
@@ -195,7 +195,7 @@ class McpClientStartupInitializerTest {
     }
 
     private McpClientStartupInitializer initializerFor(McpSyncClient... clients) {
-        return new McpClientStartupInitializer(List.of(clients), registry, startupProperties, streamableHttpProperties);
+        return new McpClientStartupInitializer(List.of(clients), registry, new McpClientHandshake(startupProperties), streamableHttpProperties);
     }
 
     private McpClientEntry entryFor(String name) {

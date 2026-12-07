@@ -34,10 +34,13 @@ public class DoclingClient {
     // endpoint supports multi-file batches. Sending "file" returns HTTP 422
     // {"type":"missing","loc":["body","files"],"msg":"Field required"}.
     private static final String PARAM_FILE = "files";
+    private static final String PARAM_TO_FORMATS = "to_formats";
+    private static final String PARAM_IMAGE_EXPORT_MODE = "image_export_mode";
+    private static final String TO_FORMAT_MARKDOWN = "md";
+    private static final String IMAGE_EXPORT_PLACEHOLDER = "placeholder";
 
     private static final String JSON_DOCUMENT = "document";
-    private static final String JSON_TEXT = "text";
-    private static final String[] DOCUMENT_CONTENT_FIELDS = {"md_content", "text_content", "html_content"};
+    private static final String JSON_MD_CONTENT = "md_content";
 
     private static final String LEGACY_PATH = "/v1/convert";
     private static final String CORRECT_PATH = "/v1/convert/file";
@@ -90,6 +93,8 @@ public class DoclingClient {
 
         MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
         body.add(PARAM_FILE, new NamedByteArrayResource(fileBytes, filename));
+        body.add(PARAM_TO_FORMATS, TO_FORMAT_MARKDOWN);
+        body.add(PARAM_IMAGE_EXPORT_MODE, IMAGE_EXPORT_PLACEHOLDER);
 
         String response = postWithRetry(body, filename);
         return parseResponse(response, filename);
@@ -128,7 +133,7 @@ public class DoclingClient {
 
     private String sendConversionRequest(MultiValueMap<String, Object> body) {
         return restClient.post()
-                .uri(doclingBaseUrl + doclingApiPath + "?to_formats=json")
+                .uri(doclingBaseUrl + doclingApiPath)
                 .contentType(MediaType.MULTIPART_FORM_DATA)
                 .body(body)
                 .retrieve()
@@ -148,7 +153,7 @@ public class DoclingClient {
         List<Document> documents = new ArrayList<>();
         try {
             JsonNode rootNode = objectMapper.readTree(jsonResponse);
-            String extracted = extractDoclingContent(rootNode);
+            String extracted = extractMarkdown(rootNode);
 
             if (extracted.isBlank()) {
                 log.warn("[DoclingClient] Empty extraction for {} - response payload top-level keys: {}",
@@ -165,31 +170,9 @@ public class DoclingClient {
         return documents;
     }
 
-    private String extractDoclingContent(JsonNode rootNode) {
-        JsonNode documentNode = rootNode.path(JSON_DOCUMENT);
-        for (String field : DOCUMENT_CONTENT_FIELDS) {
-            JsonNode candidate = documentNode.path(field);
-            if (candidate.isTextual() && !candidate.asText().isBlank()) {
-                return candidate.asText();
-            }
-        }
+    private String extractMarkdown(JsonNode rootNode) {
+        JsonNode markdown = rootNode.path(JSON_DOCUMENT).path(JSON_MD_CONTENT);
 
-        StringBuilder fallback = new StringBuilder();
-        walkForTextKeys(rootNode, fallback);
-
-        return fallback.toString();
-    }
-
-    private void walkForTextKeys(JsonNode node, StringBuilder sb) {
-        if (node.isObject()) {
-            if (node.has(JSON_TEXT) && node.get(JSON_TEXT).isTextual()) {
-                sb.append(node.get(JSON_TEXT).asText()).append("\n");
-            }
-            node.elements().forEachRemaining(child -> walkForTextKeys(child, sb));
-            return;
-        }
-        if (node.isArray()) {
-            node.elements().forEachRemaining(child -> walkForTextKeys(child, sb));
-        }
+        return markdown.isTextual() ? markdown.asText() : "";
     }
 }

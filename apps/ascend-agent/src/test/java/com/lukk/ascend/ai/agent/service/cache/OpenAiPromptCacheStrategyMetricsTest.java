@@ -43,32 +43,6 @@ class OpenAiPromptCacheStrategyMetricsTest {
     }
 
     @Test
-    @DisplayName("recordOutcome grows gen_ai input usage by the stub prompt tokens")
-    void recordOutcome_RegistersGenAiInputUsage() {
-        // given
-        MeterRegistry registry = new SimpleMeterRegistry();
-        OpenAiPromptCacheStrategy strategy = new OpenAiPromptCacheStrategy("openai", registry);
-
-        OpenAiApi.Usage.PromptTokensDetails details = new OpenAiApi.Usage.PromptTokensDetails(0, 128);
-        OpenAiApi.Usage native_ = new OpenAiApi.Usage(100, 1024, 1124, details, null);
-        Usage usage = new DefaultUsage(1024, 100, 1124, native_);
-        ChatResponseMetadata md = ChatResponseMetadata.builder().usage(usage).build();
-        ChatResponse response = mock(ChatResponse.class);
-        when(response.getMetadata()).thenReturn(md);
-
-        // when
-        strategy.recordOutcome("user", response);
-
-        // then
-        Counter counter = registry.find("gen_ai.client.token.usage")
-                .tag("gen_ai_system", "openai")
-                .tag("gen_ai_token_type", "input")
-                .counter();
-        assertThat(counter).isNotNull();
-        assertThat(counter.count()).isEqualTo(1024.0);
-    }
-
-    @Test
     @DisplayName("recordOutcome registers prompt_cache.tokens.read for gemini provider with expected tag")
     void recordOutcome_GeminiProvider_TagsCorrectly() {
         // given

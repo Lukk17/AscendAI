@@ -70,7 +70,7 @@ class FilteredToolCallbackProviderTest {
 
         startupProperties = new McpStartupProperties();
         toolCallbackCache = new McpToolCallbackCache(registry, new McpToolCacheProperties(), Clock.systemUTC());
-        provider = new FilteredToolCallbackProvider(List.of(connectedClient, failedClient), registry, startupProperties, toolCallbackCache);
+        provider = new FilteredToolCallbackProvider(List.of(connectedClient, failedClient), registry, new McpClientHandshake(startupProperties), toolCallbackCache);
     }
 
     @Test
@@ -103,7 +103,7 @@ class FilteredToolCallbackProviderTest {
     @DisplayName("getToolCallbacks with no clients returns empty array")
     void getToolCallbacks_NoClients_ReturnsEmptyArray() {
         // given
-        FilteredToolCallbackProvider emptyProvider = new FilteredToolCallbackProvider(List.of(), registry, startupProperties, toolCallbackCache);
+        FilteredToolCallbackProvider emptyProvider = new FilteredToolCallbackProvider(List.of(), registry, new McpClientHandshake(startupProperties), toolCallbackCache);
         when(registry.connectedNames()).thenReturn(Set.of("ascend-audio-scribe"));
 
         // when
@@ -120,7 +120,7 @@ class FilteredToolCallbackProviderTest {
         when(registry.connectedNames()).thenReturn(Set.of("ascend-audio-scribe"));
 
         FilteredToolCallbackProvider singleProvider = new FilteredToolCallbackProvider(
-                List.of(failedClient), registry, startupProperties, toolCallbackCache);
+                List.of(failedClient), registry, new McpClientHandshake(startupProperties), toolCallbackCache);
 
         // when
         ToolCallback[] callbacks = singleProvider.getToolCallbacks();
@@ -139,7 +139,7 @@ class FilteredToolCallbackProviderTest {
                 .thenReturn(new McpSchema.ListToolsResult(List.of(stubTool("transcribe")), null));
 
         FilteredToolCallbackProvider singleProvider = new FilteredToolCallbackProvider(
-                List.of(connectedClient), registry, startupProperties, toolCallbackCache);
+                List.of(connectedClient), registry, new McpClientHandshake(startupProperties), toolCallbackCache);
 
         // when
         ToolCallback[] callbacks = singleProvider.getToolCallbacks();
@@ -182,7 +182,7 @@ class FilteredToolCallbackProviderTest {
         doThrow(new IllegalStateException("Connection refused")).when(connectedClient).initialize();
 
         FilteredToolCallbackProvider singleProvider = new FilteredToolCallbackProvider(
-                List.of(connectedClient), registry, startupProperties, toolCallbackCache);
+                List.of(connectedClient), registry, new McpClientHandshake(startupProperties), toolCallbackCache);
 
         // when
         ToolCallback[] callbacks = singleProvider.getToolCallbacks();
@@ -204,7 +204,7 @@ class FilteredToolCallbackProviderTest {
 
         // when
         FilteredToolCallbackProvider singleProvider = new FilteredToolCallbackProvider(
-                List.of(connectedClient), registry, startupProperties, toolCallbackCache);
+                List.of(connectedClient), registry, new McpClientHandshake(startupProperties), toolCallbackCache);
 
         // then
         assertThat(singleProvider.getToolCallbacks()).hasSize(1);
@@ -235,7 +235,7 @@ class FilteredToolCallbackProviderTest {
         }).when(connectedClient).initialize();
 
         FilteredToolCallbackProvider singleProvider = new FilteredToolCallbackProvider(
-                List.of(connectedClient), registry, startupProperties, toolCallbackCache);
+                List.of(connectedClient), registry, new McpClientHandshake(startupProperties), toolCallbackCache);
 
         CountDownLatch startLine = new CountDownLatch(1);
         Callable<ToolCallback[]> discovery = () -> {

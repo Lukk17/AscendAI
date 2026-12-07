@@ -10,6 +10,27 @@ workflow does not read; if the two ever disagree, this file wins for release pur
 
 ## [0.1.3] - <commit date>
 
+### Added
+- An MCP server recorded `FAILED`, at startup or after a stale session, is retried in the background every
+  `app.mcp.reconnect.interval` (default `60s`, environment variable `APP_MCP_RECONNECT_INTERVAL`, passed by
+  `compose.yaml`) on Spring Boot's task scheduler, so a server that starts after the agent, such as ascend-web-hunter,
+  is connected without a restart. A success writes one INFO line and its tools are offered from the next prompt on. A
+  retry and a stale-session reconnect of one client share one gate (`McpClientHandshake`), so they never run at once.
+  `spring.task.scheduling.pool.size` is `2`, so a retry against a stalled server never holds back the S3 inbound
+  poller. See the 2026-12-07 amendment of ADR-008.
+
+### Fixed
+- PDF pages and Office files reach Docling with `to_formats=md` and `image_export_mode=placeholder` as multipart form
+  fields. The query string `?to_formats=json` the client sent before is ignored by docling-serve, which then answered
+  its default Markdown with every picture embedded as base64, and that text reached the vector store. The client reads
+  `document.md_content` only, and the `text_content`, `html_content` and plain `text` key fallbacks are gone.
+- The token usage counter `gen_ai.client.token.usage` has one source, Spring AI's chat model observation. The agent's
+  own `GenAiTokenUsageRecorder` registered the same name with other tag keys, which the Prometheus registry refused
+  with "Prometheus requires that all meters with the same name have the same set of tag keys". It is removed. Each chat
+  model reports its configured provider name as `gen_ai.system` (`ProviderChatModelObservationConvention`), so
+  `gemini`, `minimax` and `lmstudio` keep their own series instead of counting as `openai`. Memory extraction and
+  compaction calls count too.
+
 ### Changed
 - The object store address is configurable. `app.s3.endpoint` reads `OBJECT_STORE_S3_PUBLIC_ENDPOINT` on a host run, and under the
   `docker` profile `app.s3.endpoint` reads `OBJECT_STORE_S3_ENDPOINT` and `app.s3.public-endpoint` reads

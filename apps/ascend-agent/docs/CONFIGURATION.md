@@ -85,6 +85,7 @@ time via the `model` form field; these are the shipped defaults.
 | `APP_MEMORY_CHATHISTORY_REDIS_ENABLED` | No       | Chat-history Redis backend toggle (default `true`).                                          |
 | `APP_MEMORY_CHATHISTORY_POSTGRES_ENABLED` | No    | Chat-history Postgres backend toggle (default `true`).                                       |
 | `APP_MEMORY_CHATHISTORY_COMPACTION_ENABLED` | No | Async summarisation of older chat turns (default `true`).                                    |
+| `APP_MCP_RECONNECT_INTERVAL` | No                 | How often an MCP server recorded `FAILED` is tried again, bound to `app.mcp.reconnect.interval` (default `60s`). |
 | `OTEL_SERVICE_NAME`          | No                 | Service name carried on every exported span. Fixed in `compose.yaml` as `ascend-agent`.      |
 | `OTEL_RESOURCE_ATTRIBUTES`   | No                 | Resource attributes carried on every exported span. Fixed in `compose.yaml` as `service.version=0.1.3`. |
 | `OBJECT_STORE_S3_ENDPOINT`   | No                 | Object-store address the container reaches, bound to `app.s3.endpoint` by the `docker` profile (default `http://host.docker.internal:4566`). Shared with ascend-ocr and ascend-web-hunter in `compose.yaml`. |
@@ -208,6 +209,10 @@ Boot env-var binding (uppercase, dots and dashes to underscores).
 - **`spring.ai.mcp.client.*`**. MCP server URLs for Weather, ascend-audio-scribe, ascend-web-hunter.
 - **`app.mcp.tool-cache.ttl`** (`60s`). How long the MCP tool listing is reused while the set of connected servers is
   unchanged. `0s` lists tools on every prompt. See ADR-010.
+- **`app.mcp.reconnect.interval`** (`60s`). How often an MCP server recorded `FAILED` is tried again in the
+  background, so a server that starts after the agent is connected without a restart. See ADR-008.
+- **`spring.task.scheduling.pool.size`** (`2`). Threads of Spring Boot's task scheduler, shared by the MCP retry and
+  the S3 inbound poller. See ADR-008.
 
 The Qdrant collections (`ascendai-768` and `ascendai-1536`) are auto-created at startup; the active collection comes
 from the chosen embedding provider's vector dimensions.

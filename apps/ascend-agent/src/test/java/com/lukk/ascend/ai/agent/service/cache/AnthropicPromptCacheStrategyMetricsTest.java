@@ -65,28 +65,4 @@ class AnthropicPromptCacheStrategyMetricsTest {
         assertThat(counter.count()).isEqualTo(350.0);
     }
 
-    @Test
-    @DisplayName("recordOutcome grows gen_ai input usage by the stub prompt tokens")
-    void recordOutcome_RegistersGenAiInputUsage() {
-        // given
-        MeterRegistry registry = new SimpleMeterRegistry();
-        AnthropicPromptCacheStrategy strategy = new AnthropicPromptCacheStrategy(registry);
-
-        AnthropicApi.Usage native_ = new AnthropicApi.Usage(512, 100, 0, 0);
-        Usage usage = new DefaultUsage(512, 100, 612, native_);
-        ChatResponseMetadata md = ChatResponseMetadata.builder().usage(usage).build();
-        ChatResponse response = mock(ChatResponse.class);
-        when(response.getMetadata()).thenReturn(md);
-
-        // when
-        strategy.recordOutcome("user", response);
-
-        // then
-        Counter counter = registry.find("gen_ai.client.token.usage")
-                .tag("gen_ai_system", "anthropic")
-                .tag("gen_ai_token_type", "input")
-                .counter();
-        assertThat(counter).isNotNull();
-        assertThat(counter.count()).isEqualTo(512.0);
-    }
 }

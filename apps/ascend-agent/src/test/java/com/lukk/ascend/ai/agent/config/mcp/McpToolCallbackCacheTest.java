@@ -54,7 +54,7 @@ class McpToolCallbackCacheTest {
         cacheProperties.setTtl(TTL);
         toolCallbackCache = new McpToolCallbackCache(registry, cacheProperties, clock);
         provider = new FilteredToolCallbackProvider(
-                List.of(scribeClient, weatherClient), registry, new McpStartupProperties(), toolCallbackCache);
+                List.of(scribeClient, weatherClient), registry, new McpClientHandshake(new McpStartupProperties()), toolCallbackCache);
     }
 
     @Test
@@ -155,7 +155,7 @@ class McpToolCallbackCacheTest {
         McpToolCacheProperties disabled = new McpToolCacheProperties();
         disabled.setTtl(Duration.ZERO);
         FilteredToolCallbackProvider uncached = new FilteredToolCallbackProvider(List.of(scribeClient), registry,
-                new McpStartupProperties(), new McpToolCallbackCache(registry, disabled, clock));
+                new McpClientHandshake(new McpStartupProperties()), new McpToolCallbackCache(registry, disabled, clock));
         registry.record(SCRIBE, SCRIBE_URL, McpClientStatus.CONNECTED);
 
         // when
