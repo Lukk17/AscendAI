@@ -430,6 +430,21 @@ opened in an intervention window showed only a small empty frame.
   checks each of these without the managed policy, which stays the second barrier.
 - http and https requests, those of the viewer included, pass the guard and the tunnel as before.
 
+## Amendment, 2026-12-07 (release run 47878265118): the arm64 image installs the policy where its Chromium reads it
+
+The amendments of 2026-12-03 say the bundled Chromium is Chrome for Testing and reads only
+`/etc/opt/chrome_for_testing/policies`. That holds on linux/amd64 only. Playwright 1.60.0 downloads Chrome for Testing
+for linux/amd64 and its own Chromium build for linux/arm64 (`chrome-linux/chrome`, marked "non-cft build" in its
+registry), and that build reads `/etc/chromium/policies`.
+
+- Measured with `strings` on the binaries of revision 1223 in the pinned base image: the amd64
+  `chrome-linux64/chrome` names only `/etc/opt/chrome_for_testing/policies`, the arm64 `chrome-linux/chrome` names
+  only `/etc/chromium/policies`. The release run failed in the arm64 build at the check that the binary names the
+  Chrome for Testing folder, so no arm64 image without the policy was published.
+- The image installs `novnc/chromium-policy.json` as `ascend-web-hunter.json` under `managed/` of both folders. The
+  build reads the one policy folder each bundled Chromium binary names and refuses the image when a binary names none,
+  names more than one, or names a folder without the policy.
+
 ## Context
 
 `is_safe_external_url` resolves a hostname with `socket.getaddrinfo`, checks every address it gets back against the

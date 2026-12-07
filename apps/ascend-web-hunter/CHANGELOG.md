@@ -558,6 +558,10 @@ after the last of them.
   and the settings refuse a path that is not a database number, port 0 and `redis+unix`. The readiness probe pings
   through the shared Redis client, the read cache purge subscriber pings its own connection, and the crawl worker and
   shutdown log lines show no exception text. ADR-012 and ADR-022 D10 record it.
+- The linux/arm64 image installs the window's Chromium policy too. Playwright and Patchright ship Chrome for Testing,
+  which reads `/etc/opt/chrome_for_testing/policies`, only on linux/amd64, and on linux/arm64 a Chromium build that
+  reads `/etc/chromium/policies`, so the image installs the policy in both folders. The build refuses an image whose
+  bundled Chromium binary names no policy folder, or more than one, or a folder without the policy. ADR-012 records it.
 - The NoVNC desktop no longer lets the human start a program. fluxbox ran with its stock keys and menus, so Alt+F2
   opened `fbrun` and a right click on the desktop opened a menu, and from there any command could read the service
   secrets. Both fluxbox now read the read-only configuration of `novnc/fluxbox/`, which binds no key, click or menu

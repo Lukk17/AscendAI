@@ -63,10 +63,13 @@ RUN python -m camoufox fetch
 USER root
 
 COPY novnc/chromium-policy.json /etc/opt/chrome_for_testing/policies/managed/ascend-web-hunter.json
+COPY novnc/chromium-policy.json /etc/chromium/policies/managed/ascend-web-hunter.json
 RUN for driver in patchright playwright; do \
         chrome="$(python -c "from ${driver}.sync_api import sync_playwright; manager = sync_playwright().start(); print(manager.chromium.executable_path); manager.stop()")" && \
         test -x "${chrome}" && \
-        grep -qaF /etc/opt/chrome_for_testing/policies "${chrome}" || exit 1; \
+        policies="$(grep -aoE '/etc/[a-z_/]+/policies' "${chrome}" | sort -u)" && \
+        test "$(printf '%s\n' "${policies}" | wc -l)" -eq 1 && \
+        test -f "${policies}/managed/ascend-web-hunter.json" || exit 1; \
     done
 
 COPY novnc/fluxbox/ /etc/ascend-web-hunter/fluxbox/
