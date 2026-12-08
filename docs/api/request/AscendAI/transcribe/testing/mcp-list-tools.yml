@@ -39,13 +39,13 @@ runtime:
             const envelope = JSON.parse(dataLine.replace(/^data:\s*/, ""));
             const tools = envelope.result.tools;
             expect(tools).to.be.an("array");
-            expect(tools.length).to.be.at.least(5);
+            expect(tools.length).to.be.at.least(6);
             const byName = {};
             tools.forEach(function (t) { byName[t.name] = t; });
-            ["transcribe_local", "transcribe_openai", "transcribe_hf", "transcribe_audacity", "health"].forEach(function (name) {
+            ["transcribe_local", "transcribe_openai", "transcribe_hf", "transcribe_audacity", "transcribe_tracks", "health"].forEach(function (name) {
                 expect(byName[name]).to.be.ok;
             });
-            ["transcribe_local", "transcribe_openai", "transcribe_hf", "transcribe_audacity"].forEach(function (name) {
+            ["transcribe_local", "transcribe_openai", "transcribe_hf", "transcribe_audacity", "transcribe_tracks"].forEach(function (name) {
                 const tool = byName[name];
                 expect(tool.inputSchema.properties).to.have.property("audio_uri");
                 expect(tool.description).to.be.a("string").and.not.empty;
@@ -60,6 +60,9 @@ runtime:
             expect(byName.transcribe_audacity.inputSchema.properties).to.have.property("provider");
             expect(byName.transcribe_audacity.inputSchema.properties).to.have.property("model");
             expect(byName.transcribe_audacity.inputSchema.properties).to.have.property("language");
+            expect(byName.transcribe_tracks.inputSchema.properties).to.have.property("provider");
+            expect(byName.transcribe_tracks.inputSchema.properties).to.have.property("model");
+            expect(byName.transcribe_tracks.inputSchema.properties).to.have.property("language");
         });
 
 settings:

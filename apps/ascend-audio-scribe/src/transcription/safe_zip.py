@@ -1,18 +1,39 @@
+import contextlib
 import zipfile
-from collections.abc import Collection
+import zlib
+from collections.abc import Callable, Collection
 from pathlib import Path
+from typing import TypeVar
 
 from src.api.exception_handlers import FileSizeExceededError
 from src.config.config import settings
 from src.transcription.audio_conversion import safe_token
 
 ROOT_REMOVED_MESSAGE = "The extraction folder was removed."
+INVALID_ZIP_MESSAGE = "The file is not a valid zip."
+
+_CORRUPT_ZIP_ERRORS = (zipfile.BadZipFile, zlib.error)
+
+_ZipResult = TypeVar("_ZipResult")
 
 
 def _check_zip_size_cap(total_uncompressed: int) -> None:
     cap = settings.MAX_ZIP_UNCOMPRESSED_BYTES
     if total_uncompressed > cap:
         raise FileSizeExceededError(f"Zip uncompressed size exceeds {cap} bytes")
+
+
+def _check_entry_count(zip_ref: zipfile.ZipFile) -> None:
+    cap = settings.MAX_ZIP_ENTRIES
+    if len(zip_ref.infolist()) > cap:
+        raise ValueError(f"The zip holds more than {cap} entries.")
+
+
+def _read_zip(zip_path: str, read: Callable[[zipfile.ZipFile], _ZipResult]) -> _ZipResult:
+    with contextlib.suppress(*_CORRUPT_ZIP_ERRORS), zipfile.ZipFile(zip_path, "r") as zip_ref:
+        _check_entry_count(zip_ref)
+        return read(zip_ref)
+    raise ValueError(INVALID_ZIP_MESSAGE)
 
 
 def _check_root_still_exists(root: Path) -> None:
@@ -67,9 +88,40 @@ def _stream_member_to_disk(
             dst.write(chunk)
 
 
+def _extract_members(
+    zip_ref: zipfile.ZipFile, root: Path, members: Collection[str] | None
+) -> dict[str, Path]:
+    total_uncompressed = 0
+    extracted: dict[str, Path] = {}
+
+    for member in zip_ref.infolist():
+        name = member.filename
+        if members is not None and name not in members:
+            continue
+
+        total_uncompressed += member.file_size
+        _check_zip_size_cap(total_uncompressed)
+        _check_root_still_exists(root)
+
+        if not name or name.endswith("/"):
+            _handle_zip_directory_entry(name, root)
+            continue
+
+        target = _resolve_zip_member_target(name, root)
+        _stream_member_to_disk(zip_ref, member, target, root)
+        extracted[name] = target
+
+    return extracted
+
+
 def zip_member_names(zip_path: str) -> list[str]:
-    with zipfile.ZipFile(zip_path, "r") as zip_ref:
-        return zip_ref.namelist()
+    """List every entry name of a zip without unpacking anything.
+
+    Raises:
+        ValueError: when the file is not a valid zip or holds more than MAX_ZIP_ENTRIES entries.
+    """
+
+    return _read_zip(zip_path, zipfile.ZipFile.namelist)
 
 
 def safe_zip_extract(
@@ -90,31 +142,11 @@ def safe_zip_extract(
         every extracted file, keyed by its member name inside the zip.
 
     Raises:
-        ValueError: when a member escapes the folder.
+        ValueError: when a member escapes the folder, the file is not a valid zip, or it holds more than
+            MAX_ZIP_ENTRIES entries.
         FileSizeExceededError: when the unpacked members exceed MAX_ZIP_UNCOMPRESSED_BYTES.
         FileNotFoundError: when the folder was removed while unpacking.
     """
 
     root = Path(extraction_dir).resolve()
-    total_uncompressed = 0
-    extracted: dict[str, Path] = {}
-
-    with zipfile.ZipFile(zip_path, "r") as zip_ref:
-        for member in zip_ref.infolist():
-            name = member.filename
-            if members is not None and name not in members:
-                continue
-
-            total_uncompressed += member.file_size
-            _check_zip_size_cap(total_uncompressed)
-            _check_root_still_exists(root)
-
-            if not name or name.endswith("/"):
-                _handle_zip_directory_entry(name, root)
-                continue
-
-            target = _resolve_zip_member_target(name, root)
-            _stream_member_to_disk(zip_ref, member, target, root)
-            extracted[name] = target
-
-    return extracted
+    return _read_zip(zip_path, lambda zip_ref: _extract_members(zip_ref, root, members))

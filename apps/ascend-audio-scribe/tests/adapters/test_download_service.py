@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -16,7 +16,7 @@ def _fake_guarded(response: "_FakeResponse") -> Any:
     import contextlib as _ctx
 
     @_ctx.asynccontextmanager
-    async def _cm() -> AsyncIterator["_FakeResponse"]:
+    async def _cm() -> AsyncGenerator["_FakeResponse", None]:
         # when
         yield response
 

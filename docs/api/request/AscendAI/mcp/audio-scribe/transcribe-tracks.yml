@@ -1,0 +1,65 @@
+info:
+  name: transcribe-tracks
+  type: http
+  seq: 8
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7017/mcp"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Accept
+      value: application/json, text/event-stream
+    - name: MCP-Session-Id
+      value: "{{mcp_session_id}}"
+    - name: MCP-Protocol-Version
+      value: "{{mcp_protocol_version}}"
+  body:
+    type: json
+    data: |-
+      {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "method": "tools/call",
+        "params": {
+          "name": "transcribe_tracks",
+          "arguments": {
+            "audio_uri": "{{tracks_zip_uri_docker}}",
+            "provider": "openai",
+            "model": "whisper-1",
+            "language": "en"
+          }
+        }
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 200", function () {
+            expect(res.getStatus()).to.equal(200);
+        });
+        test("transcribe_tracks returns a success envelope with a transcription per speaker", function () {
+            const sseBody = res.getBody();
+            const dataLine = String(sseBody).split("\n").find(function (line) { return line.indexOf("data:") === 0; });
+            const envelope = JSON.parse(dataLine.replace(/^data:\s*/, ""));
+            const payload = JSON.parse(envelope.result.content[0].text);
+            expect(payload.status).to.equal("success");
+            expect(payload).to.have.property("source");
+            expect(payload.source).to.equal("openai");
+            expect(payload).to.have.property("model");
+            expect(payload.model).to.equal("whisper-1");
+            expect(payload).to.have.property("language");
+            expect(payload.language).to.equal("en");
+            expect(payload).to.have.property("transcription");
+            expect(payload.transcription).to.include("] [Adam] ");
+            expect(payload.transcription).to.include("] [Beata] ");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

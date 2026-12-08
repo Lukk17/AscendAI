@@ -13,8 +13,8 @@ workflow does not read; if the two ever disagree, this file wins for release pur
 ### Added
 - `POST /api/v1/transcribe/tracks` and the MCP tool `transcribe_tracks` transcribe one meeting recorded as one audio
   file per speaker, all starting at the same moment, sent as one `.zip`. Examples are a Zoom recording with a separate
-  audio file per participant and a Craig per-person download. Every `.m4a`, `.mp3`, `.wav`, `.flac`, `.ogg` or `.au`
-  file in the zip is one track, other files and folders are ignored. The lines of all speakers are merged in time
+  audio file per participant and a Craig per-person download. Every `.m4a`, `.aac`, `.opus`, `.mp3`, `.wav`, `.flac`,
+  `.ogg` or `.au` file in the zip is one track (`.aac` and `.opus` on this route only, the `/audacity` list is unchanged), other files and folders are ignored. The lines of all speakers are merged in time
   order as `[HH:MM:SS] [Speaker] text`, the same layout `/api/v1/transcribe/audacity` answers with. The route takes the
   same form fields, defaults, direct file answer (`transcript_tracks.md`), progress events and `RATE_LIMIT_TRANSCRIBE`
   limit as `/audacity`. The tool takes the address of the zip in `audio_uri`, never its bytes (ADR-001 amendment of
@@ -28,8 +28,17 @@ workflow does not read; if the two ever disagree, this file wins for release pur
   download limit `MAX_DOWNLOAD_BYTES` and the unpacked size limit `MAX_ZIP_UNCOMPRESSED_BYTES`, counted over the audio
   files, apply. Every temporary file is removed on success, on failure and when the request is cancelled during the
   work. The log names a track by its number, never by its speaker name.
+- `MAX_ZIP_ENTRIES` (default `1000`) limits the entries of a zip sent to `/audacity`, `/tracks`, `transcribe_audacity`
+  or `transcribe_tracks`, checked on the entry list before anything is unpacked. `MAX_SPEAKER_TRACKS` (default `50`)
+  limits the audio files of a zip sent to `/tracks` or `transcribe_tracks`. Both refuse with `400` and code
+  `validation`, with the detail `The zip holds more than <limit> entries.` or
+  `The zip holds more than <limit> speaker tracks.`
 
 ### Changed
+- A file that is not a zip, or a damaged zip, sent to `/audacity` or `/tracks`, with or without `stream`, or to
+  `transcribe_audacity` or `transcribe_tracks`, is refused with `400` and code `validation` (a `validation: ` tool
+  error on MCP) and the fixed detail `The file is not a valid zip.`, with no path and no inner zip error. It used to
+  answer `500` with code `internal` and log a traceback.
 - The zip extraction guard and the ffmpeg conversion moved out of the Audacity parser into
   `src/transcription/safe_zip.py` and `src/transcription/audio_conversion.py`, which both zip routes share (ADR-004
   amendment of 2026-12-08). The `413` detail of an oversized zip now reads `Zip uncompressed size exceeds <cap> bytes`

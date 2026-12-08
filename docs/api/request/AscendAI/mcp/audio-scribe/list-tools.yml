@@ -42,6 +42,7 @@ runtime:
             expect(toolNames).to.include("transcribe_openai");
             expect(toolNames).to.include("transcribe_hf");
             expect(toolNames).to.include("transcribe_audacity");
+            expect(toolNames).to.include("transcribe_tracks");
             expect(toolNames).to.include("health");
         });
 

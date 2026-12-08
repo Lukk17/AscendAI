@@ -513,3 +513,15 @@ def test_extract_standard_tracks_logs_track_numbers_and_no_participant_name(
     assert "Track 1/2 extracted in" in caplog.text
     assert "Could not find 1 of 2 audio block files of clip 1." in caplog.text
     assert "Track 2/2 is empty. Skipping." in caplog.text
+
+
+def test_build_au_file_map_keeps_its_own_audio_list_without_the_track_only_formats(tmp_path: Path) -> None:
+    # given
+    for name in ("block.au", "clip.wav", "voice.aac", "voice.opus"):
+        (tmp_path / name).write_bytes(b"x")
+
+    # when
+    au_file_map = ap._build_au_file_map(str(tmp_path))
+
+    # then
+    assert sorted(au_file_map) == ["block.au", "clip.wav"]

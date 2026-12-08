@@ -1,3 +1,4 @@
+import re
 import stat
 import zipfile
 from pathlib import Path
@@ -7,6 +8,7 @@ import pytest
 from src.api.exception_handlers import FileSizeExceededError
 from src.config.config import settings
 from src.transcription import safe_zip as sz
+from tests.conftest import INVALID_ZIP_DETAIL, INVALID_ZIPS, write_zip
 
 
 def test_safe_zip_extract_rejects_traversal(tmp_path: Path) -> None:
@@ -179,3 +181,87 @@ def test_zip_member_names_lists_every_entry_without_unpacking(tmp_path: Path) ->
 
     # when / then
     assert sz.zip_member_names(str(zip_path)) == ["a.wav", "folder/"]
+
+
+@pytest.mark.parametrize("raw", INVALID_ZIPS.values(), ids=INVALID_ZIPS.keys())
+def test_safe_zip_extract_refuses_an_invalid_zip_with_one_fixed_detail_and_no_zip_error_attached(
+    tmp_path: Path, raw: bytes
+) -> None:
+    # given
+    zip_path = tmp_path / "bad.zip"
+    zip_path.write_bytes(raw)
+    extract = tmp_path / "out"
+    extract.mkdir()
+
+    # when
+    with pytest.raises(ValueError, match=rf"^{re.escape(INVALID_ZIP_DETAIL)}$") as exc_info:
+        sz.safe_zip_extract(str(zip_path), str(extract))
+
+    # then
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__context__ is None
+
+
+@pytest.mark.parametrize("name", ["not_a_zip", "cut_short"])
+def test_zip_member_names_refuses_an_invalid_zip_with_one_fixed_detail_and_no_zip_error_attached(
+    tmp_path: Path, name: str
+) -> None:
+    # given
+    zip_path = tmp_path / "bad.zip"
+    zip_path.write_bytes(INVALID_ZIPS[name])
+
+    # when
+    with pytest.raises(ValueError, match=rf"^{re.escape(INVALID_ZIP_DETAIL)}$") as exc_info:
+        sz.zip_member_names(str(zip_path))
+
+    # then
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__context__ is None
+
+
+def test_safe_zip_extract_refuses_more_entries_than_the_limit_before_unpacking_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    zip_path = tmp_path / "many.zip"
+    write_zip(zip_path, {"a.wav": b"a", "b.wav": b"b", "folder/": b""})
+    extract = tmp_path / "out"
+    extract.mkdir()
+    monkeypatch.setattr(settings, "MAX_ZIP_ENTRIES", 2)
+
+    # when
+    with pytest.raises(ValueError, match=r"^The zip holds more than 2 entries\.$"):
+        sz.safe_zip_extract(str(zip_path), str(extract), members={"a.wav"})
+
+    # then
+    assert list(extract.iterdir()) == []
+
+
+def test_zip_member_names_refuses_more_entries_than_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    zip_path = tmp_path / "many.zip"
+    write_zip(zip_path, {"a.wav": b"a", "b.wav": b"b", "c.wav": b"c"})
+    monkeypatch.setattr(settings, "MAX_ZIP_ENTRIES", 2)
+
+    # when / then
+    with pytest.raises(ValueError, match=r"^The zip holds more than 2 entries\.$"):
+        sz.zip_member_names(str(zip_path))
+
+
+def test_safe_zip_extract_accepts_a_zip_with_exactly_the_entry_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    zip_path = tmp_path / "limit.zip"
+    write_zip(zip_path, {"a.wav": b"a", "b.wav": b"b"})
+    extract = tmp_path / "out"
+    extract.mkdir()
+    monkeypatch.setattr(settings, "MAX_ZIP_ENTRIES", 2)
+
+    # when
+    extracted = sz.safe_zip_extract(str(zip_path), str(extract))
+
+    # then
+    assert sorted(extracted) == ["a.wav", "b.wav"]

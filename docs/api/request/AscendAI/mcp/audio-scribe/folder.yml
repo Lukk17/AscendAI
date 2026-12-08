@@ -7,6 +7,8 @@ request:
   variables:
     - name: audio_uri_docker
       value: "http://host.docker.internal:4566/e2e-fixtures/meeting-clip.wav"
+    - name: tracks_zip_uri_docker
+      value: "http://host.docker.internal:4566/e2e-fixtures/meeting-tracks.zip"
     - name: mcp_session_id
       value: ""
   auth: inherit
@@ -16,4 +18,6 @@ docs:
     Automated test suite for ascend-audio-scribe MCP Server.
 
     When running in docker change audio source to "audio_uri_docker"
+
+    transcribe-tracks reads "tracks_zip_uri_docker", the fixture apps/ascend-audio-scribe/e2e/fixtures/meeting-tracks.zip uploaded to the e2e-fixtures bucket under the key meeting-tracks.zip.
   type: text/markdown

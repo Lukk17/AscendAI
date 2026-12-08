@@ -18,9 +18,10 @@ from src.adapters import download_file_manager
 from src.config.config import settings
 from src.main import app
 from src.transcription import audio_conversion, conversation_merger, tracks_parser
-from tests.conftest import SegmentsOfTrack, copy_source, zip_bytes
+from tests.conftest import INVALID_ZIP_DETAIL, INVALID_ZIPS, SegmentsOfTrack, copy_source, zip_bytes
 
 TRACKS_ROUTE = "/api/v1/transcribe/tracks"
+TRACK_ZIP_ROUTES = [TRACKS_ROUTE, "/api/v1/transcribe/audacity"]
 ZOOM_TRACKS = {
     "audioPioter31138848889.m4a": b"pioter",
     "audioZoomuser11138848889.m4a": b"zoomuser",
@@ -37,6 +38,10 @@ SEGMENTS_BY_SOURCE = {
 
 def _upload(members: dict[str, bytes], filename: str = "meeting.zip") -> dict[str, Any]:
     return {"file": (filename, io.BytesIO(zip_bytes(members)), "application/zip")}
+
+
+def _raw_upload(raw: bytes) -> dict[str, Any]:
+    return {"file": ("meeting.zip", io.BytesIO(raw), "application/zip")}
 
 
 def _runs_outside_the_event_loop() -> bool:
@@ -355,3 +360,85 @@ def test_tracks_logs_no_speaker_name_while_transcribing(
     assert response.status_code == 200
     assert "Zoomuser" not in caplog.text
     assert "Pioter" not in caplog.text
+
+
+@pytest.mark.parametrize("raw", INVALID_ZIPS.values(), ids=INVALID_ZIPS.keys())
+@pytest.mark.parametrize("route", TRACK_ZIP_ROUTES)
+def test_track_zip_route_refuses_an_invalid_zip_as_a_validation_error(
+    client: TestClient, temp_root: Path, route: str, raw: bytes
+) -> None:
+    # when
+    response = client.post(route, files=_raw_upload(raw))
+
+    # then
+    assert response.status_code == 400
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "validation"
+    assert response.json()["detail"] == INVALID_ZIP_DETAIL
+    assert list(temp_root.iterdir()) == []
+
+
+@pytest.mark.parametrize("raw", INVALID_ZIPS.values(), ids=INVALID_ZIPS.keys())
+@pytest.mark.parametrize("route", TRACK_ZIP_ROUTES)
+def test_track_zip_stream_reports_an_invalid_zip_as_a_validation_refusal(
+    client: TestClient, temp_root: Path, caplog: pytest.LogCaptureFixture, route: str, raw: bytes
+) -> None:
+    # given
+    caplog.set_level(logging.DEBUG)
+
+    # when
+    with client.stream("POST", route, files=_raw_upload(raw), data={"stream": "true"}) as response:
+        events = _sse_events(response.read().decode())
+
+    # then
+    assert events[-1] == {"type": "error", "message": INVALID_ZIP_DETAIL}
+    assert any(message.endswith(": refused with validation") for message in caplog.messages)
+    assert all(record.exc_info is None for record in caplog.records)
+    assert list(temp_root.iterdir()) == []
+
+
+@pytest.mark.parametrize("route", TRACK_ZIP_ROUTES)
+def test_track_zip_route_refuses_more_entries_than_the_limit(
+    client: TestClient, temp_root: Path, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    # given
+    monkeypatch.setattr(settings, "MAX_ZIP_ENTRIES", 2)
+
+    # when
+    response = client.post(route, files=_upload(ZOOM_TRACKS))
+
+    # then
+    assert response.status_code == 400
+    assert response.json()["code"] == "validation"
+    assert response.json()["detail"] == "The zip holds more than 2 entries."
+    assert list(temp_root.iterdir()) == []
+
+
+def test_tracks_refuses_more_speaker_tracks_than_the_limit(
+    client: TestClient, temp_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    monkeypatch.setattr(settings, "MAX_SPEAKER_TRACKS", 1)
+
+    # when
+    response = client.post(TRACKS_ROUTE, files=_upload(ZOOM_TRACKS))
+
+    # then
+    assert response.status_code == 400
+    assert response.json()["code"] == "validation"
+    assert response.json()["detail"] == "The zip holds more than 1 speaker tracks."
+    assert list(temp_root.iterdir()) == []
+
+
+def test_tracks_transcribes_aac_and_opus_tracks(client: TestClient, temp_root: Path) -> None:
+    # given
+    members = {"Anna.aac": b"zoomuser", "Bartek.opus": b"pioter"}
+
+    # when
+    response = client.post(TRACKS_ROUTE, files=_upload(members))
+
+    # then
+    assert response.status_code == 200
+    assert response.text == (
+        "[00:00:01] [Anna] First line\n[00:00:04] [Bartek] Second line\n[00:00:07] [Anna] Third line"
+    )

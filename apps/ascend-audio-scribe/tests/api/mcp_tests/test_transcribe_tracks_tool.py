@@ -13,7 +13,7 @@ import src.api.mcp.mcp_server as mcp_module
 from src.api.mcp.mcp_server import mcp
 from src.config.config import settings
 from src.transcription import conversation_merger, tracks_parser
-from tests.conftest import SegmentsOfTrack, copy_source, write_zip
+from tests.conftest import INVALID_ZIP_DETAIL, INVALID_ZIPS, SegmentsOfTrack, copy_source, write_zip
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,9 +51,9 @@ def _zip_in(jail: Path, members: dict[str, bytes]) -> str:
     return zip_path.as_uri()
 
 
-async def _call(arguments: dict[str, Any]) -> Any:
+async def _call(arguments: dict[str, Any], tool_name: str = "transcribe_tracks") -> Any:
     async with Client(mcp) as client:
-        return await client.call_tool("transcribe_tracks", arguments, raise_on_error=False)
+        return await client.call_tool(tool_name, arguments, raise_on_error=False)
 
 
 def _leftovers(folder: Path) -> list[Path]:
@@ -252,3 +252,57 @@ async def test_transcribe_tracks_measures_the_audio_length_outside_the_event_loo
     # then
     assert result.is_error is False
     assert outside_loop == [True]
+
+
+TRACK_ZIP_TOOLS = ["transcribe_tracks", "transcribe_audacity"]
+
+
+@pytest.mark.parametrize("raw", INVALID_ZIPS.values(), ids=INVALID_ZIPS.keys())
+@pytest.mark.parametrize("tool_name", TRACK_ZIP_TOOLS)
+async def test_track_zip_tools_refuse_an_invalid_zip_as_a_validation_error(
+    jail: Path, temp_root: Path, tool_name: str, raw: bytes
+) -> None:
+    # given
+    zip_path = jail / "meeting.zip"
+    zip_path.write_bytes(raw)
+
+    # when
+    result = await _call({"audio_uri": zip_path.as_uri()}, tool_name)
+
+    # then
+    assert result.is_error is True
+    assert _text_of(result) == f"validation: {INVALID_ZIP_DETAIL}"
+    assert _leftovers(temp_root) == []
+
+
+@pytest.mark.parametrize("tool_name", TRACK_ZIP_TOOLS)
+async def test_track_zip_tools_refuse_more_entries_than_the_limit(
+    jail: Path, temp_root: Path, monkeypatch: pytest.MonkeyPatch, tool_name: str
+) -> None:
+    # given
+    uri = _zip_in(jail, {"Anna.m4a": b"zoomuser", "Bartek.m4a": b"pioter", "info.txt": b"i"})
+    monkeypatch.setattr(settings, "MAX_ZIP_ENTRIES", 2)
+
+    # when
+    result = await _call({"audio_uri": uri}, tool_name)
+
+    # then
+    assert result.is_error is True
+    assert _text_of(result) == "validation: The zip holds more than 2 entries."
+    assert _leftovers(temp_root) == []
+
+
+async def test_transcribe_tracks_refuses_more_speaker_tracks_than_the_limit(
+    jail: Path, temp_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    uri = _zip_in(jail, {"Anna.m4a": b"zoomuser", "Bartek.m4a": b"pioter"})
+    monkeypatch.setattr(settings, "MAX_SPEAKER_TRACKS", 1)
+
+    # when
+    result = await _call({"audio_uri": uri})
+
+    # then
+    assert result.is_error is True
+    assert _text_of(result) == "validation: The zip holds more than 1 speaker tracks."
+    assert _leftovers(temp_root) == []

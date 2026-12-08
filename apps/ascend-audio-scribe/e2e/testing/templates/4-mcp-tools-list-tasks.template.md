@@ -24,13 +24,14 @@ Copy this file to `../runs/<UTC-timestamp>_4-mcp-tools-list-tasks.md` before sta
 
 - [ ] Step 1 returns HTTP 200 and the `Mcp-Session-Id` header value is non-empty
 - [ ] Step 2 returns HTTP 200
-- [ ] `result.tools` length ≥ 5
-- [ ] `result.tools` contains entries named `transcribe_local`, `transcribe_openai`, `transcribe_hf`, `transcribe_audacity`, `health`
+- [ ] `result.tools` length ≥ 6
+- [ ] `result.tools` contains entries named `transcribe_local`, `transcribe_openai`, `transcribe_hf`, `transcribe_audacity`, `transcribe_tracks`, `health`
 - [ ] Every transcribe entry's `inputSchema.properties` includes `audio_uri`
 - [ ] `transcribe_openai` `inputSchema.properties` includes `model` and `language`
 - [ ] `transcribe_hf` `inputSchema.properties` includes `model` and `hf_provider`
 - [ ] `transcribe_local` `inputSchema.properties` includes `model`, `language`, `with_timestamps`
 - [ ] `transcribe_audacity` `inputSchema.properties` includes `provider`, `model`, `language`
+- [ ] `transcribe_tracks` `inputSchema.properties` includes `provider`, `model`, `language`
 - [ ] Every transcribe entry's `description` is a non-empty string
 
 ### Verdict

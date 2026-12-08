@@ -21,6 +21,39 @@ def write_zip(zip_path: Path, members: Mapping[str, bytes]) -> None:
     zip_path.write_bytes(zip_bytes(members))
 
 
+_DAMAGED_MEMBER = "Anna.m4a"
+_DAMAGED_MEMBER_DATA_OFFSET = 30 + len(_DAMAGED_MEMBER)
+
+
+def _one_member_zip(compression: int) -> bytearray:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=compression) as zf:
+        zf.writestr(_DAMAGED_MEMBER, b"Anna speaks here " * 20)
+    return bytearray(buffer.getvalue())
+
+
+def _bad_checksum_zip() -> bytes:
+    raw = _one_member_zip(zipfile.ZIP_STORED)
+    raw[_DAMAGED_MEMBER_DATA_OFFSET] ^= 0xFF
+    return bytes(raw)
+
+
+def _bad_compressed_data_zip() -> bytes:
+    raw = _one_member_zip(zipfile.ZIP_DEFLATED)
+    raw[_DAMAGED_MEMBER_DATA_OFFSET : _DAMAGED_MEMBER_DATA_OFFSET + 6] = b"\xff" * 6
+    return bytes(raw)
+
+
+INVALID_ZIP_DETAIL = "The file is not a valid zip."
+
+INVALID_ZIPS: dict[str, bytes] = {
+    "not_a_zip": b"RIFF this is a recording, not a zip",
+    "cut_short": bytes(_one_member_zip(zipfile.ZIP_STORED)[:200]),
+    "bad_checksum": _bad_checksum_zip(),
+    "bad_compressed_data": _bad_compressed_data_zip(),
+}
+
+
 def copy_source(input_path: str, output_path: str) -> None:
     Path(output_path).write_bytes(Path(input_path).read_bytes())
 

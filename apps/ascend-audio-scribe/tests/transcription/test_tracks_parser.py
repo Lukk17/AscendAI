@@ -245,3 +245,53 @@ def test_extract_refuses_two_tracks_with_one_speaker_name_before_unpacking_anyth
 
     # then
     assert list(out.iterdir()) == []
+
+
+def test_extract_accepts_aac_and_opus_tracks(tmp_path: Path, fake_convert: MagicMock) -> None:
+    # given
+    zip_path = tmp_path / "tracks.zip"
+    write_zip(zip_path, {"Anna.aac": b"a", "Bartek.opus": b"b", "Celina.AAC": b"c"})
+    out = tmp_path / "out"
+    out.mkdir()
+
+    # when
+    tracks = tp.extract_tracks_from_zip(str(zip_path), str(out))
+
+    # then
+    assert sorted(tracks) == ["Anna", "Bartek", "Celina"]
+
+
+def test_extract_refuses_more_speaker_tracks_than_the_limit_before_unpacking_anything(
+    tmp_path: Path, fake_convert: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    zip_path = tmp_path / "crowd.zip"
+    write_zip(zip_path, {"Anna.m4a": b"a", "Bartek.m4a": b"b", "Celina.m4a": b"c", "info.txt": b"i"})
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(settings, "MAX_SPEAKER_TRACKS", 2)
+
+    # when
+    with pytest.raises(ValueError, match=r"^The zip holds more than 2 speaker tracks\.$"):
+        tp.extract_tracks_from_zip(str(zip_path), str(out))
+
+    # then
+    assert list(out.iterdir()) == []
+    fake_convert.assert_not_called()
+
+
+def test_extract_accepts_exactly_the_speaker_track_limit(
+    tmp_path: Path, fake_convert: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    zip_path = tmp_path / "pair.zip"
+    write_zip(zip_path, {"Anna.m4a": b"a", "Bartek.m4a": b"b", "info.txt": b"i"})
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(settings, "MAX_SPEAKER_TRACKS", 2)
+
+    # when
+    tracks = tp.extract_tracks_from_zip(str(zip_path), str(out))
+
+    # then
+    assert sorted(tracks) == ["Anna", "Bartek"]

@@ -68,6 +68,12 @@ class Settings(ServiceSettings, McpFetchSettings):
     MAX_ZIP_UNCOMPRESSED_BYTES: int = Field(
         default=5 * 1024 * 1024 * 1024, description="Max cumulative uncompressed size for an uploaded zip"
     )
+    MAX_ZIP_ENTRIES: int = Field(
+        default=1000, ge=1, description="Max entries in an uploaded zip, checked before anything is unpacked"
+    )
+    MAX_SPEAKER_TRACKS: int = Field(
+        default=50, ge=1, description="Max speaker audio files in one zip of per-speaker tracks"
+    )
     UPLOAD_BUFFER_BYTES: int = Field(default=64 * 1024, description="Read/write buffer size for streamed I/O")
 
     LANGUAGE_PATTERN: str = Field(

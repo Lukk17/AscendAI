@@ -112,6 +112,12 @@ local development, set these in your OS environment so they survive shell restar
   (default: empty, so only public addresses are fetched). `compose.yaml` sets `host.docker.internal,localhost,127.0.0.1`
   so an MCP `audio_uri` can reach the host-published S3-compatible object store. It is the outbound direction and a
   different setting from the inbound `MCP_ALLOWED_HOST_HEADERS`.
+- `MAX_ZIP_ENTRIES`. Most entries a zip sent to `/audacity`, `/tracks`, `transcribe_audacity` or `transcribe_tracks` may
+  hold, files and folders together. It is checked on the entry list before anything is unpacked, and a larger zip is
+  refused with `400`, code `validation` and the detail `The zip holds more than <limit> entries.` (default: `1000`).
+- `MAX_SPEAKER_TRACKS`. Most audio files, one per speaker, a zip sent to `/tracks` or `transcribe_tracks` may hold. It
+  is checked before anything is unpacked, and a zip with more is refused with `400`, code `validation` and the detail
+  `The zip holds more than <limit> speaker tracks.` (default: `50`).
 
 When you POST a transcription request you still pass the public model identifier in the `model` field; the
 `transformers` library transparently maps it to the cached files under `HF_HOME`.
@@ -369,10 +375,12 @@ curl.exe -X POST "http://localhost:7017/api/v1/transcribe/hf" -H "Content-Type: 
 
 The zip layout:
 
-- Every file with the extension `.m4a`, `.mp3`, `.wav`, `.flac`, `.ogg` or `.au` is one track. The files may sit in folders inside the zip.
+- Every file with the extension `.m4a`, `.aac`, `.opus`, `.mp3`, `.wav`, `.flac`, `.ogg` or `.au` is one track. The files may sit in folders inside the zip. `.aac` and `.opus` are accepted here only, not in an Audacity project for `/audacity`.
 - Zip only the files of the single participants. The recording folder of Zoom also holds one mixed audio file of everyone, and that file would become one more speaker.
 - Other files are ignored and never unpacked, for example the info text file Craig adds. Folders are ignored, and so are the macOS helper entries under `__MACOSX/` and names that start with `._`.
 - A zip with no audio track is refused with `400` and code `validation`.
+- A zip with more than `MAX_ZIP_ENTRIES` entries (default `1000`) or more than `MAX_SPEAKER_TRACKS` audio files (default `50`) is refused with `400` and code `validation` before anything is unpacked.
+- A file that is not a zip, or a damaged zip, is refused with `400`, code `validation` and the detail `The file is not a valid zip.`, on `/tracks` and `/audacity` alike.
 
 The speaker name is the file name without its extension, used as is. Nothing is replaced, removed or trimmed. So name the files after the people before you zip them. `Anna.m4a` gives the speaker `Anna`. A Zoom file keeps its full name: `audioLukkSarna21138848889.m4a` gives the speaker `audioLukkSarna21138848889`, so rename it to `LukkSarna.m4a` first if you want the line tag `[LukkSarna]`. A Craig file `1-LukkSarna.flac` gives the speaker `1-LukkSarna`. When two files give the same speaker name, for example `LukkSarna.m4a` and `LukkSarna.flac`, or the same file name in two folders, the request is refused with `400` and code `validation`, and the detail names both files. A folder written with a backslash counts as a folder too, so `day1\Anna.m4a` and `day2\Anna.m4a` both give the speaker `Anna`. The speaker names are checked before anything is unpacked.
 
@@ -585,7 +593,7 @@ All errors use [RFC 7807](https://www.rfc-editor.org/rfc/rfc7807) problem docume
 application/problem+json`.
 
 - `400` - validation failure (`ValueError` raised in the request lifecycle, e.g. unsafe URI, unsupported provider,
-  missing API key, or a request the router cannot validate). Body includes `code: "validation"`, `detail` with the service-authored failure reason, and an `errors` array sorted by `field` (each entry has `field` and `message`) when the router rejects the request.
+  missing API key, a file that is not a valid zip, or a request the router cannot validate). Body includes `code: "validation"`, `detail` with the service-authored failure reason, and an `errors` array sorted by `field` (each entry has `field` and `message`) when the router rejects the request.
 - `404` - unknown path (`code: "not_found"`). `405` - wrong method (`code: "method_not_allowed"`, with an `Allow` header).
 - `413` - upload, download, or unpacked zip (Audacity project or speaker tracks) exceeds the configured size cap (`MAX_UPLOAD_BYTES`,
   `MAX_DOWNLOAD_BYTES`, `MAX_ZIP_UNCOMPRESSED_BYTES`; all default 5 GiB) with code `file_too_large`.

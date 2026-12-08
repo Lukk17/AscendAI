@@ -8,7 +8,7 @@
 - The JSON-RPC `result.tools` array advertises **at least** the five transcribe tools (`transcribe_local`,
   `transcribe_openai`, `transcribe_hf`, `transcribe_audacity`, `transcribe_tracks`) plus `health`.
 - Each transcribe tool's `inputSchema.properties` advertises `audio_uri` as a required parameter.
-- `transcribe_local` and `transcribe_audacity` also advertise `model`, `language` (optional).
+- `transcribe_local`, `transcribe_audacity` and `transcribe_tracks` also advertise `model`, `language` (optional).
 - `transcribe_openai` advertises `model`, `language` (optional).
 - `transcribe_hf` advertises `model`, `hf_provider` (optional).
 - No external API (OpenAI, Hugging Face) is invoked. `tools/list` is a pure protocol probe - running the test
@@ -73,14 +73,15 @@ emits a 32 character hexadecimal session id without hyphens).
 
 Step 2 returns HTTP 200. The JSON-RPC `result.tools` array satisfies:
 
-- Length is at least 5.
+- Length is at least 6.
 - Contains entries with `name` equal to each of `transcribe_local`, `transcribe_openai`, `transcribe_hf`,
-  `transcribe_audacity`, `health`.
+  `transcribe_audacity`, `transcribe_tracks`, `health`.
 - Every transcribe entry's `inputSchema.properties` includes `audio_uri`.
 - `transcribe_openai` entry's `inputSchema.properties` includes `model` and `language`.
 - `transcribe_hf` entry's `inputSchema.properties` includes `model` and `hf_provider`.
 - `transcribe_local` entry's `inputSchema.properties` includes `model`, `language`, `with_timestamps`.
 - `transcribe_audacity` entry's `inputSchema.properties` includes `provider`, `model`, `language`.
+- `transcribe_tracks` entry's `inputSchema.properties` includes `provider`, `model`, `language`.
 - Every transcribe entry's `description` is a non-empty string.
 
 ## Fixtures
