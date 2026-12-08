@@ -1,11 +1,11 @@
 ---
 name: ascend-audio-scribe
-description: Transcribe audio (speech-to-text) via the self-hosted ascend-audio-scribe service. Use this whenever the user wants the spoken content of an audio or video file as text - meeting recordings, voice notes, podcasts, interviews, lectures, Discord/Craig recordings, Audacity multi-track sessions. Trigger on phrases like "transcribe this", "what's said in this audio", "turn this recording into text", or any file path ending in .mp3 / .wav / .m4a / .ogg / .flac / .zip (Audacity).
+description: Transcribe audio (speech-to-text) via the self-hosted ascend-audio-scribe service. Use this whenever the user wants the spoken content of an audio or video file as text - meeting recordings, voice notes, podcasts, interviews, lectures, Discord/Craig recordings, Audacity multi-track sessions, Zoom recordings with one audio file per participant. Trigger on phrases like "transcribe this", "what's said in this audio", "turn this recording into text", or any file path ending in .mp3 / .wav / .m4a / .ogg / .flac / .zip (Audacity project or one audio file per speaker).
 ---
 
 # Ascend Audio Scribe
 
-Speech-to-text with three swappable backends and one specialised endpoint for multi-track Audacity / Craig recordings. All endpoints accept a multipart `file` upload and return a Markdown transcript.
+Speech-to-text with three swappable backends and two specialised endpoints for multi-speaker recordings: one for Audacity / Craig projects, one for a zip of one audio file per speaker. All endpoints accept a multipart `file` upload and return a Markdown transcript.
 
 ## Base URL
 
@@ -18,11 +18,12 @@ All under `/api/v1/transcribe`. Each takes a `file` form field plus a few option
 - `POST /local` - local faster-whisper on the host GPU. Best when the file is sensitive (no third-party API), GPU is available, or you want timestamps. Form fields: `file`, `model` (default `Systran/faster-whisper-large-v3`), `language` (auto if omitted), `with_timestamps` (default false), `stream`.
 - `POST /openai` - OpenAI Whisper API. Best for short clips when you want the highest-quality general-purpose result and don't need timestamps. Server handles chunking for files >25MB. Form fields: `file`, `model` (default `whisper-1`), `language`, `stream`.
 - `POST /hf` - Hugging Face Inference. Use when the user names a specific HF model or you want to avoid OpenAI. Form fields: `file`, `model` (default `openai/whisper-large-v3`), `hf_provider` (default `hf-inference`), `stream`.
-- `POST /audacity` - multi-track `.zip` (Audacity `.aup` project, or a Craig Bot dump). Extracts each track, transcribes them with whichever backend you pick, and merges chronologically into `[HH:MM:SS] [Speaker] …` lines. Form fields: `file` (must be `.zip`), `provider` (`local` / `openai` / `hf`, default `local`), `model`, `language`, `hf_provider`, `stream`.
+- `POST /audacity` - multi-track `.zip` (Audacity `.aup` project, or a Craig Bot dump). Extracts each track, transcribes them with whichever backend you pick, and merges chronologically into `[HH:MM:SS] [Speaker] …` lines. Form fields: `file` (must be `.zip`), `provider` (`local` / `openai` / `huggingface`, default `local`), `model`, `language`, `hf_provider`, `stream`.
+- `POST /tracks` - one meeting recorded as one audio file per speaker, all starting at the same moment, uploaded as one `.zip` (a Zoom recording with a separate audio file per participant, or a Craig per-person download). Every `.m4a`, `.mp3`, `.wav`, `.flac`, `.ogg` or `.au` file is one track, other files are ignored. Zip only the files of the single participants: the recording folder of Zoom also holds one mixed audio file of everyone, which would become one more speaker. The speaker name is the file name without its extension, used as is, so rename the files after the people before zipping (`audioLukkSarna21138848889.m4a` would show as `[audioLukkSarna21138848889]`, rename it to `LukkSarna.m4a` to get `[LukkSarna]`). Two files with the same speaker name, or a zip with no audio file, are refused with 400. Same form fields and merged `[HH:MM:SS] [Speaker] …` output as `/audacity`.
 
 ## Picking a backend
 
-Default to `local` when the host has a GPU - it's free, private, and supports timestamps. Switch to `openai` for short clips where quality matters and the recording is non-sensitive. Use `hf` only when the user pins a specific HF model. For multi-speaker or Discord/Craig recordings always use `/audacity`.
+Default to `local` when the host has a GPU - it's free, private, and supports timestamps. Switch to `openai` for short clips where quality matters and the recording is non-sensitive. Use `hf` only when the user pins a specific HF model. For an Audacity project or a Craig Audacity export use `/audacity`. For a zip of plain audio files, one per speaker (Zoom per-participant audio, Craig per-person files), use `/tracks`.
 
 ## Examples
 
@@ -78,6 +79,26 @@ curl.exe -s -o transcript.md `
   -X POST $BASE/api/v1/transcribe/audacity `
   -F "file=@session.zip" `
   -F "provider=local"
+```
+
+Zoom per-participant audio files zipped together, files already renamed after the people - Bash:
+
+```bash
+curl -s -o transcript.md \
+  -X POST $BASE/api/v1/transcribe/tracks \
+  -F "file=@meeting.zip" \
+  -F "provider=openai" \
+  -F "model=whisper-1"
+```
+
+PowerShell:
+
+```powershell
+curl.exe -s -o transcript.md `
+  -X POST $BASE/api/v1/transcribe/tracks `
+  -F "file=@meeting.zip" `
+  -F "provider=openai" `
+  -F "model=whisper-1"
 ```
 
 Streaming progress (SSE) for a long file - Bash:

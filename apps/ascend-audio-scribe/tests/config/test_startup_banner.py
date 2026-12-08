@@ -46,6 +46,7 @@ def test_banner_finds_every_content_line() -> None:
     assert "/api/v1/transcribe/openai" in text
     assert "/api/v1/transcribe/hf" in text
     assert "/api/v1/transcribe/audacity" in text
+    assert "/api/v1/transcribe/tracks" in text
     assert "/openapi.json" in text
     assert "/docs" in text
     assert "/redoc" in text

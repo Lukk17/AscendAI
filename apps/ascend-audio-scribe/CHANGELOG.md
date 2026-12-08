@@ -10,7 +10,41 @@ workflow does not read; if the two ever disagree, this file wins for release pur
 
 ## [0.9.5] - <release date>
 
+### Added
+- `POST /api/v1/transcribe/tracks` and the MCP tool `transcribe_tracks` transcribe one meeting recorded as one audio
+  file per speaker, all starting at the same moment, sent as one `.zip`. Examples are a Zoom recording with a separate
+  audio file per participant and a Craig per-person download. Every `.m4a`, `.mp3`, `.wav`, `.flac`, `.ogg` or `.au`
+  file in the zip is one track, other files and folders are ignored. The lines of all speakers are merged in time
+  order as `[HH:MM:SS] [Speaker] text`, the same layout `/api/v1/transcribe/audacity` answers with. The route takes the
+  same form fields, defaults, direct file answer (`transcript_tracks.md`), progress events and `RATE_LIMIT_TRANSCRIBE`
+  limit as `/audacity`. The tool takes the address of the zip in `audio_uri`, never its bytes (ADR-001 amendment of
+  2026-12-08).
+- The speaker name is the file name without its extension, used as is, so name the files after the people before
+  zipping them. `Anna.m4a` gives `Anna`, while the Zoom file `audioLukkSarna21138848889.m4a` gives
+  `audioLukkSarna21138848889`. Two files with the same speaker name, such as `LukkSarna.m4a` and `LukkSarna.flac`, or
+  `day1\Anna.m4a` and `day2\Anna.m4a` written with backslash folders, are refused with `400` and code `validation`,
+  naming both files. The names are checked on the entry list of the zip before anything is unpacked, and only the audio
+  files are unpacked. A zip with no audio file is refused the same way. The upload limit `MAX_UPLOAD_BYTES`, the
+  download limit `MAX_DOWNLOAD_BYTES` and the unpacked size limit `MAX_ZIP_UNCOMPRESSED_BYTES`, counted over the audio
+  files, apply. Every temporary file is removed on success, on failure and when the request is cancelled during the
+  work. The log names a track by its number, never by its speaker name.
+
 ### Changed
+- The zip extraction guard and the ffmpeg conversion moved out of the Audacity parser into
+  `src/transcription/safe_zip.py` and `src/transcription/audio_conversion.py`, which both zip routes share (ADR-004
+  amendment of 2026-12-08). The `413` detail of an oversized zip now reads `Zip uncompressed size exceeds <cap> bytes`
+  instead of naming Audacity. The answers of `/audacity` are unchanged otherwise. `transcribe_audacity` and
+  `transcribe_tracks` refuse a `provider` other than `local`, `openai` or `huggingface` with
+  `validation: Unknown provider. Use one of: local, openai, huggingface.` before they download anything, where
+  `transcribe_audacity` used to download and unpack the zip first and then answer `validation: Unknown provider: <value>`.
+- A cancelled `/audacity` or `/tracks` request or `transcribe_audacity` or `transcribe_tracks` call no longer leaves its
+  unpacked folder behind. The folder is removed when the request ends and again when the worker thread that unpacks
+  or converts ends, and the extraction stops instead of creating the removed folder again. The audio length of the
+  tracks is measured in a worker thread, so it no longer blocks other requests.
+- A failed ffmpeg or ffprobe call is logged once, as one warning that names the binary and its exit code, with no
+  traceback, no command line and no path. It still answers `500` with code `internal`. The Audacity parser no longer
+  logs the path of the zip, and the merger logs the track number instead of the speaker name. The progress stream of a
+  zip route logs only the error code of a refusal, not its detail.
 - The service pins `ascend-python-common==2.2.0`. `compose.yaml` hands `REDIS_URL` to the container as the compose
   secret file `/run/secrets/redis_url`, which the service reads through the new `REDIS_URL_FILE`, so it is no longer in
   the environment of any process. A run without Docker still reads `REDIS_URL`. An empty value, `memory://`, or a value

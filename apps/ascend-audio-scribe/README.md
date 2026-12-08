@@ -35,8 +35,8 @@ A drop-in skill ships at [skills/ascend-audio-scribe/SKILL.md](skills/ascend-aud
 [skills/ascend-audio-scribe/](skills/ascend-audio-scribe/) into your agent's skills folder (`.claude/skills/`, `.agents/skills/`,
 `.opencode/skills/`, etc.) and the agent will pick it up automatically.
 
-The skill covers the four endpoints (`/local`, `/openai`, `/hf`, `/audacity`), backend-selection guidance (when to
-use which), the streaming SSE flow with `download_url`, and the multi-track Audacity / Craig-Bot zip workflow. Base
+The skill covers the five endpoints (`/local`, `/openai`, `/hf`, `/audacity`, `/tracks`), backend-selection guidance (when to
+use which), the streaming SSE flow with `download_url`, the multi-track Audacity / Craig-Bot zip workflow, and the zip of one audio file per speaker. Base
 URL is intentionally left out (varies per environment); the agent runtime provides it.
 
 When you change endpoint shapes here, update the SKILL.md so downstream agents stay accurate.
@@ -358,6 +358,47 @@ PowerShell:
 curl.exe -X POST "http://localhost:7017/api/v1/transcribe/hf" -H "Content-Type: multipart/form-data" -F "file=@$env:USERPROFILE\Desktop\audio.wav" -F "model=openai/whisper-large-v3"
 ```
 
+#### Speaker tracks transcription
+
+`POST /api/v1/transcribe/tracks` transcribes one meeting that was recorded as several audio files, one file per speaker, all starting at the same moment. Examples are a Zoom recording made with "Record a separate audio file for each participant" and a Craig per-person download. Put all the files into one `.zip` and upload it as the `file` field. The service transcribes every track and merges all lines in time order, one line per segment, in the same layout as `/api/v1/transcribe/audacity`:
+
+```text
+[00:00:01] [Anna] Good morning, everyone.
+[00:00:04] [Piotr] Morning. Shall we start with the budget?
+```
+
+The zip layout:
+
+- Every file with the extension `.m4a`, `.mp3`, `.wav`, `.flac`, `.ogg` or `.au` is one track. The files may sit in folders inside the zip.
+- Zip only the files of the single participants. The recording folder of Zoom also holds one mixed audio file of everyone, and that file would become one more speaker.
+- Other files are ignored and never unpacked, for example the info text file Craig adds. Folders are ignored, and so are the macOS helper entries under `__MACOSX/` and names that start with `._`.
+- A zip with no audio track is refused with `400` and code `validation`.
+
+The speaker name is the file name without its extension, used as is. Nothing is replaced, removed or trimmed. So name the files after the people before you zip them. `Anna.m4a` gives the speaker `Anna`. A Zoom file keeps its full name: `audioLukkSarna21138848889.m4a` gives the speaker `audioLukkSarna21138848889`, so rename it to `LukkSarna.m4a` first if you want the line tag `[LukkSarna]`. A Craig file `1-LukkSarna.flac` gives the speaker `1-LukkSarna`. When two files give the same speaker name, for example `LukkSarna.m4a` and `LukkSarna.flac`, or the same file name in two folders, the request is refused with `400` and code `validation`, and the detail names both files. A folder written with a backslash counts as a folder too, so `day1\Anna.m4a` and `day2\Anna.m4a` both give the speaker `Anna`. The speaker names are checked before anything is unpacked.
+
+Each track is converted to 16 kHz mono wav with ffmpeg before transcription. The tracks are not shifted in time, because they all start together. The upload limit is `MAX_UPLOAD_BYTES` and the unpacked size limit is `MAX_ZIP_UNCOMPRESSED_BYTES`, counted over the audio files only, the same limits as `/audacity`, and both answer `413` with code `file_too_large`. Every temporary file and folder is removed after the request, on success, on failure and when the client goes away during the work. The route shares the `RATE_LIMIT_TRANSCRIBE` limit with the other transcription routes.
+
+Form fields, with the same defaults as `/audacity`:
+
+- `file`. The `.zip`.
+- `provider`. `local`, `openai` or `huggingface`. Default: `local`.
+- `model`. Default: `Systran/faster-whisper-large-v3`. Pass a model of the chosen provider, for example `whisper-1` with `openai`.
+- `language`. Optional, e.g. `en`, `pl`.
+- `hf_provider`. Optional, defaults to `hf-inference`. Read only with `provider=huggingface`.
+- `stream`. Optional `true` or `false`. Defaults to `false`, which answers with the transcript file `transcript_tracks.md`. `true` answers with progress events and a `download_url` at the end.
+
+Bash:
+
+```bash
+curl -X POST "http://localhost:7017/api/v1/transcribe/tracks" -H "Content-Type: multipart/form-data" -F "file=@$HOME/Desktop/meeting.zip" -F "provider=openai" -F "model=whisper-1" -F "language=en"
+```
+
+PowerShell:
+
+```powershell
+curl.exe -X POST "http://localhost:7017/api/v1/transcribe/tracks" -H "Content-Type: multipart/form-data" -F "file=@$env:USERPROFILE\Desktop\meeting.zip" -F "provider=openai" -F "model=whisper-1" -F "language=en"
+```
+
 #### Where the transcript is kept
 
 - `stream=false` (the default). The transcript is the answer itself. The service builds it in memory and never writes it to disk.
@@ -377,6 +418,7 @@ The MCP server is integrated into the main application on the same port.
 - `transcribe_openai(audio_uri, model, language)`
 - `transcribe_hf(audio_uri, model, hf_provider)`
 - `transcribe_audacity(audio_uri, provider, model, language, hf_provider)`
+- `transcribe_tracks(audio_uri, provider, model, language, hf_provider)`
 
 #### How to use
 
@@ -514,6 +556,12 @@ standard Python app and the MCP server.
 - `model`. Hugging Face model ID. Default: `openai/whisper-large-v3`.
 - `hf_provider`. Provider type. Default: `hf-inference`.
 
+`transcribe_tracks`:
+
+- `audio_uri`. Address of the `.zip` of one audio file per speaker, `http(s)://` or a jailed `file://`, the same rules as every other tool. The zip itself is never sent over MCP.
+- `provider`, `model`, `language`, `hf_provider`. The same meaning and defaults as the `/api/v1/transcribe/tracks` form fields. A `provider` other than `local`, `openai` or `huggingface` is refused with `validation: Unknown provider. Use one of: local, openai, huggingface.` before anything is downloaded, and `transcribe_audacity` refuses it the same way.
+- The zip layout, the speaker names, the refusals and the limits are those of [Speaker tracks transcription](#speaker-tracks-transcription). The download limit is `MAX_DOWNLOAD_BYTES`.
+
 ---
 
 ### Observability
@@ -539,7 +587,7 @@ application/problem+json`.
 - `400` - validation failure (`ValueError` raised in the request lifecycle, e.g. unsafe URI, unsupported provider,
   missing API key, or a request the router cannot validate). Body includes `code: "validation"`, `detail` with the service-authored failure reason, and an `errors` array sorted by `field` (each entry has `field` and `message`) when the router rejects the request.
 - `404` - unknown path (`code: "not_found"`). `405` - wrong method (`code: "method_not_allowed"`, with an `Allow` header).
-- `413` - upload, download, or Audacity zip exceeds the configured size cap (`MAX_UPLOAD_BYTES`,
+- `413` - upload, download, or unpacked zip (Audacity project or speaker tracks) exceeds the configured size cap (`MAX_UPLOAD_BYTES`,
   `MAX_DOWNLOAD_BYTES`, `MAX_ZIP_UNCOMPRESSED_BYTES`; all default 5 GiB) with code `file_too_large`.
 - `502` - upstream transcription provider failure with code `upstream_provider` and the service-authored detail.
 - `500` - unhandled exception with code `internal` and a fixed generic detail. Body intentionally omits the exception message so upstream stack traces or DSNs never reach the
@@ -550,11 +598,11 @@ Every body also carries `type`, `title`, `status`, `instance`, and `traceId` (32
 MCP refusals are tool errors instead of HTTP status codes (MCP tool results are JSON). The error text starts with
 the registry code: `validation: ...` for refused input, `file_too_large: ...` for over-cap downloads, `upstream_provider: ...` for provider failures, `internal: ...` for unexpected failures.
 
-On success, the four `transcribe_*` tools return a flat envelope, single-encoded, with no nested JSON string to
+On success, the five `transcribe_*` tools return a flat envelope, single-encoded, with no nested JSON string to
 parse: `{"status": "success", "source": "...", "model": "...", "language": "...", "transcription": "..."}`. `source`
 is the provider that produced the result (`local`, `openai`, `huggingface`, or the `provider` argument for
-`transcribe_audacity`). `language` is only present for `transcribe_local`, `transcribe_openai`, and
-`transcribe_audacity`. `transcribe_hf` reports `provider` (the Hugging Face inference provider) in its place instead.
+`transcribe_audacity` and `transcribe_tracks`). `language` is only present for `transcribe_local`, `transcribe_openai`,
+`transcribe_audacity` and `transcribe_tracks`. `transcribe_hf` reports `provider` (the Hugging Face inference provider) in its place instead.
 `transcription` is a string, except for `transcribe_local` with `with_timestamps=true`, where it is a list of
 `{"text": "...", "timestamp": [start, end]}` objects.
 
@@ -680,7 +728,7 @@ python -m pip install --no-cache-dir .
 | [src/main.py](src/main.py)                                                 | FastAPI app, lifespan, uvicorn entry.                       |
 | [src/config/config.py](src/config/config.py)                               | Settings (OpenAI / HF / cache paths / model defaults).      |
 | [src/config/startup_banner.py](src/config/startup_banner.py)               | Startup readiness banner.                                   |
-| [src/transcription/](src/transcription/)                                   | Local / OpenAI / HF backends and the Audacity merger.       |
+| [src/transcription/](src/transcription/)                                   | Local / OpenAI / HF backends, the Audacity and speaker tracks parsers, the merger. |
 | [src/api/rest/rest_endpoints.py](src/api/rest/rest_endpoints.py)           | REST endpoints under `/api/v1/transcribe/*`.                |
 | [src/api/mcp/mcp_server.py](src/api/mcp/mcp_server.py)                     | FastMCP tool definitions.                                   |
 | [docs/api/request/AscendAI/transcribe/](../../docs/api/request/AscendAI/transcribe/) and [docs/api/request/AscendAI/mcp/audio-scribe/](../../docs/api/request/AscendAI/mcp/audio-scribe/) | Example REST + MCP requests in the Bruno collection.         |

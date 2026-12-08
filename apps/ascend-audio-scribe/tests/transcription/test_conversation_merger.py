@@ -227,3 +227,28 @@ async def test_transcribe_and_merge_tracks_strips_blank(monkeypatch: pytest.Monk
 
     # then
     assert out == ""
+
+
+@pytest.mark.asyncio
+async def test_transcribe_and_merge_tracks_logs_the_track_number_and_never_the_speaker_name(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    monkeypatch.setattr(
+        cm, "local_speech_transcription", _AsyncIterOver([{"text": "a", "start": 0.0, "end": 1.0}])
+    )
+    caplog.set_level("DEBUG", logger=cm.__name__)
+
+    # when
+    await cm.transcribe_and_merge_tracks(
+        tracks={"Anna Nowak": "a.wav"}, provider="local", model="m", language="en"
+    )
+
+    # then
+    assert "Anna Nowak" not in caplog.text
+    assert caplog.messages == ["Transcribing track 1/1...", "Track 1/1 complete with 1 segments."]
+
+
+def test_transcription_providers_are_the_ones_the_merger_dispatches() -> None:
+    # when / then
+    assert cm.TRANSCRIPTION_PROVIDERS == ("local", "openai", "huggingface")

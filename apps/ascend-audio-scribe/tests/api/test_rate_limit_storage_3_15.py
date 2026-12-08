@@ -74,6 +74,7 @@ TRANSCRIBE_ROUTES = [
     "src.api.rest.rest_endpoints.transcribe_openai_endpoint",
     "src.api.rest.rest_endpoints.transcribe_hf_endpoint",
     "src.api.rest.rest_endpoints.transcribe_audacity_endpoint",
+    "src.api.rest.rest_endpoints.transcribe_tracks_endpoint",
 ]
 
 

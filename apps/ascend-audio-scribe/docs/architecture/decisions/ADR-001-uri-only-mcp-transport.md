@@ -74,3 +74,9 @@ a `validation: ` MCP tool error. (`src/adapters/download_service.py`, `ascend-py
 
 The allow list setting this record names is `ALLOWED_PRIVATE_HOSTS`. It was renamed from `MCP_ALLOWED_HOSTS` on
 2026-10-04; every other setting keeps its name. The status line above and the rest of this record are unchanged.
+
+---
+
+## Amendment 2026-12-08: `transcribe_tracks` follows the URI-only rule
+
+The MCP tool `transcribe_tracks`, added beside the REST route `POST /api/v1/transcribe/tracks`, transcribes one meeting recorded as one audio file per speaker, sent as one `.zip`. Like `transcribe_audacity`, it takes the address of that zip in `audio_uri` and never its bytes. The address goes through the same `download_to_temp_async` as every other tool, so the `http(s)://` guard with `PinnedResolver`, the `file://` jail under `MCP_FILE_URI_ROOT` and the `MAX_DOWNLOAD_BYTES` cap apply unchanged. The rest of this record is unchanged.

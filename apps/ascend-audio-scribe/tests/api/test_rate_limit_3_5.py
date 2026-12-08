@@ -9,12 +9,19 @@ from src.config.config import Settings
 from src.config.config import settings as service_settings
 from src.main import create_app
 
-TRANSCRIBE_TOOLS = ["transcribe_local", "transcribe_openai", "transcribe_hf", "transcribe_audacity"]
+TRANSCRIBE_TOOLS = [
+    "transcribe_local",
+    "transcribe_openai",
+    "transcribe_hf",
+    "transcribe_audacity",
+    "transcribe_tracks",
+]
 TRANSCRIBE_ROUTES = [
     "/api/v1/transcribe/local",
     "/api/v1/transcribe/openai",
     "/api/v1/transcribe/hf",
     "/api/v1/transcribe/audacity",
+    "/api/v1/transcribe/tracks",
 ]
 
 

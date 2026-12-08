@@ -6,11 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
-import tempfile
 import time
 from importlib.metadata import version as package_version
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from ascend_python_common.errors import INTERNAL, INTERNAL_FIXED_DETAIL, resolve_detail
 from fastmcp import FastMCP
@@ -18,6 +16,7 @@ from fastmcp.exceptions import ToolError
 
 from src.adapters.download_service import download_to_temp_async
 from src.adapters.file_service import cleanup_temp_file
+from src.adapters.temp_workspace import TempWorkspace
 from src.api.exception_handlers import error_registry
 from src.config.config import settings
 from src.observability.metrics import record_transcription
@@ -26,16 +25,17 @@ from src.scribe import (
     local_speech_transcription,
     openai_speech_transcription,
 )
-from src.transcription.audacity_parser import (
-    extract_tracks_from_aup,
-    probe_audio_duration_seconds,
-    total_audio_duration_seconds,
-)
-from src.transcription.conversation_merger import transcribe_and_merge_tracks
+from src.transcription.audio_conversion import probe_audio_duration_seconds, total_audio_duration_seconds
+from src.transcription.conversation_merger import TRANSCRIPTION_PROVIDERS, transcribe_and_merge_tracks
+from src.transcription.track_zip import AUDACITY_ZIP, TRACKS_ZIP
+
+if TYPE_CHECKING:
+    from src.transcription.track_zip import TrackZipKind
 
 logger = logging.getLogger(__name__)
 
 URI_NOT_PROVIDED = "URI not provided"
+UNKNOWN_PROVIDER = f"Unknown provider. Use one of: {', '.join(TRANSCRIPTION_PROVIDERS)}."
 
 mcp = FastMCP("ascend-audio-scribe", version=package_version("ascend-audio-scribe"))
 
@@ -216,38 +216,31 @@ async def transcribe_hf(
         cleanup_temp_file(temp_file_path)
 
 
-@mcp.tool(
-    name="transcribe_audacity",
-    description=(
-        "Transcribes a multi-track Audacity project (.zip containing .aup + _data) from a URI. "
-        "Supports provider=local|openai|huggingface."
-    ),
-)
-async def transcribe_audacity(
+async def _transcribe_track_zip_uri(
+    operation: str,
+    kind: TrackZipKind,
     audio_uri: str,
-    provider: str = "local",
-    model: str = "Systran/faster-whisper-large-v3",
-    language: str | None = None,
-    hf_provider: str = "hf-inference",
+    provider: str,
+    model: str,
+    language: str | None,
+    hf_provider: str,
 ) -> dict[str, Any]:
+    if provider not in TRANSCRIPTION_PROVIDERS:
+        _raise_mapped_error(operation, ValueError(UNKNOWN_PROVIDER))
     if not audio_uri or not audio_uri.strip():
-        _raise_mapped_error("transcribe_audacity", ValueError(URI_NOT_PROVIDED))
+        _raise_mapped_error(operation, ValueError(URI_NOT_PROVIDED))
 
-    temp_zip_path = ""
     audio_duration_s: float | None = None
     started = time.monotonic()
-    extraction_dir = tempfile.mkdtemp(prefix="mcp_audacity_")
+    workspace = TempWorkspace(kind.temp_dir_prefix)
     try:
-        temp_zip_path = await download_to_temp_async(audio_uri)
+        workspace.source_file = await download_to_temp_async(audio_uri)
         lang = _resolve_language(language)
-        tracks = await asyncio.to_thread(extract_tracks_from_aup, temp_zip_path, extraction_dir)
+        tracks = await workspace.run_in_worker(kind.extract_tracks, workspace.source_file, workspace.folder)
         if not tracks:
-            _raise_mapped_error(
-                "transcribe_audacity",
-                ValueError("No usable audio tracks found in the uploaded Audacity project."),
-            )
+            _raise_mapped_error(operation, ValueError(kind.no_tracks_message))
 
-        audio_duration_s = total_audio_duration_seconds(list(tracks.values()))
+        audio_duration_s = await workspace.run_in_worker(total_audio_duration_seconds, list(tracks.values()))
         transcription_text = await transcribe_and_merge_tracks(
             tracks=tracks, provider=provider, model=model, language=lang, hf_provider=hf_provider
         )
@@ -263,10 +256,62 @@ async def transcribe_audacity(
         raise
     except Exception as exc:
         record_transcription(provider, "error", time.monotonic() - started, audio_duration_s)
-        _raise_mapped_error("transcribe_audacity", exc)
+        _raise_mapped_error(operation, exc)
     finally:
-        cleanup_temp_file(temp_zip_path)
-        shutil.rmtree(extraction_dir, ignore_errors=True)
+        workspace.close()
+
+
+@mcp.tool(
+    name="transcribe_audacity",
+    description=(
+        "Transcribes a multi-track Audacity project (.zip containing .aup + _data) from a URI. "
+        "Supports provider=local|openai|huggingface."
+    ),
+)
+async def transcribe_audacity(
+    audio_uri: str,
+    provider: str = "local",
+    model: str = "Systran/faster-whisper-large-v3",
+    language: str | None = None,
+    hf_provider: str = "hf-inference",
+) -> dict[str, Any]:
+    return await _transcribe_track_zip_uri(
+        operation="transcribe_audacity",
+        kind=AUDACITY_ZIP,
+        audio_uri=audio_uri,
+        provider=provider,
+        model=model,
+        language=language,
+        hf_provider=hf_provider,
+    )
+
+
+@mcp.tool(
+    name="transcribe_tracks",
+    description=(
+        "Transcribes one meeting recorded as one audio file per speaker, all starting at the same moment, "
+        "from a URI of a .zip (for example a Zoom recording with a separate audio file per participant, "
+        "or a Craig per-person download). Each speaker is named after the audio file name without its "
+        "extension, used as is. URI must be file:// (jailed to MCP_FILE_URI_ROOT) or http(s):// "
+        "(SSRF-guarded). Supports provider=local|openai|huggingface."
+    ),
+)
+async def transcribe_tracks(
+    audio_uri: str,
+    provider: str = "local",
+    model: str = "Systran/faster-whisper-large-v3",
+    language: str | None = None,
+    hf_provider: str = "hf-inference",
+) -> dict[str, Any]:
+    return await _transcribe_track_zip_uri(
+        operation="transcribe_tracks",
+        kind=TRACKS_ZIP,
+        audio_uri=audio_uri,
+        provider=provider,
+        model=model,
+        language=language,
+        hf_provider=hf_provider,
+    )
 
 
 @mcp.tool(name="health", description="Liveness check tool.")

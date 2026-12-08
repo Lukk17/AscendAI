@@ -1,4 +1,10 @@
-from ascend_python_common.errors import INTERNAL, VALIDATION, ErrorRegistry, ProblemCode
+from ascend_python_common.errors import (
+    INTERNAL,
+    INTERNAL_FIXED_DETAIL,
+    VALIDATION,
+    ErrorRegistry,
+    ProblemCode,
+)
 
 FILE_TOO_LARGE = ProblemCode("file_too_large", 413)
 UPSTREAM_PROVIDER = ProblemCode("upstream_provider", 502)
@@ -17,11 +23,17 @@ class UpstreamProviderError(Exception):
     fine, the provider was unavailable."""
 
 
+class MediaToolError(OSError):
+    """Raised when ffmpeg or ffprobe fails or times out. The failure is logged once where it happens,
+    so the boundary answers the fixed internal error without logging it again."""
+
+
 def build_error_registry() -> ErrorRegistry:
     registry = ErrorRegistry(internal_code=INTERNAL)
     registry.register(ValueError, VALIDATION, str)
     registry.register(FileSizeExceededError, FILE_TOO_LARGE, str)
     registry.register(UpstreamProviderError, UPSTREAM_PROVIDER, str, expected=True)
+    registry.register(MediaToolError, INTERNAL, INTERNAL_FIXED_DETAIL, expected=True)
     return registry
 
 

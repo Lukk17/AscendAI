@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from src.scribe import hf_speech_transcription, local_speech_transcription, openai_speech_transcription
 
@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
+
+TRANSCRIPTION_PROVIDERS: Final[tuple[str, ...]] = ("local", "openai", "huggingface")
 
 _PROVIDER_CONCURRENCY: dict[str, int] = {
     "local": 1,  # GPU-bound; serialised by Whisper's own semaphore anyway
@@ -45,7 +47,7 @@ async def _transcribe_one_track(
 ) -> list[dict[str, Any]]:
     """Transcribe a single track and tag every segment with the speaker."""
 
-    logger.info(f"Transcribing track '{track_name}' ({track_num}/{total_tracks})...")
+    logger.info(f"Transcribing track {track_num}/{total_tracks}...")
     if progress_callback:
         progress_callback(
             {
@@ -91,7 +93,7 @@ async def _transcribe_one_track(
     for segment in segments:
         segment["speaker"] = track_name
 
-    logger.info(f"Track '{track_name}' ({track_num}/{total_tracks}) complete with {len(segments)} segments.")
+    logger.info(f"Track {track_num}/{total_tracks} complete with {len(segments)} segments.")
     if progress_callback:
         progress_callback(
             {

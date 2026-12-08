@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -11,12 +12,14 @@ import src.api.mcp.mcp_server as mcp_module
 from src.api.mcp.mcp_server import mcp
 from src.config.config import settings
 from src.main import create_app
+from src.transcription.track_zip import AUDACITY_ZIP
 
 EXPECTED_TOOL_NAMES = {
     "transcribe_local",
     "transcribe_openai",
     "transcribe_hf",
     "transcribe_audacity",
+    "transcribe_tracks",
     "health",
 }
 
@@ -45,6 +48,16 @@ async def test_tools_list_input_schemas_pin_required_fields() -> None:
     audacity_params = tools["transcribe_audacity"].parameters
     assert audacity_params["required"] == ["audio_uri"]
     assert set(audacity_params["properties"]) == {
+        "audio_uri",
+        "provider",
+        "model",
+        "language",
+        "hf_provider",
+    }
+
+    tracks_params = tools["transcribe_tracks"].parameters
+    assert tracks_params["required"] == ["audio_uri"]
+    assert set(tracks_params["properties"]) == {
         "audio_uri",
         "provider",
         "model",
@@ -161,7 +174,7 @@ async def test_call_transcribe_audacity_pins_content_and_structured() -> None:
 
     with (
         patch.object(mcp_module, "download_to_temp_async", new=_fake_download),
-        patch.object(mcp_module, "extract_tracks_from_aup", new=_two_tracks),
+        patch.object(mcp_module, "AUDACITY_ZIP", new=replace(AUDACITY_ZIP, extract_tracks=_two_tracks)),
         patch.object(mcp_module, "transcribe_and_merge_tracks", new=_fake_merge),
     ):
         async with Client(mcp) as client:

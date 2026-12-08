@@ -4,6 +4,7 @@ os.environ["OPENAI_API_KEY"] = "dummy"  # Set dummy key before importing modules
 import json
 import tempfile
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -15,6 +16,7 @@ from httpx import ASGITransport, AsyncClient, Response
 import src.api.mcp.mcp_server as mcp_server_module
 from src.config.config import settings
 from src.main import create_app
+from src.transcription.track_zip import AUDACITY_ZIP
 
 pytestmark = pytest.mark.asyncio
 
@@ -1145,7 +1147,7 @@ async def test_transcribe_audacity_no_tracks_returns_validation_error(
         return {}
 
     monkeypatch.setattr(mcp_server_module, "download_to_temp_async", _fake_download)
-    monkeypatch.setattr(mcp_server_module, "extract_tracks_from_aup", _no_tracks)
+    monkeypatch.setattr(mcp_server_module, "AUDACITY_ZIP", replace(AUDACITY_ZIP, extract_tracks=_no_tracks))
 
     await _initialize(asgi_client)
     req = {
@@ -1184,7 +1186,7 @@ async def test_transcribe_audacity_success(
         return "merged transcript"
 
     monkeypatch.setattr(mcp_server_module, "download_to_temp_async", _fake_download)
-    monkeypatch.setattr(mcp_server_module, "extract_tracks_from_aup", _two_tracks)
+    monkeypatch.setattr(mcp_server_module, "AUDACITY_ZIP", replace(AUDACITY_ZIP, extract_tracks=_two_tracks))
     monkeypatch.setattr(mcp_server_module, "transcribe_and_merge_tracks", _fake_merge)
 
     await _initialize(asgi_client)
@@ -1229,7 +1231,7 @@ async def test_transcribe_audacity_propagates_runtime_error_as_internal_error(
         raise RuntimeError("zip corrupt")
 
     monkeypatch.setattr(mcp_server_module, "download_to_temp_async", _fake_download)
-    monkeypatch.setattr(mcp_server_module, "extract_tracks_from_aup", _boom)
+    monkeypatch.setattr(mcp_server_module, "AUDACITY_ZIP", replace(AUDACITY_ZIP, extract_tracks=_boom))
 
     await _initialize(asgi_client)
     req = {

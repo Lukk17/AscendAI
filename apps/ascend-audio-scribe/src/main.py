@@ -70,6 +70,7 @@ def _service_definition() -> ServiceDefinition:
             "transcribe_openai": settings.RATE_LIMIT_TRANSCRIBE,
             "transcribe_hf": settings.RATE_LIMIT_TRANSCRIBE,
             "transcribe_audacity": settings.RATE_LIMIT_TRANSCRIBE,
+            "transcribe_tracks": settings.RATE_LIMIT_TRANSCRIBE,
         },
         rate_limit_storage_uri=settings.REDIS_URL,
         startup_banner=build_service_banner,

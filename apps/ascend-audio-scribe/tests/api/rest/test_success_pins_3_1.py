@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import src.api.rest.rest_endpoints as rest
 from src.main import app
+from src.transcription.track_zip import AUDACITY_ZIP
 
 
 def _multipart(content: bytes = b"audio", filename: str = "clip.wav") -> dict[str, Any]:
@@ -78,7 +80,11 @@ def test_audacity_file_download_pins_today_body(monkeypatch: Any) -> None:
     async def fake_merge(*_a: Any, **_k: Any) -> str:
         return "merged text"
 
-    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(return_value={"s1": "/tmp/x.wav"}))
+    monkeypatch.setattr(
+        rest,
+        "AUDACITY_ZIP",
+        replace(AUDACITY_ZIP, extract_tracks=MagicMock(return_value={"s1": "/tmp/x.wav"})),
+    )
     monkeypatch.setattr(rest, "transcribe_and_merge_tracks", fake_merge)
     # when
     with TestClient(app) as client:

@@ -87,6 +87,7 @@ def service_banner_sections() -> list[BannerSection]:
                 BannerLine(label="OpenAI", value=f"POST {local_url}/api/v1/transcribe/openai"),
                 BannerLine(label="HF", value=f"POST {local_url}/api/v1/transcribe/hf"),
                 BannerLine(label="Audacity", value=f"POST {local_url}/api/v1/transcribe/audacity"),
+                BannerLine(label="Tracks", value=f"POST {local_url}/api/v1/transcribe/tracks"),
             ),
         ),
         BannerSection(

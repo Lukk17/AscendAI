@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -10,6 +11,7 @@ from src.api.mcp.mcp_server import (
     transcribe_local,
     transcribe_openai,
 )
+from src.transcription.track_zip import AUDACITY_ZIP
 
 
 async def _fake_local_segments(*_a: Any, **_k: Any) -> Any:
@@ -91,8 +93,8 @@ def test_mcp_audacity_success_pins_today_envelope() -> None:
             patch.object(mcp_module, "download_to_temp_async", new=AsyncMock(return_value="/tmp/p.zip")),
             patch.object(
                 mcp_module,
-                "extract_tracks_from_aup",
-                new=MagicMock(return_value={"s1": "/tmp/x.wav"}),
+                "AUDACITY_ZIP",
+                new=replace(AUDACITY_ZIP, extract_tracks=MagicMock(return_value={"s1": "/tmp/x.wav"})),
             ),
             patch.object(
                 mcp_module,

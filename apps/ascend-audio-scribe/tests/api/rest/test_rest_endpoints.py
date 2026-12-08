@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import re
 import tempfile
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
@@ -27,6 +29,7 @@ from src.adapters import download_file_manager
 from src.api.exception_handlers import UpstreamProviderError
 from src.config.config import settings
 from src.main import app
+from src.transcription.track_zip import AUDACITY_ZIP, TRACKS_ZIP
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Coroutine
@@ -37,6 +40,12 @@ if TYPE_CHECKING:
 
 def _multipart(content: bytes = b"audio", filename: str = "clip.wav") -> dict[str, Any]:
     return {"file": (filename, io.BytesIO(content), "audio/wav")}
+
+
+def _sse_events(body: str) -> list[dict[str, Any]]:
+    return [
+        json.loads(line.removeprefix("data: ")) for line in body.splitlines() if line.startswith("data: ")
+    ]
 
 
 @pytest.fixture
@@ -502,6 +511,8 @@ def test_audacity_rejects_non_zip(client: TestClient) -> None:
 
     # then
     assert response.status_code == 400
+    assert response.json()["code"] == "validation"
+    assert response.json()["detail"] == "File must be a .zip containing an Audacity project."
 
 
 async def _ok_merge(**_kw: Any) -> str:
@@ -515,7 +526,11 @@ def test_audacity_success(monkeypatch: pytest.MonkeyPatch, client: TestClient) -
     # given
     import src.api.rest.rest_endpoints as rest
 
-    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(return_value={"speaker": "/tmp/x.wav"}))
+    monkeypatch.setattr(
+        rest,
+        "AUDACITY_ZIP",
+        replace(AUDACITY_ZIP, extract_tracks=MagicMock(return_value={"speaker": "/tmp/x.wav"})),
+    )
     monkeypatch.setattr(rest, "transcribe_and_merge_tracks", _ok_merge)
 
     # when
@@ -527,13 +542,17 @@ def test_audacity_success(monkeypatch: pytest.MonkeyPatch, client: TestClient) -
 
     # then
     assert response.status_code == 200
+    assert response.text == "[00:00:00] [speaker] hi"
+    assert response.headers["content-disposition"] == 'attachment; filename="transcript_audacity.md"'
 
 
 def test_audacity_no_tracks(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
     # given
     import src.api.rest.rest_endpoints as rest
 
-    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(return_value={}))
+    monkeypatch.setattr(
+        rest, "AUDACITY_ZIP", replace(AUDACITY_ZIP, extract_tracks=MagicMock(return_value={}))
+    )
 
     # when
     response = client.post(
@@ -544,6 +563,8 @@ def test_audacity_no_tracks(monkeypatch: pytest.MonkeyPatch, client: TestClient)
 
     # then
     assert response.status_code == 400
+    assert response.json()["code"] == "validation"
+    assert response.json()["detail"] == "No usable audio tracks found in the uploaded Audacity project."
 
 
 async def _progress_then_done(**kw: Any) -> str:
@@ -560,7 +581,11 @@ def test_audacity_stream(monkeypatch: pytest.MonkeyPatch, client: TestClient) ->
     # given
     import src.api.rest.rest_endpoints as rest
 
-    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(return_value={"sp": "/tmp/x.wav"}))
+    monkeypatch.setattr(
+        rest,
+        "AUDACITY_ZIP",
+        replace(AUDACITY_ZIP, extract_tracks=MagicMock(return_value={"sp": "/tmp/x.wav"})),
+    )
     monkeypatch.setattr(rest, "transcribe_and_merge_tracks", _progress_then_done)
 
     # when
@@ -570,17 +595,31 @@ def test_audacity_stream(monkeypatch: pytest.MonkeyPatch, client: TestClient) ->
         files=_multipart(filename="proj.zip"),
         data={"stream": "true", "provider": "local"},
     ) as response:
-        body = response.read().decode()
+        events = _sse_events(response.read().decode())
 
     # then
-    assert "complete" in body
+    assert events[:3] == [
+        {"type": "progress", "message": "ZIP uploaded, extracting Audacity project"},
+        {
+            "type": "progress",
+            "message": "Extracted 1 tracks, starting transcription",
+            "data": {"tracks": ["sp"]},
+        },
+        {"type": "progress", "message": "ok"},
+    ]
+    assert events[3]["type"] == "complete"
+    assert events[3]["source"] == "local"
+    assert events[3]["download_url"].startswith("/api/v1/transcribe/download/")
+    assert len(events) == 4
 
 
 def test_audacity_stream_no_tracks(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
     # given
     import src.api.rest.rest_endpoints as rest
 
-    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(return_value={}))
+    monkeypatch.setattr(
+        rest, "AUDACITY_ZIP", replace(AUDACITY_ZIP, extract_tracks=MagicMock(return_value={}))
+    )
 
     # when
     with client.stream(
@@ -589,17 +628,24 @@ def test_audacity_stream_no_tracks(monkeypatch: pytest.MonkeyPatch, client: Test
         files=_multipart(filename="proj.zip"),
         data={"stream": "true", "provider": "local"},
     ) as response:
-        body = response.read().decode()
+        events = _sse_events(response.read().decode())
 
     # then
-    assert "error" in body
+    assert events == [
+        {"type": "progress", "message": "ZIP uploaded, extracting Audacity project"},
+        {"type": "error", "message": "No usable audio tracks found in the uploaded Audacity project."},
+    ]
 
 
 def test_audacity_stream_error(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
     # given
     import src.api.rest.rest_endpoints as rest
 
-    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(side_effect=RuntimeError("boom")))
+    monkeypatch.setattr(
+        rest,
+        "AUDACITY_ZIP",
+        replace(AUDACITY_ZIP, extract_tracks=MagicMock(side_effect=RuntimeError("boom"))),
+    )
 
     # when
     with client.stream(
@@ -608,17 +654,24 @@ def test_audacity_stream_error(monkeypatch: pytest.MonkeyPatch, client: TestClie
         files=_multipart(filename="proj.zip"),
         data={"stream": "true", "provider": "local"},
     ) as response:
-        body = response.read().decode()
+        events = _sse_events(response.read().decode())
 
     # then
-    assert "error" in body
+    assert events == [
+        {"type": "progress", "message": "ZIP uploaded, extracting Audacity project"},
+        {"type": "error", "message": "Internal transcription error"},
+    ]
 
 
 def test_audacity_endpoint_error_path(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
     # given
     import src.api.rest.rest_endpoints as rest
 
-    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(side_effect=RuntimeError("boom")))
+    monkeypatch.setattr(
+        rest,
+        "AUDACITY_ZIP",
+        replace(AUDACITY_ZIP, extract_tracks=MagicMock(side_effect=RuntimeError("boom"))),
+    )
 
     # when
     response = client.post(
@@ -629,6 +682,8 @@ def test_audacity_endpoint_error_path(monkeypatch: pytest.MonkeyPatch, client: T
 
     # then
     assert response.status_code == 500
+    assert response.json()["code"] == "internal"
+    assert "boom" not in response.text
 
 
 # --- stream=false leaves no transcript behind ------------------------------
@@ -640,6 +695,7 @@ DIRECT_ROUTES = [
     pytest.param("openai", "clip.wav", id="openai"),
     pytest.param("hf", "clip.wav", id="hf"),
     pytest.param("audacity", "project.zip", id="audacity"),
+    pytest.param("tracks", "meeting.zip", id="tracks"),
 ]
 
 
@@ -658,7 +714,12 @@ def transcript_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(rest, "local_speech_transcription", _AsyncIterOver(segments))
     monkeypatch.setattr(rest, "openai_speech_transcription", MagicMock(return_value=DIRECT_TRANSCRIPT))
     monkeypatch.setattr(rest, "hf_speech_transcription", MagicMock(return_value=DIRECT_TRANSCRIPT))
-    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(return_value={"s1": "x.wav"}))
+    monkeypatch.setattr(
+        rest, "AUDACITY_ZIP", replace(AUDACITY_ZIP, extract_tracks=MagicMock(return_value={"s1": "x.wav"}))
+    )
+    monkeypatch.setattr(
+        rest, "TRACKS_ZIP", replace(TRACKS_ZIP, extract_tracks=MagicMock(return_value={"s1": "x.wav"}))
+    )
     monkeypatch.setattr(rest, "transcribe_and_merge_tracks", merged)
     return tmp_path
 
@@ -819,7 +880,11 @@ def test_audacity_stream_drains_queue_tail(monkeypatch: pytest.MonkeyPatch, clie
     # given
     import src.api.rest.rest_endpoints as rest
 
-    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(return_value={"sp": "/tmp/x.wav"}))
+    monkeypatch.setattr(
+        rest,
+        "AUDACITY_ZIP",
+        replace(AUDACITY_ZIP, extract_tracks=MagicMock(return_value={"sp": "/tmp/x.wav"})),
+    )
     monkeypatch.setattr(rest, "transcribe_and_merge_tracks", _two_progress_then_done)
 
     # when
@@ -850,7 +915,11 @@ def test_audacity_stream_timeout_branch(monkeypatch: pytest.MonkeyPatch, client:
     # given
     import src.api.rest.rest_endpoints as rest
 
-    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(return_value={"sp": "/tmp/x.wav"}))
+    monkeypatch.setattr(
+        rest,
+        "AUDACITY_ZIP",
+        replace(AUDACITY_ZIP, extract_tracks=MagicMock(return_value={"sp": "/tmp/x.wav"})),
+    )
     monkeypatch.setattr(rest, "transcribe_and_merge_tracks", _slow_merge)
 
     # when
@@ -974,7 +1043,11 @@ def test_audacity_stream_propagates_cancellation(monkeypatch: pytest.MonkeyPatch
     # given
     import src.api.rest.rest_endpoints as rest
 
-    monkeypatch.setattr(rest, "extract_tracks_from_aup", MagicMock(return_value={"sp": "/tmp/x.wav"}))
+    monkeypatch.setattr(
+        rest,
+        "AUDACITY_ZIP",
+        replace(AUDACITY_ZIP, extract_tracks=MagicMock(return_value={"sp": "/tmp/x.wav"})),
+    )
     monkeypatch.setattr(rest, "transcribe_and_merge_tracks", _slow_merge_for_cancel)
     monkeypatch.setattr(rest, "save_upload_to_temp_async", _async_return("/tmp/p.zip"))
     monkeypatch.setattr(asyncio, "wait_for", _cancelling_wait_for)
@@ -983,7 +1056,7 @@ def test_audacity_stream_propagates_cancellation(monkeypatch: pytest.MonkeyPatch
     upload.close = _async_close_noop()
 
     # when
-    gen = rest._stream_audacity(upload, "local", "model", "en", "hf-inference")
+    gen = rest._stream_track_zip(rest._audacity_route(), upload, "local", "model", "en", "hf-inference")
 
     # then
     assert _assert_generator_propagates_cancel(gen)

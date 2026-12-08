@@ -66,7 +66,7 @@ class Settings(ServiceSettings, McpFetchSettings):
         default=5 * 1024 * 1024 * 1024, description="Max HTTP download size for MCP audio_uri"
     )
     MAX_ZIP_UNCOMPRESSED_BYTES: int = Field(
-        default=5 * 1024 * 1024 * 1024, description="Max cumulative uncompressed size for Audacity zip"
+        default=5 * 1024 * 1024 * 1024, description="Max cumulative uncompressed size for an uploaded zip"
     )
     UPLOAD_BUFFER_BYTES: int = Field(default=64 * 1024, description="Read/write buffer size for streamed I/O")
 

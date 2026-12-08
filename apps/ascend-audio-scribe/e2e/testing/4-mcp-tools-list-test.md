@@ -5,8 +5,8 @@
 - The MCP `initialize` handshake against `POST /mcp` returns HTTP 200 with an `Mcp-Session-Id` header containing a
   non-empty 32 character hexadecimal session id without hyphens.
 - A subsequent `tools/list` JSON-RPC call with the captured `Mcp-Session-Id` returns HTTP 200.
-- The JSON-RPC `result.tools` array advertises **at least** the four transcribe tools (`transcribe_local`,
-  `transcribe_openai`, `transcribe_hf`, `transcribe_audacity`) plus `health`.
+- The JSON-RPC `result.tools` array advertises **at least** the five transcribe tools (`transcribe_local`,
+  `transcribe_openai`, `transcribe_hf`, `transcribe_audacity`, `transcribe_tracks`) plus `health`.
 - Each transcribe tool's `inputSchema.properties` advertises `audio_uri` as a required parameter.
 - `transcribe_local` and `transcribe_audacity` also advertise `model`, `language` (optional).
 - `transcribe_openai` advertises `model`, `language` (optional).

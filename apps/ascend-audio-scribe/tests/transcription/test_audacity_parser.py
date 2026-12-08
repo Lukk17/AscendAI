@@ -1,4 +1,4 @@
-import subprocess
+import logging
 import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -6,97 +6,13 @@ from unittest.mock import MagicMock
 import pytest
 from defusedxml import ElementTree
 
-from src.api.exception_handlers import FileSizeExceededError
-from src.config.config import settings
 from src.transcription import audacity_parser as ap
-
-
-def _make_zip(zip_path: Path, members: dict[str, bytes]) -> None:
-    with zipfile.ZipFile(zip_path, "w") as zf:
-        for name, data in members.items():
-            zf.writestr(name, data)
-
-
-def test_safe_token_length() -> None:
-    # when / then
-    assert len(ap._safe_token()) == 8
-
-
-def test_normalize_args_shape() -> None:
-    # when / then
-    assert ap._normalize_args()[:2] == ["-ar", "16000"]
-
-
-def test_run_subprocess_records_success(monkeypatch: pytest.MonkeyPatch) -> None:
-    # given
-    fake = MagicMock(returncode=0)
-    monkeypatch.setattr(subprocess, "run", MagicMock(return_value=fake))
-
-    # when
-    result = ap._run_subprocess("ffmpeg", ["-y"])
-
-    # then
-    assert result is fake
-
-
-def test_run_subprocess_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    # given
-    monkeypatch.setattr(subprocess, "run", MagicMock(side_effect=subprocess.TimeoutExpired("ffmpeg", 1)))
-
-    # when / then
-    with pytest.raises(OSError, match="timed out"):
-        ap._run_subprocess("ffmpeg", ["-y"])
-
-
-def test_run_subprocess_called_process_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    # given
-    err = subprocess.CalledProcessError(1, "ffmpeg", stderr=b"bad")
-    monkeypatch.setattr(subprocess, "run", MagicMock(side_effect=err))
-
-    # when / then
-    with pytest.raises(OSError, match="exit code 1"):
-        ap._run_subprocess("ffmpeg", ["-y"])
-
-
-def test_run_subprocess_called_process_error_no_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
-    # given
-    err = subprocess.CalledProcessError(2, "ffmpeg", stderr=None)
-    monkeypatch.setattr(subprocess, "run", MagicMock(side_effect=err))
-
-    # when / then
-    with pytest.raises(OSError, match="exit code 2"):
-        ap._run_subprocess("ffmpeg", ["-y"])
-
-
-def test_run_ffmpeg_wrapper(monkeypatch: pytest.MonkeyPatch) -> None:
-    # given
-    sub = MagicMock(return_value=MagicMock(returncode=0))
-    monkeypatch.setattr(ap, "_run_subprocess", sub)
-
-    # when
-    ap._run_ffmpeg(["-i", "x"])
-
-    # then
-    sub.assert_called_once_with(settings.FFMPEG_PATH, ["-i", "x"])
-
-
-def test_convert_and_normalize_with_offset(monkeypatch: pytest.MonkeyPatch) -> None:
-    # given
-    fake_run = MagicMock()
-    monkeypatch.setattr(ap, "_run_ffmpeg", fake_run)
-
-    # when
-    ap._convert_and_normalize("in.wav", "out.wav", offset_ms=500)
-
-    # then
-    args = fake_run.call_args.args[0]
-    assert "-af" in args
-    assert any("adelay=500" in a for a in args)
+from tests.conftest import write_zip
 
 
 def test_generate_silence(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
-    monkeypatch.setattr(ap, "_run_ffmpeg", MagicMock())
+    monkeypatch.setattr(ap, "run_ffmpeg", MagicMock())
 
     # when / then
     ap._generate_silence("silence.wav", 0.5)
@@ -117,7 +33,7 @@ def test_write_and_concat_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
 def test_concat_via_list_copy(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
-    monkeypatch.setattr(ap, "_run_ffmpeg", MagicMock())
+    monkeypatch.setattr(ap, "run_ffmpeg", MagicMock())
     ap._concat_via_list("list.txt", "out.wav", normalize=False)
 
     # when / then
@@ -126,7 +42,7 @@ def test_concat_via_list_copy(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_assemble_clip_blocks_single(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # given
-    monkeypatch.setattr(ap, "_convert_and_normalize", MagicMock())
+    monkeypatch.setattr(ap, "convert_and_normalize", MagicMock())
 
     # when
     out = ap._assemble_clip_blocks(["one.au"], {"one.au": "/tmp/one.au"}, 0, str(tmp_path))
@@ -166,7 +82,7 @@ def test_build_track_from_clips_single_with_gap(monkeypatch: pytest.MonkeyPatch,
     # given
     monkeypatch.setattr(ap, "_generate_silence", MagicMock())
     monkeypatch.setattr(ap, "_assemble_clip_blocks", MagicMock(return_value=str(tmp_path / "clip.wav")))
-    monkeypatch.setattr(ap, "_get_audio_duration", MagicMock(return_value=1.0))
+    monkeypatch.setattr(ap, "read_audio_duration_seconds", MagicMock(return_value=1.0))
     monkeypatch.setattr(ap, "_write_concat_list", MagicMock())
     monkeypatch.setattr(ap, "_concat_via_list", MagicMock())
     (tmp_path / "clip.wav").write_bytes(b"x")
@@ -186,7 +102,7 @@ def test_build_track_from_clips_multi_concat(monkeypatch: pytest.MonkeyPatch, tm
         Path(p).write_bytes(b"x")
     monkeypatch.setattr(ap, "_generate_silence", MagicMock())
     monkeypatch.setattr(ap, "_assemble_clip_blocks", MagicMock(side_effect=paths))
-    monkeypatch.setattr(ap, "_get_audio_duration", MagicMock(return_value=1.0))
+    monkeypatch.setattr(ap, "read_audio_duration_seconds", MagicMock(return_value=1.0))
     monkeypatch.setattr(ap, "_write_concat_list", MagicMock())
     monkeypatch.setattr(ap, "_concat_via_list", MagicMock())
     clips = [
@@ -212,93 +128,6 @@ def test_build_track_from_clips_skips_missing(monkeypatch: pytest.MonkeyPatch, t
 
     # then
     assert out is None
-
-
-def test_get_audio_duration(monkeypatch: pytest.MonkeyPatch) -> None:
-    # given
-    fake_result = MagicMock()
-    fake_result.stdout = b"3.14\n"
-    monkeypatch.setattr(ap, "_run_subprocess", MagicMock(return_value=fake_result))
-
-    # when / then
-    assert ap._get_audio_duration("x.wav") == pytest.approx(3.14)
-
-
-def test_safe_zip_extract_rejects_traversal(tmp_path: Path) -> None:
-    # given
-    zip_path = tmp_path / "bad.zip"
-    # Create a zip with a traversal entry. We need to bypass ZipFile's sanitization
-    # by constructing the zip raw bytes - alternative: use a relative path that resolves outside.
-    with zipfile.ZipFile(zip_path, "w") as zf:
-        info = zipfile.ZipInfo(filename="../escape.txt")
-        zf.writestr(info, b"bad")
-    extract = tmp_path / "out"
-    extract.mkdir()
-
-    # when / then
-    with pytest.raises(ValueError, match="escapes"):
-        ap._safe_zip_extract(str(zip_path), str(extract))
-
-
-def test_safe_zip_extract_rejects_directory_traversal(tmp_path: Path) -> None:
-    # given
-    zip_path = tmp_path / "baddir.zip"
-    with zipfile.ZipFile(zip_path, "w") as zf:
-        info = zipfile.ZipInfo(filename="../baddir/")
-        zf.writestr(info, b"")
-    extract = tmp_path / "out2"
-    extract.mkdir()
-
-    # when / then
-    with pytest.raises(ValueError, match="directory entry escapes"):
-        ap._safe_zip_extract(str(zip_path), str(extract))
-
-
-def test_safe_zip_extract_size_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # given
-    zip_path = tmp_path / "big.zip"
-    with zipfile.ZipFile(zip_path, "w") as zf:
-        zf.writestr("big.bin", b"x" * 10_000)
-    extract = tmp_path / "ok"
-    extract.mkdir()
-    monkeypatch.setattr(settings, "MAX_ZIP_UNCOMPRESSED_BYTES", 100)
-
-    # when / then
-    with pytest.raises(FileSizeExceededError):
-        ap._safe_zip_extract(str(zip_path), str(extract))
-
-
-def test_safe_zip_extract_renames_dash_prefix(tmp_path: Path) -> None:
-    # given
-    zip_path = tmp_path / "dash.zip"
-    with zipfile.ZipFile(zip_path, "w") as zf:
-        zf.writestr("-flagshape.wav", b"data")
-    extract = tmp_path / "ok2"
-    extract.mkdir()
-
-    # when
-    ap._safe_zip_extract(str(zip_path), str(extract))
-
-    # then
-    files = list(extract.iterdir())
-    assert files
-    assert not files[0].name.startswith("-")
-
-
-def test_safe_zip_extract_handles_directory_entry(tmp_path: Path) -> None:
-    # given
-    zip_path = tmp_path / "dir.zip"
-    with zipfile.ZipFile(zip_path, "w") as zf:
-        zf.writestr("subdir/", b"")
-        zf.writestr("subdir/file.txt", b"x")
-    extract = tmp_path / "ok3"
-    extract.mkdir()
-
-    # when
-    ap._safe_zip_extract(str(zip_path), str(extract))
-
-    # then
-    assert (extract / "subdir" / "file.txt").exists()
 
 
 def _build_minimal_aup_zip(zip_path: Path, *, kind: str) -> None:
@@ -364,7 +193,7 @@ def test_extract_tracks_craig_path(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     _build_minimal_aup_zip(zip_path, kind="craig")
     out = tmp_path / "out_c"
     out.mkdir()
-    monkeypatch.setattr(ap, "_convert_and_normalize", MagicMock())
+    monkeypatch.setattr(ap, "convert_and_normalize", MagicMock())
 
     # when
     tracks = ap.extract_tracks_from_aup(str(zip_path), str(out))
@@ -379,9 +208,9 @@ def test_extract_tracks_wavetrack_path(tmp_path: Path, monkeypatch: pytest.Monke
     _build_minimal_aup_zip(zip_path, kind="wavetrack")
     out = tmp_path / "out_w"
     out.mkdir()
-    monkeypatch.setattr(ap, "_convert_and_normalize", MagicMock())
+    monkeypatch.setattr(ap, "convert_and_normalize", MagicMock())
     monkeypatch.setattr(ap, "_assemble_clip_blocks", MagicMock(return_value=str(out / "clip.wav")))
-    monkeypatch.setattr(ap, "_get_audio_duration", MagicMock(return_value=1.0))
+    monkeypatch.setattr(ap, "read_audio_duration_seconds", MagicMock(return_value=1.0))
     (out / "clip.wav").write_bytes(b"x")
 
     # when
@@ -519,21 +348,6 @@ def test_extract_tracks_returns_empty_when_aup_has_no_tracks(
     assert tracks == {}
 
 
-def test_convert_and_normalize_without_offset(monkeypatch: pytest.MonkeyPatch) -> None:
-    """offset_ms=0 → no -af adelay arg appears in the ffmpeg command."""
-
-    # given
-    fake_run = MagicMock()
-    monkeypatch.setattr(ap, "_run_ffmpeg", fake_run)
-
-    # when
-    ap._convert_and_normalize("in.wav", "out.wav", offset_ms=0)
-
-    # then
-    args = fake_run.call_args.args[0]
-    assert "-af" not in args
-
-
 def test_parse_clips_handles_pcmaliasblockfile() -> None:
     # given
     from xml.etree.ElementTree import Element
@@ -578,41 +392,42 @@ def test_extract_tracks_handles_missing_root(tmp_path: Path, monkeypatch: pytest
         ap.extract_tracks_from_aup(str(zip_path), str(out))
 
 
-def _write_silence_wav(path: Path, seconds: float = 1.0) -> None:
-    import wave
-
-    frames = int(16000 * seconds)
-    with wave.open(str(path), "wb") as fh:
-        fh.setnchannels(1)
-        fh.setsampwidth(2)
-        fh.setframerate(16000)
-        fh.writeframes(b"\x00\x00" * frames)
-
-
-def test_probe_audio_duration_returns_none_for_missing_file(tmp_path: Path) -> None:
-    # when / then
-    assert ap.probe_audio_duration_seconds(str(tmp_path / "nope.wav")) is None
-
-
-def test_probe_audio_duration_reads_wav_length(tmp_path: Path) -> None:
+def test_extract_tracks_logs_no_server_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     # given
-    wav = tmp_path / "tone.wav"
-    _write_silence_wav(wav)
+    zip_path = tmp_path / "craig.zip"
+    _build_minimal_aup_zip(zip_path, kind="craig")
+    out = tmp_path / "out_log"
+    out.mkdir()
+    monkeypatch.setattr(ap, "convert_and_normalize", MagicMock())
+    caplog.set_level(logging.DEBUG, logger=ap.__name__)
 
     # when
-    duration = ap.probe_audio_duration_seconds(str(wav))
+    ap.extract_tracks_from_aup(str(zip_path), str(out))
 
     # then
-    assert duration == pytest.approx(1.0, abs=0.05)
+    assert str(tmp_path) not in caplog.text
 
 
-def test_total_audio_duration_sums_known_and_skips_unknown(tmp_path: Path) -> None:
+def test_extract_tracks_refuses_a_zip_above_the_uncompressed_cap_with_the_shared_detail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # given
-    wav = tmp_path / "tone.wav"
-    _write_silence_wav(wav)
-    missing = str(tmp_path / "nope.wav")
+    from src.api.exception_handlers import FileSizeExceededError
+    from src.config.config import settings
+
+    zip_path = tmp_path / "big.zip"
+    write_zip(zip_path, {"project.aup": b"<x/>", "b0.au": b"x" * 100})
+    out = tmp_path / "out_big"
+    out.mkdir()
+    monkeypatch.setattr(settings, "MAX_ZIP_UNCOMPRESSED_BYTES", 10)
 
     # when / then
-    assert ap.total_audio_duration_seconds([]) is None
-    assert ap.total_audio_duration_seconds([missing]) is None
-    assert ap.total_audio_duration_seconds([str(wav), missing]) == pytest.approx(1.0, abs=0.05)
+    with pytest.raises(FileSizeExceededError, match=r"^Zip uncompressed size exceeds 10 bytes$"):
+        ap.extract_tracks_from_aup(str(zip_path), str(out))
+
+
+def test_no_usable_track_message_is_the_one_the_routes_answer() -> None:
+    # when / then
+    assert ap.NO_USABLE_TRACK_MESSAGE == "No usable audio tracks found in the uploaded Audacity project."

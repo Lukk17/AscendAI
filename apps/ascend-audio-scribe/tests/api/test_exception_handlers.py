@@ -58,3 +58,17 @@ def test_unregistered_error_falls_to_internal_with_fixed_detail() -> None:
     assert INTERNAL.status == 500
     assert INTERNAL.type_uri() == "https://ascend.ai/errors/internal"
     assert INTERNAL_FIXED_DETAIL == "An unexpected error occurred. Check server logs for details."
+
+
+def test_registry_maps_media_tool_error_to_internal_with_fixed_detail_already_logged() -> None:
+    # given
+    from src.api.exception_handlers import MediaToolError
+
+    exc = MediaToolError("ffmpeg failed with exit code 1")
+    # when
+    entry = error_registry.lookup(exc)
+    # then
+    assert entry is not None
+    assert entry.code == INTERNAL
+    assert entry.expected is True
+    assert resolve_detail(entry, exc) == INTERNAL_FIXED_DETAIL

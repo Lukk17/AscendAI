@@ -66,6 +66,8 @@ be run on its own.
 6. [6-platform-contract-test.md](6-platform-contract-test.md). The shared platform contract: health, readiness,
    problem bodies, the errors counter, security headers, the MCP `initialize` plus refusal, and the two guard
    refusals (user info, redirect to a private address). **No transcription and no provider call.**
+7. [7-transcribe-tracks-test.md](7-transcribe-tracks-test.md). A zip of one audio file per speaker through
+   `/api/v1/transcribe/tracks` and the OpenAI Whisper API, merged into `[HH:MM:SS] [Speaker] text` lines.
 
 ## Cross-cutting conventions
 

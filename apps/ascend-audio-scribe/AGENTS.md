@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents when working with code in this r
 
 ## Project Overview
 
-ascend-audio-scribe is a speech-to-text microservice that dynamically selects transcription providers per-request: local (faster-whisper with GPU), OpenAI API, or Hugging Face Inference. It also supports multi-track Audacity project transcription with speaker-tagged chronological merging.
+ascend-audio-scribe is a speech-to-text microservice that dynamically selects transcription providers per-request: local (faster-whisper with GPU), OpenAI API, or Hugging Face Inference. It also supports multi-track Audacity project transcription and the transcription of a zip of one audio file per speaker (a Zoom recording with a separate audio file per participant, or a Craig per-person download), both with speaker-tagged chronological merging.
 
 ## Build & Run Commands
 
@@ -73,8 +73,8 @@ docker build -t ascend-audio-scribe:latest .
 **Entry point**: `src/main.py` builds the FastAPI app with `create_service_app` from `ascend-python-common`, passing a `ServiceDefinition` with the service name, settings, MCP server, REST router, error registry, the `ffmpeg` and `tempdir` readiness probes, the transcript-cleanup lifespan, `ForceJSONUTF8Middleware`, per-tool transcribe rate limits, and the banner content. REST routes and the MCP server share the same port (7017).
 
 **Dual API surface**:
-- REST API (`src/api/rest/rest_endpoints.py`): File upload endpoints at `/api/v1/transcribe/{local,openai,hf,audacity}`. Supports SSE streaming (`stream=true`) and a direct `.md` file answer (`stream=false`), which is built in memory and never written to disk.
-- MCP Server (`src/api/mcp/mcp_server.py`): FastMCP tools exposed at `/mcp` (Streamable HTTP), accepting `audio_uri` (file:// or http://)
+- REST API (`src/api/rest/rest_endpoints.py`): File upload endpoints at `/api/v1/transcribe/{local,openai,hf,audacity,tracks}`. Supports SSE streaming (`stream=true`) and a direct `.md` file answer (`stream=false`), which is built in memory and never written to disk.
+- MCP Server (`src/api/mcp/mcp_server.py`): FastMCP tools exposed at `/mcp` (Streamable HTTP), accepting `audio_uri` (file:// or http://). The tools are `transcribe_local`, `transcribe_openai`, `transcribe_hf`, `transcribe_audacity`, `transcribe_tracks` and `health`. `transcribe_tracks` takes the address of the zip of speaker tracks and never its bytes (ADR-001)
 
 **Orchestration layer**: `src/scribe.py` is a thin facade that delegates to the three transcription backends. REST and MCP endpoints both call through this layer. Supports optional `progress_callback` for SSE streaming.
 
@@ -83,10 +83,15 @@ docker build -t ascend-audio-scribe:latest .
 - `openai_api_speach_to_text.py` - OpenAI Whisper API, handles chunking for files >25MB, supports `progress_callback`
 - `huggingface_api_speach_to_text.py` - HF Inference API, supports `progress_callback`
 - `audacity_parser.py` - Extracts tracks from zipped Audacity projects (.aup + _data) using ffmpeg subprocess calls, supports both standard wavetracks and Craig Bot imports
-- `conversation_merger.py` - Merges multi-track transcriptions chronologically with `[HH:MM:SS] [Speaker]` format, supports `progress_callback`
+- `tracks_parser.py` - Extracts the tracks of a zip of one audio file per speaker, all starting at the same moment, for `/api/v1/transcribe/tracks` and the MCP tool `transcribe_tracks`. Every file with an extension of `VALID_AUDIO_EXTS` is one track, other files, folders and the macOS helper entries (`__MACOSX/`, names starting with `._`) are ignored. The speaker name is the file name without its extension, used as is, with nothing replaced or trimmed, so the files should be named after the people (`Anna.m4a` gives `Anna`, the Zoom file `audioLukkSarna21138848889.m4a` gives `audioLukkSarna21138848889`, the Craig file `1-LukkSarna.flac` gives `1-LukkSarna`). A backslash in a member name counts as a folder separator. The names are checked on the entry list before anything is unpacked, and only the audio files are unpacked. Two files with the same speaker name are refused with a validation error naming both files, and a zip with no audio track is refused by the route or tool with `The zip holds no audio track.` Each track is converted to 16 kHz mono wav with no time offset
+- `audio_conversion.py` - The ffmpeg runner and the 16 kHz mono wav conversion shared by both parsers, the ffprobe audio length helpers, plus `VALID_AUDIO_EXTS`. A failed or timed out call is logged once as a warning naming the binary and the exit code, and raised as `MediaToolError`, which carries no inner exception and maps to the fixed `internal` error
+- `safe_zip.py` - The zip extraction shared by both parsers: zip-slip guard, `MAX_ZIP_UNCOMPRESSED_BYTES` cap, flag-shaped member names renamed, an optional list of the members to unpack. It never creates the extraction folder, so it stops once the folder was removed. It returns every extracted file keyed by its member name
+- `track_zip.py` - `TrackZipKind`, the extractor, temp folder prefix and no-tracks message of each zip kind (`AUDACITY_ZIP`, `TRACKS_ZIP`), shared by the REST routes and the MCP tools
+- `conversation_merger.py` - Merges multi-track transcriptions chronologically with `[HH:MM:SS] [Speaker]` format, supports `progress_callback`. `TRANSCRIPTION_PROVIDERS` is the one list of accepted `provider` values, read by the REST form and the MCP tools. Its log lines name a track by its number
 
 **Adapters** (`src/adapters/`):
 - `file_service.py` - Temp file management for uploads
+- `temp_workspace.py` - `TempWorkspace`, the temp folder and source file of one zip request. It runs the blocking work in worker threads and removes both when the request ends and again when the last worker ends, so a cancelled request leaves nothing behind
 - `download_service.py` - Downloads audio from URIs (file://, http/https) for MCP tools
 - `download_file_manager.py` - Manages the temporary transcript `.md` files of streamed requests (`stream=true`) for download with TTL-based cleanup
 
@@ -97,7 +102,7 @@ docker build -t ascend-audio-scribe:latest .
 - MCP refusals are tool errors whose text starts with `<code>: ` (`validation: `, `internal: `). The MCP app is attached at the `/mcp` path only.
 - `/health` answers `200 {"status": "ok", "service": "ascend-audio-scribe", "version": ...}` without touching a dependency. `/ready` aggregates the `ffmpeg` and `tempdir` probes and answers `200 {"status": "ready", ...}` or `503 {"status": "not-ready", ...}`. Probes run at once with a 3 s budget.
 - Logging comes from the library (`LOG_LEVEL` honoured, `LOG_FORMAT` selects `json` or `color`, lines start with `[ascend-audio-scribe]`). There is no service `logging_config.py` and no `log_config` argument on `uvicorn.run`.
-- `RATE_LIMIT_DEFAULT` defaults to `600/minute` and `RATE_LIMIT_TRANSCRIBE` to `60/minute` on the four transcription routes and tools; `/health`, `/ready`, `/metrics`, and `tools/list` are never limited.
+- `RATE_LIMIT_DEFAULT` defaults to `600/minute` and `RATE_LIMIT_TRANSCRIBE` to `60/minute` on the five transcription routes and tools; `/health`, `/ready`, `/metrics`, and `tools/list` are never limited.
 - URI fetches go through the library guard (`check_fetch_uri` plus `guarded_get` with `PinnedResolver`): each redirect hop is re-checked, a public URL that redirects to a private address is refused with `validation`, and `file://` stays jailed to `MCP_FILE_URI_ROOT`.
 
 ## Code Conventions
@@ -129,7 +134,7 @@ docker build -t ascend-audio-scribe:latest .
 - `OTEL_EXPORTER_OTLP_ENDPOINT` - OTLP trace export endpoint, export whenever it is set, unset by default
 - `OTEL_SDK_DISABLED` - OpenTelemetry's standard switch, `true` turns the SDK off
 - `RATE_LIMIT_DEFAULT` - Flood-protection rate limit for REST routes and MCP tools (default: `600/minute`)
-- `RATE_LIMIT_TRANSCRIBE` - Stricter limit on the four transcription routes and tools (default: `60/minute`)
+- `RATE_LIMIT_TRANSCRIBE` - Stricter limit on the five transcription routes and tools (default: `60/minute`)
 - `REDIS_URL` - Shared storage for the rate limit windows, one budget per caller under the key prefix `ascend-audio-scribe` (default: `redis://127.0.0.1:6379/0`). A secret value. It must be a `redis://` or `rediss://` URL redis-py reads whole, with the rules of `ascend-web-hunter`, or the service refuses to start. `compose.yaml` hands it over as a compose secret file and never as a variable, with the default `redis://host.docker.internal:6379/0` when it is unset
 - `REDIS_URL_FILE` - Path of a file holding `REDIS_URL`, read once when the settings load. One final line feed is dropped. Setting both is refused, and so is a file that is no regular file of at most 65536 bytes of UTF-8 text, naming the setting and never the value or the path. `compose.yaml` sets it to `/run/secrets/redis_url` (default: unset)
 - `READINESS_PROBE_TIMEOUT_SECONDS` - Budget of each readiness probe (default: `3`)
@@ -144,7 +149,7 @@ docker build -t ascend-audio-scribe:latest .
 - Settings singleton: `from src.config.config import settings`
 - Default port: 7017
 - Requires NVIDIA CUDA 12.6 + cuDNN for local transcription
-- Requires `ffmpeg` system dependency for audio processing and Audacity track extraction
+- Requires `ffmpeg` system dependency for audio processing, Audacity track extraction and the conversion of speaker tracks
 
 ## Testing
 

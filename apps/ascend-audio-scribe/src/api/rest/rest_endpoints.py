@@ -13,9 +13,8 @@ import asyncio
 import hashlib
 import json
 import logging
-import shutil
-import tempfile
 import time
+from dataclasses import dataclass
 from email.utils import formatdate
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -30,7 +29,8 @@ from src.adapters.download_file_manager import (
     store_transcript,
 )
 from src.adapters.file_service import cleanup_temp_file, save_upload_to_temp_async
-from src.api.exception_handlers import UpstreamProviderError
+from src.adapters.temp_workspace import TempWorkspace
+from src.api.exception_handlers import UpstreamProviderError, error_registry
 from src.api.middleware.rate_limit import limiter
 from src.config.config import settings
 from src.observability.metrics import record_transcription
@@ -39,12 +39,9 @@ from src.scribe import (
     local_speech_transcription,
     openai_speech_transcription,
 )
-from src.transcription.audacity_parser import (
-    extract_tracks_from_aup,
-    probe_audio_duration_seconds,
-    total_audio_duration_seconds,
-)
-from src.transcription.conversation_merger import transcribe_and_merge_tracks
+from src.transcription.audio_conversion import probe_audio_duration_seconds, total_audio_duration_seconds
+from src.transcription.conversation_merger import TRANSCRIPTION_PROVIDERS, transcribe_and_merge_tracks
+from src.transcription.track_zip import AUDACITY_ZIP, TRACKS_ZIP, TrackZipKind
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -62,6 +59,7 @@ TRANSCRIPT_LOCAL_FILENAME = "transcript_local.md"
 TRANSCRIPT_OPENAI_FILENAME = "transcript_openai.md"
 TRANSCRIPT_HF_FILENAME = "transcript_hf.md"
 TRANSCRIPT_AUDACITY_FILENAME = "transcript_audacity.md"
+TRANSCRIPT_TRACKS_FILENAME = "transcript_tracks.md"
 
 PROVIDER_LOCAL = "local"
 PROVIDER_OPENAI = "openai"
@@ -73,6 +71,7 @@ SSE_ERROR = "error"
 
 DOWNLOAD_URL_PREFIX = "/api/v1/transcribe/download"
 INTERNAL_ERROR_MESSAGE = "Internal transcription error"
+ZIP_SUFFIX = ".zip"
 
 SSE_POLL_TIMEOUT_SECONDS = 0.5
 SSE_QUEUE_MAXSIZE = 200
@@ -92,7 +91,7 @@ LanguageForm = Annotated[
 ModelForm = Annotated[str, Form(max_length=128, pattern=settings.MODEL_PATTERN)]
 StreamForm = Annotated[bool, Form(description="True returns an SSE stream; False returns the file")]
 HfProviderForm = Annotated[str, Form(max_length=32, pattern=settings.PROVIDER_PATTERN)]
-ProviderForm = Annotated[str, Form(max_length=16, pattern=r"^(local|openai|huggingface)$")]
+ProviderForm = Annotated[str, Form(max_length=16, pattern=rf"^({'|'.join(TRANSCRIPTION_PROVIDERS)})$")]
 WithTimestampsForm = Annotated[bool, Form(description="Include per-segment timestamps in output")]
 
 
@@ -476,7 +475,44 @@ async def _stream_hf(file: UploadFile, model: str, hf_provider: str) -> AsyncIte
         await file.close()
 
 
-# --- /audacity -----------------------------------------------------------
+# --- /audacity and /tracks ------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _TrackZipRoute:
+    kind: TrackZipKind
+    transcript_filename: str
+    not_a_zip_message: str
+    extracting_message: str
+    stream_failure_log: str
+
+
+def _audacity_route() -> _TrackZipRoute:
+    return _TrackZipRoute(
+        kind=AUDACITY_ZIP,
+        transcript_filename=TRANSCRIPT_AUDACITY_FILENAME,
+        not_a_zip_message="File must be a .zip containing an Audacity project.",
+        extracting_message="ZIP uploaded, extracting Audacity project",
+        stream_failure_log="SSE Audacity transcription failed",
+    )
+
+
+def _tracks_route() -> _TrackZipRoute:
+    return _TrackZipRoute(
+        kind=TRACKS_ZIP,
+        transcript_filename=TRANSCRIPT_TRACKS_FILENAME,
+        not_a_zip_message="File must be a .zip holding one audio file per speaker.",
+        extracting_message="ZIP uploaded, extracting the audio tracks",
+        stream_failure_log="SSE tracks transcription failed",
+    )
+
+
+def _log_stream_failure(stream_failure_log: str, exc: Exception) -> None:
+    entry = error_registry.lookup(exc)
+    if entry is None:
+        logger.exception(stream_failure_log)
+        return
+    logger.warning(f"{stream_failure_log}: refused with {entry.code.code}")
 
 
 @rest_router.post("/audacity", summary="Transcription of Audacity project (.zip)", response_model=None)
@@ -491,65 +527,92 @@ async def transcribe_audacity_endpoint(
     stream: StreamForm = False,
 ) -> Response:
     _ = request
-    if not file.filename or not file.filename.lower().endswith(".zip"):
-        raise ValueError("File must be a .zip containing an Audacity project.")
+    return await _transcribe_track_zip(
+        _audacity_route(), file, provider, model, language, hf_provider, stream
+    )
+
+
+@rest_router.post(
+    "/tracks",
+    summary="Transcription of one meeting recorded as one audio file per speaker (.zip)",
+    response_model=None,
+)
+@limiter.limit(settings.RATE_LIMIT_TRANSCRIBE)
+async def transcribe_tracks_endpoint(
+    request: Request,
+    file: Annotated[UploadFile, File(...)],
+    provider: ProviderForm = "local",
+    model: ModelForm = "Systran/faster-whisper-large-v3",
+    language: LanguageForm = None,
+    hf_provider: HfProviderForm = "hf-inference",
+    stream: StreamForm = False,
+) -> Response:
+    _ = request
+    return await _transcribe_track_zip(_tracks_route(), file, provider, model, language, hf_provider, stream)
+
+
+async def _transcribe_track_zip(
+    route: _TrackZipRoute,
+    file: UploadFile,
+    provider: str,
+    model: str,
+    language: str | None,
+    hf_provider: str,
+    stream: bool,
+) -> Response:
+    if not file.filename or not file.filename.lower().endswith(ZIP_SUFFIX):
+        raise ValueError(route.not_a_zip_message)
 
     lang = _resolve_language(language)
     if stream:
         return StreamingResponse(
-            _stream_audacity(file, provider, model, lang, hf_provider),
+            _stream_track_zip(route, file, provider, model, lang, hf_provider),
             media_type=SSE_MEDIA_TYPE,
         )
 
     started = time.monotonic()
-    temp_zip_path = ""
     audio_duration_s: float | None = None
-    extraction_dir = tempfile.mkdtemp(prefix="audacity_")
+    workspace = TempWorkspace(route.kind.temp_dir_prefix)
     try:
-        temp_zip_path = await save_upload_to_temp_async(file)
-        tracks = await asyncio.to_thread(extract_tracks_from_aup, temp_zip_path, extraction_dir)
+        workspace.source_file = await save_upload_to_temp_async(file)
+        tracks = await workspace.run_in_worker(
+            route.kind.extract_tracks, workspace.source_file, workspace.folder
+        )
         if not tracks:
-            raise ValueError("No usable audio tracks found in the uploaded Audacity project.")
-        audio_duration_s = total_audio_duration_seconds(list(tracks.values()))
+            raise ValueError(route.kind.no_tracks_message)
+        audio_duration_s = await workspace.run_in_worker(total_audio_duration_seconds, list(tracks.values()))
 
         transcription_text = await transcribe_and_merge_tracks(
             tracks=tracks, provider=provider, model=model, language=lang, hf_provider=hf_provider
         )
-        response = _transcript_response(transcription_text, TRANSCRIPT_AUDACITY_FILENAME)
+        response = _transcript_response(transcription_text, route.transcript_filename)
         record_transcription(provider, "ok", time.monotonic() - started, audio_duration_s)
         return response
     except Exception:
         record_transcription(provider, "error", time.monotonic() - started, audio_duration_s)
         raise
     finally:
-        cleanup_temp_file(temp_zip_path)
-        shutil.rmtree(extraction_dir, ignore_errors=True)
+        workspace.close()
         await file.close()
 
 
-async def _stream_audacity(
-    file: UploadFile, provider: str, model: str, lang: str, hf_provider: str
+async def _stream_track_zip(
+    route: _TrackZipRoute, file: UploadFile, provider: str, model: str, lang: str, hf_provider: str
 ) -> AsyncIterator[str]:
-    temp_zip_path = ""
-    extraction_dir = tempfile.mkdtemp(prefix="audacity_")
+    workspace = TempWorkspace(route.kind.temp_dir_prefix)
     started = time.monotonic()
     audio_duration_s: float | None = None
     try:
-        temp_zip_path = await save_upload_to_temp_async(file)
-        yield _sse_event({"type": SSE_PROGRESS, "message": "ZIP uploaded, extracting Audacity project"})
+        workspace.source_file = await save_upload_to_temp_async(file)
+        yield _sse_event({"type": SSE_PROGRESS, "message": route.extracting_message})
 
-        tracks: dict[str, str] = await asyncio.to_thread(
-            extract_tracks_from_aup, temp_zip_path, extraction_dir
+        tracks = await workspace.run_in_worker(
+            route.kind.extract_tracks, workspace.source_file, workspace.folder
         )
         if not tracks:
-            yield _sse_event(
-                {
-                    "type": SSE_ERROR,
-                    "message": "No usable audio tracks found in the uploaded Audacity project.",
-                }
-            )
+            yield _sse_event({"type": SSE_ERROR, "message": route.kind.no_tracks_message})
             return
-        audio_duration_s = total_audio_duration_seconds(list(tracks.values()))
+        audio_duration_s = await workspace.run_in_worker(total_audio_duration_seconds, list(tracks.values()))
 
         yield _sse_event(
             {
@@ -574,16 +637,15 @@ async def _stream_audacity(
             yield event
 
         transcription_text = await task
-        file_id, _ = store_transcript(transcription_text, TRANSCRIPT_AUDACITY_FILENAME)
+        file_id, _ = store_transcript(transcription_text, route.transcript_filename)
         record_transcription(provider, "ok", time.monotonic() - started, audio_duration_s)
         yield _sse_event(_complete_event(file_id, provider, model, lang))
     except Exception as exc:
         record_transcription(provider, "error", time.monotonic() - started, audio_duration_s)
-        logger.exception("SSE Audacity transcription failed")
+        _log_stream_failure(route.stream_failure_log, exc)
         yield _sse_event(_error_event(exc))
     finally:
-        cleanup_temp_file(temp_zip_path)
-        shutil.rmtree(extraction_dir, ignore_errors=True)
+        workspace.close()
         await file.close()
 
 

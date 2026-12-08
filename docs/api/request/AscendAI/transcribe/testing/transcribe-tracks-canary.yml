@@ -1,0 +1,80 @@
+info:
+  name: transcribe-tracks-canary
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7017/api/v1/transcribe/tracks"
+  headers:
+    - name: accept
+      value: text/markdown
+  body:
+    type: multipart-form
+    data:
+      - name: file
+        type: file
+        value:
+          - "{{audioScribeFixtures}}/meeting-tracks.zip"
+      - name: provider
+        type: text
+        value: openai
+      - name: model
+        type: text
+        value: whisper-1
+      - name: language
+        type: text
+        value: en
+      - name: stream
+        type: text
+        value: "false"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 200", function () {
+            expect(res.getStatus()).to.equal(200);
+        });
+        test("Content-Type starts with text/markdown", function () {
+            expect(res.getHeader("content-type")).to.match(/^text\/markdown/);
+        });
+        test("Content-Disposition names transcript_tracks.md", function () {
+            expect(res.getHeader("content-disposition")).to.equal("attachment; filename=\"transcript_tracks.md\"");
+        });
+        test("Every line carries a time tag and a speaker tag", function () {
+            const lines = String(res.getBody()).trim().split("\n");
+            expect(lines.length).to.be.at.least(2);
+            lines.forEach(function (line) {
+                expect(line).to.match(/^\[\d{2}:\d{2}:\d{2}\] \[(Adam|Beata)\] \S/);
+            });
+        });
+        test("Both speakers appear and the text file adds no speaker", function () {
+            const body = String(res.getBody());
+            expect(body).to.include("] [Adam] ");
+            expect(body).to.include("] [Beata] ");
+            expect(body).to.not.include("[info]");
+        });
+        test("The text after each speaker tag carries the canary phrase", function () {
+            const canaries = ["q3", "acme", "adam", "friday", "migration"];
+            ["Adam", "Beata"].forEach(function (speaker) {
+                const tag = "] [" + speaker + "] ";
+                const text = String(res.getBody()).split("\n")
+                    .filter(function (line) { return line.indexOf(tag) > 0; })
+                    .map(function (line) { return line.slice(line.indexOf(tag) + tag.length); })
+                    .join(" ").toLowerCase();
+                expect(canaries.some(function (c) { return text.includes(c); })).to.be.true;
+            });
+        });
+        test("Lines are in time order", function () {
+            const stamps = String(res.getBody()).trim().split("\n").map(function (line) { return line.slice(1, 9); });
+            const sorted = stamps.slice().sort();
+            expect(stamps).to.deep.equal(sorted);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

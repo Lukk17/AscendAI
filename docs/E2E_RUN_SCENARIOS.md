@@ -13,8 +13,8 @@ more than one suite's runners share a host.
 
 It also defines one [service suite](#service-suites) per service, plus one Platform suite for the stack-wide observability specs: the way to run a single service's end-to-end specs alone, without running every other suite to test that one service.
 
-The repository ships 81 specs total across the seven suites (11 + 6 + 7 + 21 + 7 + 24 + 5). No single scenario below runs
-all 81 with nobody at the keyboard, because one spec needs a human at NoVNC: `ascend-web-hunter` spec 22
+The repository ships 82 specs total across the seven suites (11 + 7 + 7 + 21 + 7 + 24 + 5). No single scenario below runs
+all 82 with nobody at the keyboard, because one spec needs a human at NoVNC: `ascend-web-hunter` spec 22
 (`22-human-login-reuse`) to log in to the human's own LinkedIn account. Since 2026-11-23 `ascend-web-hunter` spec 11
 (`11-captcha-solve-and-capture`) and spec 24 (`24-fake-login-capture`) solve their NoVNC windows with the click driver
 `apps/ascend-web-hunter/e2e/harness/novnc_driver.py` and need no human. Scenarios 3 and 4 run every spec, and both need a human present for spec 22. No spec needs LM Studio: every enabled provider row in the Bruno requests the specs run selects a hosted provider. So Scenario 2 runs the same specs as Scenario 1, and Scenario 4 the same as Scenario 3. The LM Studio column records only whether LM Studio is running on the host during the sweep.
@@ -31,10 +31,10 @@ Before running any end-to-end test, ask which scenario or which service suite fr
 
 | Scenario | Stack | LM Studio | Human at keyboard | Spec count |
 | :------- | :---- | :-------- | :----------------- | :--------- |
-| 1 | Full (`ascend-ai`, includes the scraping stack) | Off | No | 80 |
-| 2 | Full (`ascend-ai`, includes the scraping stack) | On | No | 80 |
-| 3 | Full (`ascend-ai`, includes the scraping stack) | Off | Yes | 81 |
-| 4 | Full (`ascend-ai`, includes the scraping stack) | On | Yes | 81 |
+| 1 | Full (`ascend-ai`, includes the scraping stack) | Off | No | 81 |
+| 2 | Full (`ascend-ai`, includes the scraping stack) | On | No | 81 |
+| 3 | Full (`ascend-ai`, includes the scraping stack) | Off | Yes | 82 |
+| 4 | Full (`ascend-ai`, includes the scraping stack) | On | Yes | 82 |
 | 5 | Scraping only (`ascend-scrapper`) | Not applicable | Yes | 22 |
 | 6 | Scraping only (`ascend-scrapper`) | Not applicable | No | 21 |
 
@@ -103,7 +103,7 @@ already holds that name). Every `docker exec redis ...` command a web-hunter spe
   [apps/ascend-web-hunter/AGENTS.md](../apps/ascend-web-hunter/AGENTS.md)), exactly one `ascend-web-hunter` copy
   runs, and the fake site container and the `ascend-web-hunter` browser reach the hCaptcha, Turnstile and reCAPTCHA
   hosts over HTTPS for spec 11.
-- Credentials present in `.env`, read from the enabled rows of the Bruno requests the specs run: `OPENAI_API_KEY` (the `openai` embedding provider every agent prompt sends, the memory insert canary of the platform metrics-and-targets spec, the agent chat provider in specs 2 and 8, audio-scribe specs 2 and 5, memory specs 2, 3, 5, and 6), `MINIMAX_API_KEY` (the agent chat provider in specs 1, 3, 4, and 5), `ASCEND_ANTHROPIC_API_KEY` (the agent chat provider in specs 6, 7, 9, 10, and 11), `HF_TOKEN` (audio-scribe spec 3), `SEARXNG_SECRET` (mandatory, the scraping stack refuses to start without it), `NGROK_AUTHTOKEN` (the `ngrok-ascend-web-hunter` container needs it to run cleanly even though nobody opens the tunnel in this scenario). `GEMINI_API_KEY` is not exercised by any spec in this scenario.
+- Credentials present in `.env`, read from the enabled rows of the Bruno requests the specs run: `OPENAI_API_KEY` (the `openai` embedding provider every agent prompt sends, the memory insert canary of the platform metrics-and-targets spec, the agent chat provider in specs 2 and 8, audio-scribe specs 2, 5 and 7, memory specs 2, 3, 5, and 6), `MINIMAX_API_KEY` (the agent chat provider in specs 1, 3, 4, and 5), `ASCEND_ANTHROPIC_API_KEY` (the agent chat provider in specs 6, 7, 9, 10, and 11), `HF_TOKEN` (audio-scribe spec 3), `SEARXNG_SECRET` (mandatory, the scraping stack refuses to start without it), `NGROK_AUTHTOKEN` (the `ngrok-ascend-web-hunter` container needs it to run cleanly even though nobody opens the tunnel in this scenario). `GEMINI_API_KEY` is not exercised by any spec in this scenario.
 - Extraction model for `ascend-web-hunter` spec 15, all read from the repository `.env` file and never exported in a shell: `EXTRACTION_LLM_BASE_URL=https://api.minimax.io/v1` (MiniMax's OpenAI-compatible endpoint, measured with one `curl` of its `/models` list at implementation time, which names `MiniMax-M2.7`), `EXTRACTION_LLM_MODEL=MiniMax-M2.7`, `EXTRACTION_LLM_API_KEY` set in `.env`, or left unset so the development compose file passes `MINIMAX_API_KEY` in its place. LM Studio is used only by tests that test LM Studio support, and spec 15 does not.
 - Deterministic fake site running before the first spec: image `e2e-fake-site:latest` (build it once with the build step in item 5 of [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md#prerequisites-before-any-test)) on the compose network with the four network names `e2e-fake-site`, `e2e-fake-site-blocked`, `auth.e2e-fake-site.home.arpa` and `www.e2e-fake-site.home.arpa`, per [apps/ascend-web-hunter/e2e/README.md](../apps/ascend-web-hunter/e2e/README.md) "Prerequisites before any test" (`add-ascend-python-common` adds the allow list steps: before the first spec that reads the fake site, recreate `ascend-web-hunter` once with `WEB_HUNTER_ALLOWED_PRIVATE_HOSTS=e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa` set in the shell of that one command, then assert `docker compose exec ascend-web-hunter printenv ALLOWED_PRIVATE_HOSTS` prints exactly `e2e-fake-site,auth.e2e-fake-site.home.arpa,www.e2e-fake-site.home.arpa`, stopping the sweep as an environment failure otherwise; the bash and PowerShell shapes live in the README's "Prerequisites before any test"):
 
@@ -116,13 +116,13 @@ docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e
 | Suite | Specs run | Count |
 | :---- | :-------- | :---- |
 | ascend-agent | 1-11 | 11 |
-| ascend-audio-scribe | 1-6 | 6 |
+| ascend-audio-scribe | 1-7 | 7 |
 | ascend-memory | 1-7 | 7 |
 | ascend-ocr | 1-21 | 21 |
 | ascend-weather-mcp | 1-7 | 7 |
 | ascend-web-hunter | 1-21, 23, 24 | 23 |
 | platform | tasks 17.3, 17.4, 17.5, 17.6, 17.7 | 5 |
-| Total | | 80 |
+| Total | | 81 |
 
 ### Skipped specs
 
@@ -193,13 +193,13 @@ docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e
 | Suite | Specs run | Count |
 | :---- | :-------- | :---- |
 | ascend-agent | 1-11 | 11 |
-| ascend-audio-scribe | 1-6 | 6 |
+| ascend-audio-scribe | 1-7 | 7 |
 | ascend-memory | 1-7 | 7 |
 | ascend-ocr | 1-21 | 21 |
 | ascend-weather-mcp | 1-7 | 7 |
 | ascend-web-hunter | 1-21, 23, 24 | 23 |
 | platform | tasks 17.3, 17.4, 17.5, 17.6, 17.7 | 5 |
-| Total | | 80 |
+| Total | | 81 |
 
 ### Skipped specs
 
@@ -241,13 +241,13 @@ docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e
 | Suite | Specs run | Count |
 | :---- | :-------- | :---- |
 | ascend-agent | 1-11 | 11 |
-| ascend-audio-scribe | 1-6 | 6 |
+| ascend-audio-scribe | 1-7 | 7 |
 | ascend-memory | 1-7 | 7 |
 | ascend-ocr | 1-21 | 21 |
 | ascend-weather-mcp | 1-7 | 7 |
 | ascend-web-hunter | 1-24 | 24 |
 | platform | tasks 17.3, 17.4, 17.5, 17.6, 17.7 | 5 |
-| Total | | 81 |
+| Total | | 82 |
 
 ### Skipped specs
 
@@ -293,13 +293,13 @@ docker run -d --name e2e-fake-site --network ascend-ai_default --network-alias e
 | Suite | Specs run | Count |
 | :---- | :-------- | :---- |
 | ascend-agent | 1-11 | 11 |
-| ascend-audio-scribe | 1-6 | 6 |
+| ascend-audio-scribe | 1-7 | 7 |
 | ascend-memory | 1-7 | 7 |
 | ascend-ocr | 1-21 | 21 |
 | ascend-weather-mcp | 1-7 | 7 |
 | ascend-web-hunter | 1-24 | 24 |
 | platform | tasks 17.3, 17.4, 17.5, 17.6, 17.7 | 5 |
-| Total | | 81 |
+| Total | | 82 |
 
 ### Skipped specs
 
@@ -507,7 +507,7 @@ Resets: every spec carries its own Reset state and Post-run cleanup sections, sc
 - External prerequisites: the object store `:4566` for spec 5 only, which uploads its fixture to the `e2e-fixtures` bucket. PostgreSQL, Redis and Qdrant are not used.
 - LM Studio: not needed.
 - Human at keyboard: not needed.
-- Credentials in `.env`: `OPENAI_API_KEY` (specs 2 and 5), `HF_TOKEN` (spec 3). Specs 2, 3 and 5 also need outbound HTTPS to the provider.
+- Credentials in `.env`: `OPENAI_API_KEY` (specs 2, 5 and 7), `HF_TOKEN` (spec 3). Specs 2, 3, 5 and 7 also need outbound HTTPS to the provider.
 
 Bring the service up.
 
@@ -523,14 +523,17 @@ docker compose up -d --build ascend-audio-scribe
 | 4 | [4-mcp-tools-list-test.md](../apps/ascend-audio-scribe/e2e/testing/4-mcp-tools-list-test.md) |
 | 5 | [5-mcp-transcribe-test.md](../apps/ascend-audio-scribe/e2e/testing/5-mcp-transcribe-test.md) |
 | 6 | [6-platform-contract-test.md](../apps/ascend-audio-scribe/e2e/testing/6-platform-contract-test.md) |
+| 7 | [7-transcribe-tracks-test.md](../apps/ascend-audio-scribe/e2e/testing/7-transcribe-tracks-test.md) |
 
 Run order, from [apps/ascend-audio-scribe/e2e/README.md](../apps/ascend-audio-scribe/e2e/README.md) "Parallelism and execution order":
 
 1. Spec 1 first.
 2. Specs 2 and 3, in parallel or one after the other (one after the other on a low rate-limit tier, since both spend paid quota).
 3. Spec 4, then spec 5. Spec 4 must come before spec 5.
+4. Spec 6 any time, alone or beside any other spec, since every request it sends is refused or only reads.
+5. Spec 7 any time after spec 1, alone or beside specs 2 and 3 (one after the other on a low rate-limit tier).
 
-Resets: specs 2 and 3 delete the `/tmp/transcript_*.md` files inside the container in their own Reset state, and spec 5's Reset state seeds the `e2e-fixtures` bucket with its fixture. Specs 1 and 4 need none.
+Resets: specs 2, 3 and 7 delete the `/tmp/transcript_*.md` files inside the container in their own Reset state, and spec 5's Reset state seeds the `e2e-fixtures` bucket with its fixture. Specs 1, 4 and 6 need none.
 
 ### ascend-memory service suite
 
@@ -788,7 +791,7 @@ parallel lane pauses for and resumes after.
 
 A full automated sweep across every suite, measured on 2026-09-10 with five parallel runners, covered 46 specs and
 took about two hours wall-clock end to end. This figure is reported as measured on that date rather than
-reconciled against today's seven-suite total of 81 (or any single scenario's spec count above): the suites have
+reconciled against today's seven-suite total of 82 (or any single scenario's spec count above): the suites have
 since been corrected and extended (see the `07469b9` and `23597ac` commits), so a spec added or corrected after
 2026-09-10 is not represented in that two-hour figure.
 
@@ -800,7 +803,7 @@ since been corrected and extended (see the `07469b9` and `23597ac` commits), so 
 | :------- | :-------------- |
 | [AGENTS.md](../AGENTS.md) | Repository-wide conventions, compose project mechanics, the End-to-End Test Suite pointer |
 | [apps/ascend-agent/e2e/README.md](../apps/ascend-agent/e2e/README.md) | ascend-agent's 11 specs, fixtures, and its own parallel groups |
-| [apps/ascend-audio-scribe/e2e/README.md](../apps/ascend-audio-scribe/e2e/README.md) | ascend-audio-scribe's 6 specs |
+| [apps/ascend-audio-scribe/e2e/README.md](../apps/ascend-audio-scribe/e2e/README.md) | ascend-audio-scribe's 7 specs |
 | [apps/ascend-memory/e2e/README.md](../apps/ascend-memory/e2e/README.md) | ascend-memory's 7 specs and its provider dependency |
 | [apps/ascend-ocr/e2e/README.md](../apps/ascend-ocr/e2e/README.md) | ascend-ocr's 21 specs and the engine-bound exclusivity rule |
 | [apps/ascend-weather-mcp/e2e/README.md](../apps/ascend-weather-mcp/e2e/README.md) | ascend-weather-mcp's 7 specs |

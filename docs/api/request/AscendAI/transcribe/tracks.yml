@@ -1,0 +1,62 @@
+info:
+  name: tracks
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7017/api/v1/transcribe/tracks"
+  headers:
+    - name: accept
+      value: text/markdown
+  body:
+    type: multipart-form
+    data:
+      - name: file
+        type: file
+        value:
+          - "{{audioScribeFixtures}}/meeting-tracks.zip"
+      - name: provider
+        type: text
+        value: openai
+      - name: model
+        type: text
+        value: whisper-1
+      - name: language
+        type: text
+        value: en
+      - name: hf_provider
+        type: text
+        value: hf-inference
+        disabled: true
+      - name: stream
+        type: text
+        value: "false"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 200", function () {
+            expect(res.getStatus()).to.equal(200);
+        });
+        test("Content-Type starts with text/markdown", function () {
+            expect(res.getHeader("content-type")).to.match(/^text\/markdown/);
+        });
+        test("Content-Disposition names transcript_tracks.md", function () {
+            expect(res.getHeader("content-disposition")).to.equal("attachment; filename=\"transcript_tracks.md\"");
+        });
+        test("Every line carries a time tag and a speaker tag", function () {
+            const lines = String(res.getBody()).trim().split("\n");
+            expect(lines.length).to.be.at.least(1);
+            lines.forEach(function (line) {
+                expect(line).to.match(/^\[\d{2}:\d{2}:\d{2}\] \[[^\]]+\] \S/);
+            });
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
