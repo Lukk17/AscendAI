@@ -363,7 +363,7 @@ There is no log aggregation in this stack. The Loki and Grafana setup used in de
 
 Images are pinned to exact versions rather than `latest`, so a restart never silently changes what is running and you can always roll back to a version you know worked.
 
-This bundle pins `lukk17/ascend-ai-ascend-web-hunter:v0.0.16`. Until that tag is published, `docker compose pull` and `docker compose up` stop with an image not found error. That is on purpose: the older `v0.0.15` image ignores `VNC_PASSWORD_FILE`, so with this compose file it would run the NoVNC desktop with no password even with VNC_PASSWORD set. Do not move the tag below `v0.0.16`.
+This bundle pins `lukk17/ascend-ai-ascend-web-hunter:v0.0.17`. Until that tag is published, `docker compose pull` and `docker compose up` stop with an image not found error. That is on purpose: the older `v0.0.15` image ignores `VNC_PASSWORD_FILE`, so with this compose file it would run the NoVNC desktop with no password even with VNC_PASSWORD set. Do not move the tag below `v0.0.16`.
 
 To move to a newer ascend-web-hunter build, change the `image:` tag on the ascend-web-hunter service, then pull and recreate.
 

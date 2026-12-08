@@ -9,7 +9,7 @@ bump it before every release. The `version` in `pyproject.toml` is a cosmetic la
 release workflow does not read; if the two ever disagree, this file wins for release
 purposes.
 
-## [0.0.17] - <release date>
+## [0.0.17] - 2026-12-08
 
 ### Changed
 - The standalone bundle `deploy-standalone/` runs no edge proxy, by owner order of 2026-12-07. The service runs as one
