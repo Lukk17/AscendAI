@@ -40,8 +40,6 @@ testpaths = ["tests"]
 xfail_strict = true
 filterwarnings = [
     "error",
-    'ignore:Field name "MCP_DOWNLOAD_TIMEOUT_SECONDS".*:UserWarning',
-    'ignore:Field name "FETCH_MAX_REDIRECT_HOPS".*:UserWarning',
 ]
 addopts = "--cov=src --cov-branch --cov-report=term-missing --cov-fail-under=100 --strict-markers --strict-config"
 

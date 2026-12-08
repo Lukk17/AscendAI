@@ -1,10 +1,13 @@
+import importlib.util
 import os
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
 
+from src.config import config as config_module
 from src.config.config import Settings, settings
 
 
@@ -139,3 +142,39 @@ def test_fetch_max_redirect_hops_default_is_10() -> None:
     hops = fresh.FETCH_MAX_REDIRECT_HOPS
     # then
     assert hops == 10
+
+
+def test_defining_the_settings_raises_no_warning() -> None:
+    # given
+    spec = importlib.util.spec_from_file_location("isolated_config", config_module.__file__)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # when
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        spec.loader.exec_module(module)
+    # then
+    assert module.Settings.__name__ == "Settings"
+
+
+def test_fetch_settings_keep_their_defaults() -> None:
+    # given
+    fresh = Settings()
+    # when
+    timeout = fresh.MCP_DOWNLOAD_TIMEOUT_SECONDS
+    hops = fresh.FETCH_MAX_REDIRECT_HOPS
+    # then
+    assert (timeout, hops) == (30.0, 10)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("MCP_DOWNLOAD_TIMEOUT_SECONDS", "0"), ("FETCH_MAX_REDIRECT_HOPS", "-1")],
+)
+def test_fetch_settings_refuse_out_of_range_values(name: str, value: str) -> None:
+    # given
+    env = {name: value}
+    # when / then
+    with patch.dict(os.environ, env), pytest.raises(ValidationError, match=name):
+        Settings()

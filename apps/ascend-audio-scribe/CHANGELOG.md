@@ -83,6 +83,7 @@ workflow does not read; if the two ever disagree, this file wins for release pur
   library. `compose.yaml` no longer sets `OTEL_RESOURCE_ATTRIBUTES` by hand, so the two cannot drift.
 
 ### Fixed
+- The service no longer logs two pydantic `UserWarning` lines at every start about `MCP_DOWNLOAD_TIMEOUT_SECONDS` and `FETCH_MAX_REDIRECT_HOPS` shadowing the shared `McpFetchSettings`. Both settings keep their names, defaults and limits.
 - A transcription answered directly (`stream=false`) no longer leaves its transcript on disk until the download cleanup.
   The answer is built in memory and no file is written, so nothing is left when the client disconnects or sending fails.
   The status, headers, file name, content type and body are the same. A `Range` header on these `POST` routes is now

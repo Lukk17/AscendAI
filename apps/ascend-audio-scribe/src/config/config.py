@@ -4,7 +4,16 @@ from ascend_python_common.settings import CsvTuple, McpFetchSettings, RateLimit,
 from pydantic import Field, SecretStr
 
 
-class Settings(ServiceSettings, McpFetchSettings):
+class AudioScribeFetchSettings(McpFetchSettings):
+    MCP_DOWNLOAD_TIMEOUT_SECONDS: float = Field(
+        default=30.0, gt=0, description="Total wall-clock budget for an MCP HTTP fetch"
+    )
+    FETCH_MAX_REDIRECT_HOPS: int = Field(
+        default=10, ge=0, description="Redirect hops the URI fetch guard follows"
+    )
+
+
+class Settings(ServiceSettings, AudioScribeFetchSettings):
     """Centralized application settings. Reads from environment variables automatically."""
 
     secret_settings: ClassVar[tuple[str, ...]] = (
@@ -85,13 +94,6 @@ class Settings(ServiceSettings, McpFetchSettings):
     )
     MODEL_PATTERN: str = Field(
         default=r"^[A-Za-z0-9._/\-]{1,128}$", description="Allowed shape for model identifiers"
-    )
-
-    MCP_DOWNLOAD_TIMEOUT_SECONDS: float = Field(
-        default=30.0, gt=0, description="Total wall-clock budget for an MCP HTTP fetch"
-    )
-    FETCH_MAX_REDIRECT_HOPS: int = Field(
-        default=10, ge=0, description="Redirect hops the URI fetch guard follows"
     )
 
     RATE_LIMIT_DEFAULT: RateLimit = Field(
