@@ -8,13 +8,15 @@ OpenAI / HF), then merges segments chronologically with speaker tags.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
 from src.scribe import hf_speech_transcription, local_speech_transcription, openai_speech_transcription
+from src.transcription.stoppable_thread import run_stoppable_in_thread
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Coroutine
 
 logger = logging.getLogger(__name__)
 
@@ -66,24 +68,28 @@ async def _transcribe_one_track(
             )
         ]
     elif provider == "openai":
-        result = await asyncio.to_thread(
-            openai_speech_transcription,
-            audio_file_path=track_wav,
-            model=model,
-            language=language,
-            with_timestamps=True,
-            progress_callback=progress_callback,
+        result = await run_stoppable_in_thread(
+            functools.partial(
+                openai_speech_transcription,
+                audio_file_path=track_wav,
+                model=model,
+                language=language,
+                with_timestamps=True,
+                progress_callback=progress_callback,
+            )
         )
         if isinstance(result, list):
             segments = result
     elif provider == "huggingface":
-        result = await asyncio.to_thread(
-            hf_speech_transcription,
-            audio_file_path=track_wav,
-            model=model,
-            provider=hf_provider,
-            with_timestamps=True,
-            progress_callback=progress_callback,
+        result = await run_stoppable_in_thread(
+            functools.partial(
+                hf_speech_transcription,
+                audio_file_path=track_wav,
+                model=model,
+                provider=hf_provider,
+                with_timestamps=True,
+                progress_callback=progress_callback,
+            )
         )
         if isinstance(result, list):
             segments = result
@@ -106,6 +112,25 @@ async def _transcribe_one_track(
     return segments
 
 
+async def _run_all_tracks(
+    track_transcriptions: list[Coroutine[Any, Any, list[dict[str, Any]]]],
+) -> list[list[dict[str, Any]]]:
+    """Run the track transcriptions as one task group and answer their segments in track order.
+
+    Raises:
+        Exception: the error of the first track that failed, after the other tracks were cancelled and ended.
+    """
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            track_tasks = [group.create_task(transcription) for transcription in track_transcriptions]
+    except ExceptionGroup as failed_tracks:
+        first_track_error = failed_tracks.exceptions[0]
+    else:
+        return [task.result() for task in track_tasks]
+    raise first_track_error
+
+
 async def transcribe_and_merge_tracks(
     tracks: dict[str, str],
     provider: str,
@@ -120,23 +145,30 @@ async def transcribe_and_merge_tracks(
     concurrency = _PROVIDER_CONCURRENCY.get(provider, 1)
     semaphore = asyncio.Semaphore(concurrency)
     total_tracks = len(tracks)
+    track_failed = asyncio.Event()
 
     async def _gated(track_name: str, track_wav: str, track_num: int) -> list[dict[str, Any]]:
         async with semaphore:
-            return await _transcribe_one_track(
-                track_name=track_name,
-                track_wav=track_wav,
-                track_num=track_num,
-                total_tracks=total_tracks,
-                provider=provider,
-                model=model,
-                language=language,
-                hf_provider=hf_provider,
-                progress_callback=progress_callback,
-            )
+            if track_failed.is_set():
+                return []
+            try:
+                return await _transcribe_one_track(
+                    track_name=track_name,
+                    track_wav=track_wav,
+                    track_num=track_num,
+                    total_tracks=total_tracks,
+                    provider=provider,
+                    model=model,
+                    language=language,
+                    hf_provider=hf_provider,
+                    progress_callback=progress_callback,
+                )
+            except Exception:
+                track_failed.set()
+                raise
 
-    track_results = await asyncio.gather(
-        *[_gated(name, path, idx + 1) for idx, (name, path) in enumerate(tracks.items())]
+    track_results = await _run_all_tracks(
+        [_gated(name, path, idx + 1) for idx, (name, path) in enumerate(tracks.items())]
     )
 
     all_segments: list[dict[str, Any]] = [s for segments in track_results for s in segments]

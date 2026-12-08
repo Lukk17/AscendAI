@@ -30,7 +30,7 @@ from src.adapters.download_file_manager import (
 )
 from src.adapters.file_service import cleanup_temp_file, save_upload_to_temp_async
 from src.adapters.temp_workspace import TempWorkspace
-from src.api.exception_handlers import UpstreamProviderError, error_registry
+from src.api.exception_handlers import GpuOutOfMemoryError, UpstreamProviderError, error_registry
 from src.api.middleware.rate_limit import limiter
 from src.config.config import settings
 from src.observability.metrics import record_transcription
@@ -163,11 +163,11 @@ def _complete_event(file_id: str, source: str, model: str, language: str) -> dic
 
 
 def _error_event(exc: Exception) -> dict[str, Any]:
-    """`ValueError` and `UpstreamProviderError` messages are service-authored
-    and safe to surface verbatim. Anything else falls back to the generic
+    """`ValueError`, `UpstreamProviderError` and `GpuOutOfMemoryError` messages
+    are service-authored and safe to surface verbatim. Anything else falls back to the generic
     message so an unexpected exception's own text never reaches the client."""
 
-    if isinstance(exc, (ValueError, UpstreamProviderError)):
+    if isinstance(exc, (ValueError, UpstreamProviderError, GpuOutOfMemoryError)):
         return {"type": SSE_ERROR, "message": str(exc)}
     return {"type": SSE_ERROR, "message": INTERNAL_ERROR_MESSAGE}
 
@@ -286,7 +286,7 @@ async def _stream_local(file: UploadFile, model: str, lang: str, with_timestamps
         yield _sse_event(_complete_event(file_id, PROVIDER_LOCAL, model, lang))
     except Exception as exc:
         record_transcription(PROVIDER_LOCAL, "error", time.monotonic() - started, audio_duration_s)
-        logger.exception("SSE local transcription failed")
+        _log_stream_failure("SSE local transcription failed", exc)
         yield _sse_event(_error_event(exc))
     finally:
         # cleanup_temp_file is a no-op on empty/None; no outer guard needed.

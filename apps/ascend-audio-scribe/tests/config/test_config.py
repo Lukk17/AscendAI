@@ -178,3 +178,53 @@ def test_fetch_settings_refuse_out_of_range_values(name: str, value: str) -> Non
     # when / then
     with patch.dict(os.environ, env), pytest.raises(ValidationError, match=name):
         Settings()
+
+
+def test_local_decoder_settings_keep_their_defaults() -> None:
+    # given
+    fresh = Settings()
+    # when
+    decoder = (fresh.BEAM_SIZE, fresh.BEST_OF, fresh.LOCAL_OOM_RETRY_BEAM_SIZE, fresh.LOCAL_OOM_RETRY_BEST_OF)
+    # then
+    assert decoder == (5, 2, 1, 1)
+
+
+def test_local_decoder_settings_are_read_from_the_environment() -> None:
+    # given
+    env = {"BEAM_SIZE": "3", "BEST_OF": "4", "LOCAL_OOM_RETRY_BEAM_SIZE": "2", "LOCAL_OOM_RETRY_BEST_OF": "2"}
+    # when
+    with patch.dict(os.environ, env):
+        fresh = Settings()
+    # then
+    assert (
+        fresh.BEAM_SIZE,
+        fresh.BEST_OF,
+        fresh.LOCAL_OOM_RETRY_BEAM_SIZE,
+        fresh.LOCAL_OOM_RETRY_BEST_OF,
+    ) == (
+        3,
+        4,
+        2,
+        2,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("BEAM_SIZE", "0"),
+        ("BEAM_SIZE", "21"),
+        ("BEST_OF", "0"),
+        ("BEST_OF", "11"),
+        ("LOCAL_OOM_RETRY_BEAM_SIZE", "0"),
+        ("LOCAL_OOM_RETRY_BEAM_SIZE", "21"),
+        ("LOCAL_OOM_RETRY_BEST_OF", "0"),
+        ("LOCAL_OOM_RETRY_BEST_OF", "11"),
+    ],
+)
+def test_local_decoder_settings_refuse_out_of_range_values(name: str, value: str) -> None:
+    # given
+    env = {name: value}
+    # when / then
+    with patch.dict(os.environ, env), pytest.raises(ValidationError, match=name):
+        Settings()

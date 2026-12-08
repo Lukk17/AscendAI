@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import logging
 import re
 import tempfile
 from dataclasses import replace
@@ -26,7 +27,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.adapters import download_file_manager
-from src.api.exception_handlers import UpstreamProviderError
+from src.api.exception_handlers import GPU_OUT_OF_MEMORY_DETAIL, GpuOutOfMemoryError, UpstreamProviderError
 from src.config.config import settings
 from src.main import app
 from src.transcription.track_zip import AUDACITY_ZIP, TRACKS_ZIP
@@ -195,6 +196,30 @@ def test_local_endpoint_stream_error(monkeypatch: pytest.MonkeyPatch, client: Te
 
     # then
     assert "error" in body
+
+
+def test_local_endpoint_stream_logs_gpu_out_of_memory_as_one_warning_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    import src.api.rest.rest_endpoints as rest
+
+    monkeypatch.setattr(rest, "local_speech_transcription", _AsyncIterRaises(GpuOutOfMemoryError()))
+    caplog.set_level(logging.DEBUG, logger=rest.__name__)
+
+    # when
+    with client.stream(
+        "POST", "/api/v1/transcribe/local", files=_multipart(), data={"stream": "true"}
+    ) as response:
+        events = _sse_events(response.read().decode())
+
+    # then
+    stream_records = [record for record in caplog.records if record.name == rest.__name__]
+    assert events[-1] == {"type": "error", "message": GPU_OUT_OF_MEMORY_DETAIL}
+    assert [(record.levelno, record.getMessage()) for record in stream_records] == [
+        (logging.WARNING, "SSE local transcription failed: refused with gpu_out_of_memory")
+    ]
+    assert all(record.exc_info is None for record in stream_records)
 
 
 def test_local_endpoint_error_path(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:

@@ -1,3 +1,4 @@
+import threading
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -233,3 +234,48 @@ def test_openai_transcript_chunk_exceeds_limit(
     # when / then
     with pytest.raises(ValueError, match="exceeded OpenAI size limit"):
         mod.openai_transcript(str(big), "whisper-1", "en")
+
+
+def test_openai_transcript_sends_nothing_once_the_stop_event_is_set(
+    fake_openai_client: MagicMock, tmp_path: Path
+) -> None:
+    # given
+    f = tmp_path / "small.wav"
+    f.write_bytes(b"x" * 100)
+    stop_event = threading.Event()
+    stop_event.set()
+
+    # when
+    text = mod.openai_transcript(str(f), "whisper-1", "pl", stop_event=stop_event)
+    segments = mod.openai_transcript(str(f), "whisper-1", "pl", with_timestamps=True, stop_event=stop_event)
+
+    # then
+    assert (text, segments) == ("", [])
+    fake_openai_client.audio.transcriptions.create.assert_not_called()
+
+
+def test_openai_transcript_sends_no_further_chunk_once_the_stop_event_is_set(
+    fake_openai_client: MagicMock, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # given
+    big = tmp_path / "big.wav"
+    big.write_bytes(b"x" * (settings.OPENAI_API_LIMIT_BYTES + 1))
+    chunk_a = tmp_path / "a.wav"
+    chunk_b = tmp_path / "b.wav"
+    chunk_a.write_bytes(b"a")
+    chunk_b.write_bytes(b"b")
+    monkeypatch.setattr(mod, "chunked_audio", _FakeChunks([str(chunk_a), str(chunk_b)]))
+    stop_event = threading.Event()
+
+    def answer_and_stop(**_kwargs: Any) -> MagicMock:
+        stop_event.set()
+        return MagicMock(text="part1")
+
+    fake_openai_client.audio.transcriptions.create.side_effect = answer_and_stop
+
+    # when
+    result = mod.openai_transcript(str(big), "whisper-1", "pl", stop_event=stop_event)
+
+    # then
+    assert result == "part1"
+    assert fake_openai_client.audio.transcriptions.create.call_count == 1

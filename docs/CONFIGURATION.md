@@ -103,8 +103,10 @@ The settings of `ascend-memory` are listed in its own reference, [apps/ascend-me
 | `ascend-audio-scribe` | `VAD_PARAMETERS` | `min_silence_duration_ms 1000, threshold 0.4` | Voice activity detection parameters of the local backend. | `existing` |
 | `ascend-audio-scribe` | `VAD_FILTER` | `true` | Whether the local backend filters non-speech with voice activity detection. | `existing` |
 | `ascend-audio-scribe` | `CONDITION_ON_PREVIOUS_TEXT` | `true` | Whether the local backend conditions each segment on the previous text. | `existing` |
-| `ascend-audio-scribe` | `BEST_OF` | `5` | Candidate count of the local backend decoder. | `existing` |
-| `ascend-audio-scribe` | `BEAM_SIZE` | `10` | Beam size of the local backend decoder. | `existing` |
+| `ascend-audio-scribe` | `BEST_OF` | `2` | Candidates the local decoder samples at each fallback temperature, from 1 to 10. Compose reads it as `AUDIO_SCRIBE_BEST_OF`. | `existing` |
+| `ascend-audio-scribe` | `BEAM_SIZE` | `5` | Beam search width of the local decoder, from 1 to 20. Compose reads it as `AUDIO_SCRIBE_BEAM_SIZE`. | `existing` |
+| `ascend-audio-scribe` | `LOCAL_OOM_RETRY_BEAM_SIZE` | `1` | `BEAM_SIZE` of the one retry of a chunk the graphics card ran out of memory on, from 1 to 20. Compose reads it as `AUDIO_SCRIBE_LOCAL_OOM_RETRY_BEAM_SIZE`. | `ascend-audio-scribe` 0.9.5 |
+| `ascend-audio-scribe` | `LOCAL_OOM_RETRY_BEST_OF` | `1` | `BEST_OF` of the one retry of a chunk the graphics card ran out of memory on, from 1 to 10. Compose reads it as `AUDIO_SCRIBE_LOCAL_OOM_RETRY_BEST_OF`. | `ascend-audio-scribe` 0.9.5 |
 | `ascend-audio-scribe` | `DEFAULT_MODEL_OPENAI` | `whisper-1` | Default OpenAI transcription model. | `existing` |
 | `ascend-audio-scribe` | `OPENAI_API_LIMIT_BYTES` | `23592960` | Per-request byte limit of the OpenAI backend before chunking (22.5 MiB). | `existing` |
 | `ascend-audio-scribe` | `TARGET_CHUNK_SIZE_BYTES` | `20971520` | Target chunk size in bytes for OpenAI uploads (20 MiB). | `existing` |

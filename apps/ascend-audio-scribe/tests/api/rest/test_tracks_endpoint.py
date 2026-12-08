@@ -1,24 +1,30 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 import logging
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
 
 import src.api.rest.rest_endpoints as rest
+from src import scribe
 from src.adapters import download_file_manager
+from src.api.exception_handlers import GPU_OUT_OF_MEMORY_DETAIL
 from src.config.config import settings
 from src.main import app
-from src.transcription import audio_conversion, conversation_merger, tracks_parser
+from src.transcription import audio_conversion, conversation_merger, local_speech_to_text, tracks_parser
 from tests.conftest import INVALID_ZIP_DETAIL, INVALID_ZIPS, SegmentsOfTrack, copy_source, zip_bytes
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 TRACKS_ROUTE = "/api/v1/transcribe/tracks"
 TRACK_ZIP_ROUTES = [TRACKS_ROUTE, "/api/v1/transcribe/audacity"]
@@ -442,3 +448,59 @@ def test_tracks_transcribes_aac_and_opus_tracks(client: TestClient, temp_root: P
     assert response.text == (
         "[00:00:01] [Anna] First line\n[00:00:04] [Bartek] Second line\n[00:00:07] [Anna] Third line"
     )
+
+
+@contextlib.contextmanager
+def _one_chunk(audio_path: str, _chunk_seconds: int) -> Generator[list[str], None, None]:
+    yield [audio_path]
+
+
+@pytest.fixture
+def card_out_of_memory(temp_root: Path, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    fake_model = MagicMock()
+    fake_model.transcribe.side_effect = RuntimeError("CUDA failed with error out of memory")
+    monkeypatch.setattr(conversation_merger, "local_speech_transcription", scribe.local_speech_transcription)
+    monkeypatch.setattr(local_speech_to_text, "chunked_audio", _one_chunk)
+    monkeypatch.setattr(local_speech_to_text, "_load_model", lambda _path: fake_model)
+    return fake_model
+
+
+def test_tracks_answers_503_gpu_out_of_memory_when_the_retry_runs_out_of_memory_too(
+    client: TestClient, temp_root: Path, card_out_of_memory: MagicMock
+) -> None:
+    # when
+    response = client.post(TRACKS_ROUTE, files=_upload(ZOOM_TRACKS), data={"provider": "local"})
+
+    # then
+    assert response.status_code == 503
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "gpu_out_of_memory"
+    assert response.json()["detail"] == GPU_OUT_OF_MEMORY_DETAIL
+    assert [
+        (call.kwargs["beam_size"], call.kwargs["best_of"])
+        for call in card_out_of_memory.transcribe.call_args_list
+    ] == [
+        (settings.BEAM_SIZE, settings.BEST_OF),
+        (settings.LOCAL_OOM_RETRY_BEAM_SIZE, settings.LOCAL_OOM_RETRY_BEST_OF),
+    ]
+    assert list(temp_root.iterdir()) == []
+
+
+def test_tracks_stream_reports_gpu_out_of_memory_with_the_fixed_detail(
+    client: TestClient, temp_root: Path, card_out_of_memory: MagicMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    caplog.set_level(logging.DEBUG)
+
+    # when
+    with client.stream(
+        "POST", TRACKS_ROUTE, files=_upload(ZOOM_TRACKS), data={"stream": "true", "provider": "local"}
+    ) as response:
+        events = _sse_events(response.read().decode())
+
+    # then
+    assert events[-1] == {"type": "error", "message": GPU_OUT_OF_MEMORY_DETAIL}
+    assert "SSE tracks transcription failed: refused with gpu_out_of_memory" in caplog.messages
+    assert "Zoomuser" not in caplog.text
+    assert "Pioter" not in caplog.text
+    assert list(temp_root.iterdir()) == []

@@ -9,12 +9,15 @@ shape) so SSE consumers see real progress.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import threading
 from typing import TYPE_CHECKING, Any
 
+from src.api.exception_handlers import GpuOutOfMemoryError
 from src.config.config import settings
 from src.transcription.audio_chunker import chunked_audio
+from src.transcription.stoppable_thread import run_stoppable_in_thread
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -26,6 +29,8 @@ _model_instance: Any = None
 _model_path_loaded: str | None = None
 
 _gpu_semaphore = asyncio.Semaphore(1)
+
+OUT_OF_MEMORY_MARKER = "out of memory"
 
 
 def _load_model(model_path: str) -> Any:
@@ -58,31 +63,82 @@ def _load_model(model_path: str) -> Any:
         return _model_instance
 
 
-def _transcribe_chunk_sync(
-    model_path: str, chunk_path: str, language: str, time_offset_s: float
-) -> list[dict[str, Any]]:
-    """Synchronous per-chunk transcription. Returns a list of segment dicts
-    with `text/start/end` already offset against the original audio."""
+def _is_out_of_memory(error: RuntimeError) -> bool:
+    return OUT_OF_MEMORY_MARKER in str(error)
 
-    model = _load_model(model_path)
+
+def _decode_chunk(
+    model: Any,
+    chunk_path: str,
+    language: str,
+    time_offset_s: float,
+    stop_event: threading.Event,
+    beam_size: int,
+    best_of: int,
+) -> list[dict[str, Any]]:
+    if stop_event.is_set():
+        return []
     segments_chunk, _info = model.transcribe(
         chunk_path,
-        beam_size=settings.BEAM_SIZE,
+        beam_size=beam_size,
         language=language,
-        best_of=settings.BEST_OF,
+        best_of=best_of,
         condition_on_previous_text=settings.CONDITION_ON_PREVIOUS_TEXT,
         vad_filter=settings.VAD_FILTER,
         vad_parameters=settings.VAD_PARAMETERS,
         temperature=settings.TEMPERATURE,
     )
-    return [
-        {
-            "text": segment.text.strip(),
-            "start": segment.start + time_offset_s,
-            "end": segment.end + time_offset_s,
-        }
-        for segment in segments_chunk
-    ]
+    segments: list[dict[str, Any]] = []
+    for segment in segments_chunk:
+        segments.append(
+            {
+                "text": segment.text.strip(),
+                "start": segment.start + time_offset_s,
+                "end": segment.end + time_offset_s,
+            }
+        )
+        if stop_event.is_set():
+            break
+    return segments
+
+
+def _transcribe_chunk_sync(
+    model_path: str, chunk_path: str, language: str, time_offset_s: float, stop_event: threading.Event
+) -> list[dict[str, Any]]:
+    """Synchronous per-chunk transcription. Returns a list of segment dicts
+    with `text/start/end` already offset against the original audio, and stops
+    between segments once `stop_event` is set.
+
+    Raises:
+        GpuOutOfMemoryError: when the graphics card runs out of memory on the chunk and on its one retry.
+    """
+
+    model = _load_model(model_path)
+    try:
+        return _decode_chunk(
+            model, chunk_path, language, time_offset_s, stop_event, settings.BEAM_SIZE, settings.BEST_OF
+        )
+    except RuntimeError as error:
+        if not _is_out_of_memory(error):
+            raise
+    logger.warning(
+        f"[Local] The graphics card ran out of memory on a chunk, retrying it once with "
+        f"beam_size={settings.LOCAL_OOM_RETRY_BEAM_SIZE}, best_of={settings.LOCAL_OOM_RETRY_BEST_OF}"
+    )
+    try:
+        return _decode_chunk(
+            model,
+            chunk_path,
+            language,
+            time_offset_s,
+            stop_event,
+            settings.LOCAL_OOM_RETRY_BEAM_SIZE,
+            settings.LOCAL_OOM_RETRY_BEST_OF,
+        )
+    except RuntimeError as error:
+        if not _is_out_of_memory(error):
+            raise
+    raise GpuOutOfMemoryError from None
 
 
 async def local_speech_transcription_stream(
@@ -107,8 +163,8 @@ async def local_speech_transcription_stream(
             for idx, chunk_path in enumerate(chunks):
                 time_offset_s = float(idx * chunk_seconds)
                 logger.info(f"[Local] Processing chunk {idx + 1}/{len(chunks)}...")
-                segments = await asyncio.to_thread(
-                    _transcribe_chunk_sync, model_path, chunk_path, language, time_offset_s
+                segments = await run_stoppable_in_thread(
+                    functools.partial(_transcribe_chunk_sync, model_path, chunk_path, language, time_offset_s)
                 )
                 for segment in segments:
                     yield segment

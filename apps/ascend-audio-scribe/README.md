@@ -118,6 +118,14 @@ local development, set these in your OS environment so they survive shell restar
 - `MAX_SPEAKER_TRACKS`. Most audio files, one per speaker, a zip sent to `/tracks` or `transcribe_tracks` may hold. It
   is checked before anything is unpacked, and a zip with more is refused with `400`, code `validation` and the detail
   `The zip holds more than <limit> speaker tracks.` (default: `50`).
+- `BEAM_SIZE`. Beam search width of the local faster-whisper decoder, from `1` to `20` (default: `5`). `BEST_OF`.
+  Candidates the local decoder samples at each fallback temperature, from `1` to `10` (default: `2`). A value outside
+  the range refuses startup. Lower values use less graphics card memory. `compose.yaml` passes them from
+  `AUDIO_SCRIBE_BEAM_SIZE` and `AUDIO_SCRIBE_BEST_OF`.
+- `LOCAL_OOM_RETRY_BEAM_SIZE`, `LOCAL_OOM_RETRY_BEST_OF`. `BEAM_SIZE` and `BEST_OF` of the one retry of a chunk on which
+  the graphics card ran out of memory (default: `1` each, same ranges). When the retry runs out of memory too, the
+  request is refused with `503` and code `gpu_out_of_memory`. `compose.yaml` passes them from
+  `AUDIO_SCRIBE_LOCAL_OOM_RETRY_BEAM_SIZE` and `AUDIO_SCRIBE_LOCAL_OOM_RETRY_BEST_OF`.
 
 When you POST a transcription request you still pass the public model identifier in the `model` field; the
 `transformers` library transparently maps it to the cached files under `HF_HOME`.
@@ -598,13 +606,16 @@ application/problem+json`.
 - `413` - upload, download, or unpacked zip (Audacity project or speaker tracks) exceeds the configured size cap (`MAX_UPLOAD_BYTES`,
   `MAX_DOWNLOAD_BYTES`, `MAX_ZIP_UNCOMPRESSED_BYTES`; all default 5 GiB) with code `file_too_large`.
 - `502` - upstream transcription provider failure with code `upstream_provider` and the service-authored detail.
+- `503` - the graphics card ran out of memory in the local decoder, also on the one retry with `LOCAL_OOM_RETRY_BEAM_SIZE`
+  and `LOCAL_OOM_RETRY_BEST_OF`, with code `gpu_out_of_memory` and a fixed detail that tells the operator to free
+  graphics card memory or use a smaller model. The progress stream shows the same detail.
 - `500` - unhandled exception with code `internal` and a fixed generic detail. Body intentionally omits the exception message so upstream stack traces or DSNs never reach the
   caller. Full diagnostics live in the service logs, correlated by `X-Request-ID` and `traceId`.
 
 Every body also carries `type`, `title`, `status`, `instance`, and `traceId` (32 lower case hex characters).
 
 MCP refusals are tool errors instead of HTTP status codes (MCP tool results are JSON). The error text starts with
-the registry code: `validation: ...` for refused input, `file_too_large: ...` for over-cap downloads, `upstream_provider: ...` for provider failures, `internal: ...` for unexpected failures.
+the registry code: `validation: ...` for refused input, `file_too_large: ...` for over-cap downloads, `upstream_provider: ...` for provider failures, `gpu_out_of_memory: ...` when the graphics card runs out of memory, `internal: ...` for unexpected failures.
 
 On success, the five `transcribe_*` tools return a flat envelope, single-encoded, with no nested JSON string to
 parse: `{"status": "success", "source": "...", "model": "...", "language": "...", "transcription": "..."}`. `source`

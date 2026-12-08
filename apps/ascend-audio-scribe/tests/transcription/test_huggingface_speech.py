@@ -1,3 +1,4 @@
+import threading
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -180,3 +181,29 @@ def test_hf_transcript_unexpected_error(hf_token: str, monkeypatch: pytest.Monke
     # when / then
     with pytest.raises(RuntimeError, match="unexpected error"):
         mod.hf_transcript("a.wav", "m", "hf-inference")
+
+
+def test_hf_transcript_sends_no_further_chunk_once_the_stop_event_is_set(
+    hf_token: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # given
+    del hf_token
+    stop_event = threading.Event()
+
+    def answer_and_stop(*_args: Any, **_kwargs: Any) -> dict[str, str]:
+        stop_event.set()
+        return {"text": "first"}
+
+    client = MagicMock()
+    client.automatic_speech_recognition.side_effect = answer_and_stop
+    monkeypatch.setattr(mod, "_get_client", lambda *_a: client)
+    chunk = tmp_path / "c.wav"
+    chunk.write_bytes(b"x")
+    monkeypatch.setattr(mod, "chunked_audio", _FakeChunks([str(chunk), str(chunk)]))
+
+    # when
+    result = mod.hf_transcript("a.wav", "m", "hf-inference", stop_event=stop_event)
+
+    # then
+    assert result == "first"
+    assert client.automatic_speech_recognition.call_count == 1

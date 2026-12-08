@@ -17,6 +17,7 @@ from huggingface_hub.errors import HfHubHTTPError
 from src.api.exception_handlers import UpstreamProviderError
 from src.config.config import settings
 from src.transcription.audio_chunker import chunked_audio
+from src.transcription.stoppable_thread import is_stop_requested
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -54,11 +55,13 @@ def hf_transcript(
     provider: str,
     with_timestamps: bool = False,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    stop_event: threading.Event | None = None,
 ) -> list[dict[str, Any]] | str:
     """Transcribe an audio file via the HF Inference API.
 
     Uses ffmpeg-segment chunking; the InferenceClient sees only small WAV
-    files. No pydub decode of the full source.
+    files. No pydub decode of the full source. Once `stop_event` is set, no
+    further chunk is sent.
     """
 
     hf_token = settings.HF_TOKEN.get_secret_value()
@@ -77,6 +80,8 @@ def hf_transcript(
         with chunked_audio(audio_file_path, chunk_seconds) as chunks:
             num_chunks = len(chunks)
             for idx, chunk_path in enumerate(chunks):
+                if is_stop_requested(stop_event):
+                    break
                 chunk_num = idx + 1
                 chunk_size_mb = Path(chunk_path).stat().st_size / 1024 / 1024
                 if progress_callback:

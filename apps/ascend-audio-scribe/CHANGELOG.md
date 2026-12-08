@@ -33,8 +33,28 @@ workflow does not read; if the two ever disagree, this file wins for release pur
   limits the audio files of a zip sent to `/tracks` or `transcribe_tracks`. Both refuse with `400` and code
   `validation`, with the detail `The zip holds more than <limit> entries.` or
   `The zip holds more than <limit> speaker tracks.`
+- When the graphics card runs out of memory while the local decoder works on a chunk, the chunk is decoded once more
+  with `LOCAL_OOM_RETRY_BEAM_SIZE` and `LOCAL_OOM_RETRY_BEST_OF` (default `1` each), with one warning in the log that
+  names no audio content and no speaker. Only the segments of the attempt that succeeds are kept. When the retry runs
+  out of memory too, the request answers `503` with the new code `gpu_out_of_memory` and a fixed detail that tells the
+  operator to free graphics card memory or use a smaller model. The progress stream shows the same detail
+  and MCP refuses with `gpu_out_of_memory: `. It used to answer `500` with code `internal` (ADR-003 amendment of
+  2026-12-08).
 
 ### Changed
+- `BEAM_SIZE` now defaults to `5` instead of `10` and `BEST_OF` to `2` instead of `5`, so `large-v3` in float16 fits
+  a consumer graphics card beside a desktop. Both are read from the environment and refused at startup outside `1` to
+  `20` and `1` to `10`. `compose.yaml` passes them from `AUDIO_SCRIBE_BEAM_SIZE` and `AUDIO_SCRIBE_BEST_OF`, and the
+  two retry settings from `AUDIO_SCRIBE_LOCAL_OOM_RETRY_BEAM_SIZE` and `AUDIO_SCRIBE_LOCAL_OOM_RETRY_BEST_OF`.
+- When one track of `/audacity`, `/tracks`, `transcribe_audacity` or `transcribe_tracks` fails, the other tracks are
+  cancelled and the request waits for them to end before it answers with the error of the failing track. They used to
+  keep running after the answer, with their errors lost and their files already removed. A track still waiting for its
+  turn is not started. The worker thread of a cancelled track is stopped and waited for with every provider: the local
+  decoder stops between two segments, and the OpenAI and Hugging Face tracks send no further chunk to the paid API.
+  The `/local` route and the MCP tool `transcribe_local` stop the same way, and a cancelled local transcription keeps
+  the graphics card slot until its thread has ended, so the next request no longer starts while the old decode still
+  holds memory. The `/local` progress stream logs a refusal such as `gpu_out_of_memory` as one warning with its code and
+  no traceback, like the zip routes.
 - A file that is not a zip, or a damaged zip, sent to `/audacity` or `/tracks`, with or without `stream`, or to
   `transcribe_audacity` or `transcribe_tracks`, is refused with `400` and code `validation` (a `validation: ` tool
   error on MCP) and the fixed detail `The file is not a valid zip.`, with no path and no inner zip error. It used to

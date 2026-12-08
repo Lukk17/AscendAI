@@ -72,3 +72,22 @@ def test_registry_maps_media_tool_error_to_internal_with_fixed_detail_already_lo
     assert entry.code == INTERNAL
     assert entry.expected is True
     assert resolve_detail(entry, exc) == INTERNAL_FIXED_DETAIL
+
+
+def test_registry_maps_gpu_out_of_memory_to_an_expected_503_with_the_fixed_detail() -> None:
+    # given
+    from src.api.exception_handlers import GPU_OUT_OF_MEMORY_DETAIL, GpuOutOfMemoryError
+
+    exc = GpuOutOfMemoryError()
+    # when
+    entry = error_registry.lookup(exc)
+    # then
+    assert entry is not None
+    assert (entry.code.code, entry.code.status, entry.expected) == ("gpu_out_of_memory", 503, True)
+    assert entry.code.type_uri() == "https://ascend.ai/errors/gpu-out-of-memory"
+    assert resolve_detail(entry, exc) == GPU_OUT_OF_MEMORY_DETAIL
+    assert str(exc) == GPU_OUT_OF_MEMORY_DETAIL
+    assert GPU_OUT_OF_MEMORY_DETAIL == (
+        "The graphics card ran out of memory while transcribing, also on the retry with the smallest decoder "
+        "settings. Free graphics card memory or use a smaller model, then try again."
+    )

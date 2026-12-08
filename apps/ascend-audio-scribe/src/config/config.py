@@ -50,8 +50,25 @@ class Settings(ServiceSettings, AudioScribeFetchSettings):
     )
     VAD_FILTER: bool = True
     CONDITION_ON_PREVIOUS_TEXT: bool = True
-    BEST_OF: int = 5
-    BEAM_SIZE: int = 10
+    BEST_OF: int = Field(
+        default=2,
+        ge=1,
+        le=10,
+        description="Candidates the local decoder samples at each fallback temperature",
+    )
+    BEAM_SIZE: int = Field(default=5, ge=1, le=20, description="Beam search width of the local decoder")
+    LOCAL_OOM_RETRY_BEST_OF: int = Field(
+        default=1,
+        ge=1,
+        le=10,
+        description="BEST_OF of the one retry of a chunk the graphics card ran out of memory on",
+    )
+    LOCAL_OOM_RETRY_BEAM_SIZE: int = Field(
+        default=1,
+        ge=1,
+        le=20,
+        description="BEAM_SIZE of the one retry of a chunk the graphics card ran out of memory on",
+    )
 
     DEFAULT_MODEL_OPENAI: str = "whisper-1"
     OPENAI_API_LIMIT_BYTES: int = int(22.5 * 1024 * 1024)

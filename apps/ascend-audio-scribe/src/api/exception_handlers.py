@@ -8,6 +8,12 @@ from ascend_python_common.errors import (
 
 FILE_TOO_LARGE = ProblemCode("file_too_large", 413)
 UPSTREAM_PROVIDER = ProblemCode("upstream_provider", 502)
+GPU_OUT_OF_MEMORY = ProblemCode("gpu_out_of_memory", 503)
+
+GPU_OUT_OF_MEMORY_DETAIL = (
+    "The graphics card ran out of memory while transcribing, also on the retry with the smallest decoder "
+    "settings. Free graphics card memory or use a smaller model, then try again."
+)
 
 
 class FileSizeExceededError(Exception):
@@ -28,11 +34,20 @@ class MediaToolError(OSError):
     so the boundary answers the fixed internal error without logging it again."""
 
 
+class GpuOutOfMemoryError(Exception):
+    """Raised when the local decoder runs out of graphics card memory on a chunk and again on its one retry.
+    It carries the fixed detail only, never the engine error."""
+
+    def __init__(self) -> None:
+        super().__init__(GPU_OUT_OF_MEMORY_DETAIL)
+
+
 def build_error_registry() -> ErrorRegistry:
     registry = ErrorRegistry(internal_code=INTERNAL)
     registry.register(ValueError, VALIDATION, str)
     registry.register(FileSizeExceededError, FILE_TOO_LARGE, str)
     registry.register(UpstreamProviderError, UPSTREAM_PROVIDER, str, expected=True)
+    registry.register(GpuOutOfMemoryError, GPU_OUT_OF_MEMORY, GPU_OUT_OF_MEMORY_DETAIL, expected=True)
     registry.register(MediaToolError, INTERNAL, INTERNAL_FIXED_DETAIL, expected=True)
     return registry
 

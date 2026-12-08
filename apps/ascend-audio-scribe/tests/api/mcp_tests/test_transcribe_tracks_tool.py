@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import tempfile
 from typing import TYPE_CHECKING, Any
@@ -10,12 +11,15 @@ import pytest
 from fastmcp import Client
 
 import src.api.mcp.mcp_server as mcp_module
+from src import scribe
+from src.api.exception_handlers import GPU_OUT_OF_MEMORY_DETAIL
 from src.api.mcp.mcp_server import mcp
 from src.config.config import settings
-from src.transcription import conversation_merger, tracks_parser
+from src.transcription import conversation_merger, local_speech_to_text, tracks_parser
 from tests.conftest import INVALID_ZIP_DETAIL, INVALID_ZIPS, SegmentsOfTrack, copy_source, write_zip
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
 SEGMENTS_BY_SOURCE = {
@@ -305,4 +309,29 @@ async def test_transcribe_tracks_refuses_more_speaker_tracks_than_the_limit(
     # then
     assert result.is_error is True
     assert _text_of(result) == "validation: The zip holds more than 1 speaker tracks."
+    assert _leftovers(temp_root) == []
+
+
+async def test_transcribe_tracks_refuses_with_gpu_out_of_memory_when_the_retry_runs_out_of_memory_too(
+    jail: Path, temp_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # given
+    uri = _zip_in(jail, {"Anna.m4a": b"zoomuser", "Bartek.m4a": b"pioter"})
+    fake_model = MagicMock()
+    fake_model.transcribe.side_effect = RuntimeError("CUDA failed with error out of memory")
+
+    @contextlib.contextmanager
+    def one_chunk(audio_path: str, _chunk_seconds: int) -> Generator[list[str], None, None]:
+        yield [audio_path]
+
+    monkeypatch.setattr(conversation_merger, "local_speech_transcription", scribe.local_speech_transcription)
+    monkeypatch.setattr(local_speech_to_text, "chunked_audio", one_chunk)
+    monkeypatch.setattr(local_speech_to_text, "_load_model", lambda _path: fake_model)
+
+    # when
+    result = await _call({"audio_uri": uri, "provider": "local"})
+
+    # then
+    assert result.is_error is True
+    assert _text_of(result) == f"gpu_out_of_memory: {GPU_OUT_OF_MEMORY_DETAIL}"
     assert _leftovers(temp_root) == []

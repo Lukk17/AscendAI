@@ -1,9 +1,11 @@
 import asyncio
+import threading
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
+from src.api.exception_handlers import GpuOutOfMemoryError, UpstreamProviderError
 from src.transcription import conversation_merger as cm
 
 
@@ -252,3 +254,157 @@ async def test_transcribe_and_merge_tracks_logs_the_track_number_and_never_the_s
 def test_transcription_providers_are_the_ones_the_merger_dispatches() -> None:
     # when / then
     assert cm.TRANSCRIPTION_PROVIDERS == ("local", "openai", "huggingface")
+
+
+async def test_transcribe_and_merge_tracks_cancels_the_other_tracks_and_raises_the_track_error_unwrapped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    failure = UpstreamProviderError("OpenAI upstream call failed for model 'whisper-1'.")
+    sibling_started = asyncio.Event()
+    cancelled: list[str] = []
+
+    async def one_track(**kw: Any) -> list[dict[str, Any]]:
+        if kw["track_name"] == "anna":
+            await sibling_started.wait()
+            raise failure
+        sibling_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(kw["track_name"])
+            raise
+        return []
+
+    monkeypatch.setattr(cm, "_transcribe_one_track", one_track)
+
+    # when
+    with pytest.raises(UpstreamProviderError) as exc_info:
+        await cm.transcribe_and_merge_tracks(
+            {"anna": "a.wav", "bartek": "b.wav", "celina": "c.wav"},
+            provider="openai",
+            model="whisper-1",
+            language="pl",
+        )
+
+    # then
+    assert exc_info.value is failure
+    assert sorted(cancelled) == ["bartek", "celina"]
+
+
+async def test_transcribe_and_merge_tracks_lets_no_waiting_track_finish_after_a_track_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    finished: list[str] = []
+
+    async def one_track(**kw: Any) -> list[dict[str, Any]]:
+        await asyncio.sleep(0)
+        if kw["track_name"] == "anna":
+            raise GpuOutOfMemoryError()
+        finished.append(kw["track_name"])
+        return []
+
+    monkeypatch.setattr(cm, "_transcribe_one_track", one_track)
+
+    # when
+    with pytest.raises(GpuOutOfMemoryError):
+        await cm.transcribe_and_merge_tracks(
+            {"anna": "a.wav", "bartek": "b.wav", "celina": "c.wav"},
+            provider="local",
+            model="m",
+            language="pl",
+        )
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    # then
+    assert finished == []
+
+
+async def test_transcribe_and_merge_tracks_merges_the_tracks_in_time_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    monkeypatch.setattr(cm, "_transcribe_one_track", _stub_track)
+
+    # when
+    out = await cm.transcribe_and_merge_tracks(
+        {"celina": "c.wav", "anna": "a.wav", "bartek": "b.wav"}, provider="openai", model="m", language="pl"
+    )
+
+    # then
+    assert (
+        out == "[00:00:01] [celina] line-celina\n[00:00:02] [anna] line-anna\n[00:00:03] [bartek] line-bartek"
+    )
+
+
+async def test_transcribe_and_merge_tracks_starts_no_waiting_track_after_a_track_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    started: list[str] = []
+
+    async def one_track(**kw: Any) -> list[dict[str, Any]]:
+        started.append(kw["track_name"])
+        await asyncio.sleep(0)
+        raise GpuOutOfMemoryError()
+
+    monkeypatch.setattr(cm, "_transcribe_one_track", one_track)
+
+    # when
+    with pytest.raises(GpuOutOfMemoryError):
+        await cm.transcribe_and_merge_tracks(
+            {"anna": "a.wav", "bartek": "b.wav", "celina": "c.wav"},
+            provider="local",
+            model="m",
+            language="pl",
+        )
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    # then
+    assert started == ["anna"]
+
+
+async def test_transcribe_and_merge_tracks_stops_the_openai_thread_of_another_track_and_waits_for_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    failure = UpstreamProviderError("OpenAI upstream call failed for model 'whisper-1'.")
+    other_track_started = threading.Event()
+    other_track_stop_seen = threading.Event()
+    release = threading.Event()
+    other_track_ended = threading.Event()
+
+    def blocking_openai(
+        *, audio_file_path: str, stop_event: threading.Event, **_kwargs: Any
+    ) -> list[dict[str, Any]]:
+        if audio_file_path == "a.wav":
+            other_track_started.wait(5)
+            raise failure
+        other_track_started.set()
+        if stop_event.wait(5):
+            other_track_stop_seen.set()
+        release.wait(5)
+        other_track_ended.set()
+        return []
+
+    monkeypatch.setattr(cm, "openai_speech_transcription", blocking_openai)
+    merger = asyncio.create_task(
+        cm.transcribe_and_merge_tracks(
+            {"anna": "a.wav", "bartek": "b.wav"}, provider="openai", model="whisper-1", language="pl"
+        )
+    )
+
+    # when
+    assert await asyncio.to_thread(other_track_stop_seen.wait, 5)
+    merger_done_while_the_thread_ran = merger.done()
+    release.set()
+    with pytest.raises(UpstreamProviderError) as exc_info:
+        await merger
+
+    # then
+    assert exc_info.value is failure
+    assert merger_done_while_the_thread_ran is False
+    assert other_track_ended.is_set()
