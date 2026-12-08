@@ -34,6 +34,7 @@ PUBLIC_ADDRESSES: Final[dict[str, str]] = {
 PRIVATE_ADDRESSES: Final[dict[str, str]] = {"internal.example.test": "10.0.0.5"}
 
 FAST_CLOCK_FACTOR: Final[float] = 1000.0
+BROWSER_AGENT_MARKERS: Final[tuple[str, ...]] = ("Mozilla", "Chrome")
 
 
 @dataclass
@@ -51,6 +52,20 @@ class SentRequest:
     headers: dict[str, str]
     cookies: dict[str, str]
     resolve: list[str]
+    impersonate: str | None = None
+
+
+def cloudflare_challenge() -> FakeAnswer:
+    return FakeAnswer(
+        status=403,
+        headers={"cf-mitigated": "challenge", "Content-Type": "text/html"},
+        body=b"<!doctype html><html><head><title>Just a moment...</title></head><body></body></html>",
+    )
+
+
+def _claims_a_browser(impersonate: str | None, headers: dict[str, str]) -> bool:
+    agent = headers.get("User-Agent", "")
+    return impersonate is not None or any(marker in agent for marker in BROWSER_AGENT_MARKERS)
 
 
 class FakeResponse:
@@ -87,8 +102,9 @@ class _CookieJar(dict[str, str]):
 
 
 class FakeCurlSession:
-    def __init__(self, site: "FakeCurlSite") -> None:
+    def __init__(self, site: "FakeCurlSite", impersonate: str | None) -> None:
         self._site = site
+        self._impersonate = impersonate
         self.curl_options: dict[Any, Any] = {}
         self.cookies = _CookieJar()
 
@@ -107,8 +123,11 @@ class FakeCurlSession:
         **_kwargs: Any,
     ) -> FakeResponse:
         resolve = [str(entry) for entry in self.curl_options.get(CurlOpt.RESOLVE, [])]
-        self._site.sent.append(SentRequest(url, dict(headers or {}), dict(cookies or {}), resolve))
-        response = FakeResponse(self._site.routes.get(url, FakeAnswer(status=404, body=b"not found")))
+        sent_headers = dict(headers or {})
+        self._site.sent.append(
+            SentRequest(url, sent_headers, dict(cookies or {}), resolve, self._impersonate)
+        )
+        response = FakeResponse(self._site.answer(url, self._impersonate, sent_headers))
         self._site.responses.append(response)
 
         return response
@@ -119,11 +138,21 @@ class FakeCurlSite:
 
     def __init__(self) -> None:
         self.routes: dict[str, FakeAnswer] = {}
+        self.browser_challenged: set[str] = set()
         self.sent: list[SentRequest] = []
         self.responses: list[FakeResponse] = []
 
     def serve(self, url: str, answer: FakeAnswer) -> None:
         self.routes[url] = answer
+
+    def challenge_browsers(self, url: str) -> None:
+        """Answer *url* with a Cloudflare challenge to every request that claims to be a browser."""
+        self.browser_challenged.add(url)
+
+    def answer(self, url: str, impersonate: str | None, headers: dict[str, str]) -> FakeAnswer:
+        if url in self.browser_challenged and _claims_a_browser(impersonate, headers):
+            return cloudflare_challenge()
+        return self.routes.get(url, FakeAnswer(status=404, body=b"not found"))
 
     def serve_file(self, url: str, name: str, headers: dict[str, str] | None = None) -> bytes:
         body = (FIXTURE_FILES / name).read_bytes()
@@ -134,8 +163,8 @@ class FakeCurlSite:
     def redirect(self, url: str, location: str, status: int = 302) -> None:
         self.routes[url] = FakeAnswer(status=status, headers={"Location": location})
 
-    def session(self, *_args: Any, **_kwargs: Any) -> FakeCurlSession:
-        return FakeCurlSession(self)
+    def session(self, *_args: Any, impersonate: str | None = None, **_kwargs: Any) -> FakeCurlSession:
+        return FakeCurlSession(self, impersonate)
 
 
 def folder_is_empty(folder: Path) -> bool:

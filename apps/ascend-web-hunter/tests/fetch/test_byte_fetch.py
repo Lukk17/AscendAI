@@ -23,6 +23,7 @@ from pydantic import SecretStr
 
 from src.config.config import settings
 from src.fetch.byte_fetch import (
+    BROWSER_IMPERSONATION,
     DocumentTooLargeError,
     FetchedFile,
     FetchRefusal,
@@ -46,6 +47,8 @@ _INFLATED_BOMB_BYTES = 8 * 1024 * 1024
 _DRIP_BYTES = 200
 _DRIP_PAUSE_SECONDS = 0.02
 _FETCH_DEADLINE_SECONDS = 0.3
+_SERVICE_AGENT = "ascend-web-hunter/9.9.9"
+_CHROME_120_AGENT_MARKER = b"Chrome/120"
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -74,6 +77,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_coded_body(b"not a supported coding", "compress")
         elif self.path == "/drip":
             self._send_dripped_body()
+        elif self.path == "/agent":
+            self._send_body(self.headers.get("User-Agent", "").encode(), declared=True)
         elif self.path == "/redir":
             self.send_response(302)
             self.send_header("Location", "/small")
@@ -798,3 +803,66 @@ async def test_a_proxy_failure_logs_and_answers_no_part_of_the_proxy_url(
     assert "hunter2-read-proxy" not in caplog.text
     assert "read-proxy.internal" not in caplog.text
     assert "hunter2-read-proxy" not in repr(result)
+
+
+async def test_a_fetch_impersonates_chrome_by_default(local_server: str) -> None:
+    # when
+    result = await stream_to_file(f"{local_server}/agent", _CAP_BYTES, policy=_policy())
+
+    # then
+    assert isinstance(result, FetchedFile)
+    assert _CHROME_120_AGENT_MARKER in result.path.read_bytes()
+    result.path.unlink()
+
+
+async def test_a_fetch_without_impersonation_sends_only_the_given_user_agent(local_server: str) -> None:
+    # when
+    result = await stream_to_file(
+        f"{local_server}/agent",
+        _CAP_BYTES,
+        policy=_policy(),
+        headers={"User-Agent": _SERVICE_AGENT},
+        impersonate=None,
+    )
+
+    # then
+    assert isinstance(result, FetchedFile)
+    assert result.path.read_bytes() == _SERVICE_AGENT.encode()
+    result.path.unlink()
+
+
+async def test_a_routed_document_and_a_default_fetch_keep_the_browser_impersonation() -> None:
+    # given
+    session = _RecordingHopSession(_hop_answer(200, {}, _SMALL_BODY), _hop_answer(200, {}, _SMALL_BODY))
+
+    # when
+    with (
+        patch("src.fetch.byte_fetch.requests.AsyncSession", return_value=session) as session_class,
+        patch("src.reader.document_router.web_hunter_fetch_policy", return_value=_policy()),
+    ):
+        path = await _download("http://127.0.0.1:1/report.pdf")
+        result = await stream_to_file("http://127.0.0.1:1/doc", _CAP_BYTES, policy=_policy())
+
+    # then
+    assert path is not None
+    path.unlink()
+    assert isinstance(result, FetchedFile)
+    result.path.unlink()
+    assert BROWSER_IMPERSONATION == "chrome120"
+    assert [call.kwargs for call in session_class.call_args_list] == [{"impersonate": "chrome120"}] * 2
+
+
+async def test_a_fetch_asked_for_no_impersonation_opens_a_plain_session() -> None:
+    # given
+    session = _RecordingHopSession(_hop_answer(200, {}, _SMALL_BODY))
+
+    # when
+    with patch("src.fetch.byte_fetch.requests.AsyncSession", return_value=session) as session_class:
+        result = await stream_to_file(
+            "http://127.0.0.1:1/doc", _CAP_BYTES, policy=_policy(), impersonate=None
+        )
+
+    # then
+    assert isinstance(result, FetchedFile)
+    result.path.unlink()
+    assert session_class.call_args.kwargs == {"impersonate": None}

@@ -1,6 +1,5 @@
 import logging
 import time
-from importlib.metadata import version as package_version
 from typing import Any, NoReturn
 
 from ascend_python_common.errors import INTERNAL, INTERNAL_FIXED_DETAIL, resolve_detail
@@ -15,6 +14,7 @@ from src.api.exceptions import (
     NoVNCFlowBusyException,
 )
 from src.config.config import settings
+from src.config.service_version import SERVICE_VERSION
 from src.crawl.job_service import job_service
 from src.crawl.models import (
     CrawlJobList,
@@ -45,7 +45,7 @@ from src.session.profile import Profile, ReadUrl, SessionUrl
 from src.session.session_manager import session_manager
 from src.tenant import mcp_request_id, mcp_tenant
 
-mcp = FastMCP("ascend-web-hunter", version=package_version("ascend-web-hunter"))
+mcp = FastMCP("ascend-web-hunter", version=SERVICE_VERSION)
 search_client = SearxngClient()
 web_reader = WebReader()
 

@@ -14,6 +14,7 @@ from curl_cffi import requests
 
 from src.api.exceptions import ChallengeDetectedException
 from src.config.config import settings
+from src.fetch.byte_fetch import BROWSER_IMPERSONATION
 from src.fetch.capped_inflate import read_inflated_body
 from src.fetch.pinned_fetch import (
     NO_COMPRESSION_HEADERS,
@@ -201,7 +202,7 @@ async def fetch_with_curl_cffi(
 
     try:
         # noinspection PyArgumentList
-        async with requests.AsyncSession(impersonate="chrome120") as session:
+        async with requests.AsyncSession(impersonate=BROWSER_IMPERSONATION) as session:
             extra_kwargs: dict[str, Any] = {"stream": True}
             if curl_proxies is not None:
                 extra_kwargs["proxies"] = curl_proxies

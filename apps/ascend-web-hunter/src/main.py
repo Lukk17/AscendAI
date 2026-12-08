@@ -20,6 +20,7 @@ from src.api.rest.rest_endpoints import rest_router, rest_router_v2, rest_sessio
 from src.api.rest.rest_endpoints import search_client as rest_search_client
 from src.config.blocklist_loader import blocklist_loader
 from src.config.config import settings
+from src.config.service_version import SERVICE_DISTRIBUTION
 from src.config.startup_banner import build_service_banner
 from src.crawl.worker import Worker
 from src.download.startup import DownloadModule
@@ -242,7 +243,7 @@ def advisory_probes() -> dict[str, "ProbeCallable"]:
 def _service_definition() -> ServiceDefinition:
     return ServiceDefinition(
         name="ascend-web-hunter",
-        distribution="ascend-web-hunter",
+        distribution=SERVICE_DISTRIBUTION,
         settings=settings,
         mcp=mcp,
         routers=rest_routers(),

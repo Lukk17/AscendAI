@@ -9,6 +9,7 @@ from ascend_python_common.uri_guard import UnsafeUriError
 from curl_cffi import requests
 
 from src.config.config import settings
+from src.fetch.byte_fetch import BROWSER_IMPERSONATION
 from src.fetch.capped_inflate import ContentDecodingError, read_inflated_prefix
 from src.fetch.pinned_fetch import (
     NO_COMPRESSION_HEADERS,
@@ -77,7 +78,7 @@ async def conditional_probe(
         replay = await cookie_manager.get_replay(url, profile, family=BrowserFamily.CHROMIUM)
         cookies = replay.cookies
         headers = _probe_headers(replay.user_agent, etag, last_modified)
-        async with requests.AsyncSession(impersonate="chrome120") as session:
+        async with requests.AsyncSession(impersonate=BROWSER_IMPERSONATION) as session:
             leave_bodies_undecoded(session)
             send_hop = make_send_hop(
                 session, headers, cookies, settings.EXTRACT_TIMEOUT, extra, cookies_stay_on_site(url)
@@ -132,7 +133,7 @@ async def fetch_robots_txt(url: str, profile: str | None) -> RobotsFetch:
     headers = {"User-Agent": replay.user_agent or CRAWL_USER_AGENT, **NO_COMPRESSION_HEADERS}
     extra = _hop_extra(stream=True)
     try:
-        async with requests.AsyncSession(impersonate="chrome120") as session:
+        async with requests.AsyncSession(impersonate=BROWSER_IMPERSONATION) as session:
             leave_bodies_undecoded(session)
             send_hop = make_send_hop(
                 session, headers, cookies, settings.EXTRACT_TIMEOUT, extra, cookies_stay_on_site(url)

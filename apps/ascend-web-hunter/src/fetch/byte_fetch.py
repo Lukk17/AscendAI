@@ -44,6 +44,7 @@ from ascend_python_common.uri_guard import (
     follow_guarded_redirects,
 )
 from curl_cffi import requests
+from curl_cffi.requests import BrowserTypeLiteral
 from curl_cffi.requests.exceptions import RequestException
 
 from src.config.config import settings
@@ -62,6 +63,7 @@ from src.session.stored_cookies import StoredCookies
 logger = logging.getLogger(__name__)
 
 FIRST_BYTES_WINDOW: Final[int] = 64 * 1024
+BROWSER_IMPERSONATION: Final[BrowserTypeLiteral] = "chrome120"
 
 _SUCCESS_STATUSES = range(200, 300)
 
@@ -178,8 +180,11 @@ async def stream_to_file(
     first_bytes_check: FirstBytesCheck | None = None,
     directory: Path | None = None,
     deadline_seconds: float | None = None,
+    impersonate: BrowserTypeLiteral | None = BROWSER_IMPERSONATION,
 ) -> StreamResult:
     """Fetch *url* to a temporary file capped at *max_bytes*.
+
+    *impersonate* names the browser whose TLS and headers curl_cffi copies, None for plain libcurl.
 
     Returns a ``FetchedFile`` when a 2xx body fits the cap and *first_bytes_check* accepts its first
     ``FIRST_BYTES_WINDOW`` bytes, and a ``FetchRefusal`` when the guard refuses a hop, the final answer is not
@@ -191,7 +196,16 @@ async def stream_to_file(
     safe_url = address_without_query(url)
     if deadline_seconds is None:
         return await _stream(
-            url, safe_url, max_bytes, policy, headers, cookies, timeout_seconds, first_bytes_check, directory
+            url,
+            safe_url,
+            max_bytes,
+            policy,
+            headers,
+            cookies,
+            timeout_seconds,
+            first_bytes_check,
+            directory,
+            impersonate,
         )
     try:
         async with asyncio.timeout(deadline_seconds):
@@ -205,6 +219,7 @@ async def stream_to_file(
                 timeout_seconds,
                 first_bytes_check,
                 directory,
+                impersonate,
             )
     except TimeoutError:
         logger.warning("byte_fetch: %s passed its deadline of %s seconds", safe_url, deadline_seconds)
@@ -221,6 +236,7 @@ async def _stream(
     timeout_seconds: float,
     first_bytes_check: FirstBytesCheck | None,
     directory: Path | None,
+    impersonate: BrowserTypeLiteral | None,
 ) -> StreamResult:
     try:
         first = await check_pinned_uri(url, policy)
@@ -231,7 +247,7 @@ async def _stream(
     result: StreamResult | None = None
     delivered = False
     try:
-        async with requests.AsyncSession(impersonate="chrome120") as session:
+        async with requests.AsyncSession(impersonate=impersonate) as session:
             leave_bodies_undecoded(session)
             pinned_hop = make_send_hop(
                 session,

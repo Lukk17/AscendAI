@@ -6,7 +6,6 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from importlib.metadata import version as package_version
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -16,6 +15,7 @@ from patchright.async_api import async_playwright
 
 from src.api.exceptions import HumanInterventionRequiredException, SessionStoreUnavailableError
 from src.config.config import settings
+from src.config.service_version import SERVICE_VERSION
 from src.observability.domain_label import domain_label
 from src.observability.metrics import STRATEGY_ATTEMPTS_TOTAL
 from src.observability.safe_address import address_without_query
@@ -64,8 +64,6 @@ from src.session.replay_context import ReplayBasis, new_replay_context
 from src.validator.url_validator import url_validator as shared_url_validator
 
 logger = logging.getLogger(__name__)
-
-_SERVICE_VERSION = package_version("ascend-web-hunter")
 
 _INITIAL_NAV_TIMEOUT_MS = 120_000
 _NGROK_API_TIMEOUT_SECONDS = 5.0
@@ -999,7 +997,7 @@ def _recording_restores(
 
 def _vnc_page_address(base: str) -> str:
     """The NoVNC page under *base*, addressed by service version so an update never opens a saved copy."""
-    return f"{base}/vnc.html?autoconnect=true&v={_SERVICE_VERSION}"
+    return f"{base}/vnc.html?autoconnect=true&v={SERVICE_VERSION}"
 
 
 async def _run_window(playwright: Any, flow: NoVNCFlow, opened: _OpenedWindow, deadline: float) -> str:

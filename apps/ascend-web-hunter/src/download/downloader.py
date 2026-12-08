@@ -3,13 +3,16 @@
 1. Validate the address, the caller's file name and the monthly budget, before any fetch.
 2. Answer ``session_expired`` when a captured login no longer validates.
 3. ``direct``: the pinned byte fetch with the stored cookies and user agent, skipped when the tier
-   memory names a browser tier for the domain.
+   memory names a browser tier for the domain. A Cloudflare challenge met with no stored session is
+   fetched once more right away, without browser impersonation and with the service's own user agent.
 4. ``browser_session``: on a blocked answer the browser tiers run in ladder order, the human tier
    left out, and the direct fetch is retried once with the session a tier stored. A tier passes only
    when its page passes the read path's judgement: no wall, no login page and text the content
    validator accepts.
 5. ``browser_download``: the file taken through a browser download.
 6. Human help: a tier that met a captcha or a login hands the target to the ``6-novnc`` tier.
+
+A tier that passed is remembered for the domain only once the download stored its file.
 
 No step reads a page through ``read_page`` or touches the read cache. A tenant other than ``default``
 gets no stored session on any step and no human help, because both are kept per site and profile,
@@ -21,11 +24,13 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from typing import Final, Protocol, cast
 from urllib.parse import urlsplit
 
 from ascend_python_common.uri_guard import UnsafeUriError, check_fetch_uri
+from curl_cffi.requests import BrowserTypeLiteral
 
 from src.api.exceptions import (
     ChallengeDetectedException,
@@ -33,6 +38,7 @@ from src.api.exceptions import (
     NoVNCFlowBusyException,
 )
 from src.config.config import settings
+from src.config.service_version import SERVICE_DISTRIBUTION, SERVICE_VERSION
 from src.download.browser_download import DOWNLOAD_STARTING, fetch_through_browser
 from src.download.budget import Allowance, DownloadBudget
 from src.download.download_store import FILE_LOCK, DownloadStore, download_store
@@ -74,7 +80,14 @@ from src.download.sniffing import (
     sniff_file,
 )
 from src.download.temp_files import download_folder
-from src.fetch.byte_fetch import DocumentTooLargeError, FetchedFile, FetchRefusal, RefusalKind, stream_to_file
+from src.fetch.byte_fetch import (
+    BROWSER_IMPERSONATION,
+    DocumentTooLargeError,
+    FetchedFile,
+    FetchRefusal,
+    RefusalKind,
+    stream_to_file,
+)
 from src.fetch.pinned_fetch import browser_url
 from src.observability.metrics import (
     DOWNLOAD_BYTES,
@@ -89,10 +102,16 @@ from src.observability.safe_address import (
 )
 from src.reader import tier_memory
 from src.reader.browser_guard import BrowserFamily, web_hunter_fetch_policy
-from src.reader.cloudflare.challenge_signals import ChallengeVerdict, assess
-from src.reader.cloudflare.cookie_manager import cookie_manager
+from src.reader.cloudflare.challenge_signals import (
+    CLOUDFLARE_VENDOR,
+    ChallengeVerdict,
+    assess,
+    challenge_header_vendor,
+)
+from src.reader.cloudflare.cookie_manager import StoredReplay, cookie_manager
 from src.reader.strategies.base_strategy import BaseStrategy
 from src.reader.web_reader import NOVNC_STRATEGY_NAME, WebReader
+from src.session.stored_cookies import StoredCookies
 from src.session.tenant_sessions import stored_sessions_for, stored_sessions_serve
 
 logger = logging.getLogger(__name__)
@@ -104,6 +123,8 @@ WALL_NOT_PASSED_WITHOUT_HUMAN_HELP: Final[str] = (
 )
 USER_AGENT_HEADER: Final[str] = "User-Agent"
 NO_FETCH_PATH: Final[str] = "none"
+HONEST_USER_AGENT: Final[str] = f"{SERVICE_DISTRIBUTION}/{SERVICE_VERSION}"
+CHALLENGE_STATUS: Final[int] = HTTPStatus.FORBIDDEN
 
 
 class BrowserFetch(Protocol):
@@ -144,21 +165,27 @@ class _Attempt:
         self.allowance = allowance
         self.deadline = started + settings.DOWNLOAD_TIMEOUT_SECONDS
         self.verdict: ChallengeVerdict | None = None
+        self.passed_tier: str | None = None
 
     def seconds_left(self) -> float:
         return max(self.deadline - asyncio.get_running_loop().time(), 0.0)
 
 
-def _require_wall(refusal: FetchRefusal) -> None:
-    """Return when *refusal* is a wall a browser may pass, raising the answer of every other refusal."""
+def _raise_if_final(refusal: FetchRefusal) -> None:
+    """Raise the answer of *refusal* when it ends the download whatever step would come next."""
     if refusal.kind is RefusalKind.UNSAFE_URI:
         raise UnsafeUriError("the address or one of its redirects was refused")
     if refusal.kind is RefusalKind.DEADLINE:
         raise TimeoutError
-    if refusal.kind is RefusalKind.TRANSPORT:
-        raise DownloadFailedError("the site could not be reached")
     if refusal.kind is RefusalKind.FIRST_BYTES and refusal.reason == TYPE_REFUSAL:
         raise FileTypeNotAllowedError
+
+
+def _require_wall(refusal: FetchRefusal) -> None:
+    """Return when *refusal* is a wall a browser may pass, raising the answer of every other refusal."""
+    _raise_if_final(refusal)
+    if refusal.kind is RefusalKind.TRANSPORT:
+        raise DownloadFailedError("the site could not be reached")
     status = refusal.status or 0
     if status in BLOCKED_STATUSES:
         return
@@ -168,6 +195,16 @@ def _require_wall(refusal: FetchRefusal) -> None:
     if refusal.kind is RefusalKind.FIRST_BYTES:
         raise NotAFileError
     raise DownloadFailedError(f"the site answered HTTP {status}")
+
+
+def _is_cloudflare_challenge(refusal: FetchRefusal) -> bool:
+    return (
+        refusal.status == CHALLENGE_STATUS and challenge_header_vendor(refusal.headers) == CLOUDFLARE_VENDOR
+    )
+
+
+def _replays_a_session(replay: StoredReplay) -> bool:
+    return replay.storage_state is not None or replay.user_agent is not None
 
 
 _ZIP_REFUSALS: Final[dict[str, Callable[[], FileTypeNotAllowedError]]] = {
@@ -218,6 +255,55 @@ async def _sniffed(path: Path, expected: str | None) -> SniffedType:
 def _discard(file: FetchedFile | None) -> None:
     if file is not None:
         file.path.unlink(missing_ok=True)
+
+
+async def _fetch_direct(
+    attempt: _Attempt,
+    headers: dict[str, str] | None,
+    cookies: StoredCookies | None,
+    impersonate: BrowserTypeLiteral | None,
+) -> FetchedFile | FetchRefusal:
+    return await stream_to_file(
+        attempt.url,
+        attempt.allowance.max_bytes,
+        policy=web_hunter_fetch_policy(),
+        headers=headers,
+        cookies=cookies,
+        timeout_seconds=attempt.seconds_left(),
+        first_bytes_check=FirstBytesRefusal(settings.DOWNLOAD_ALLOWED_FAMILIES),
+        directory=download_folder(),
+        deadline_seconds=attempt.seconds_left(),
+        impersonate=impersonate,
+    )
+
+
+async def _honest_retry(attempt: _Attempt) -> FetchedFile | None:
+    """The file of one fetch without browser impersonation and with the service's own user agent, or None.
+
+    Raises:
+        UnsafeUriError: when the guard refused the address or one of its redirects.
+        TimeoutError: when the deadline passed.
+        FileTypeNotAllowedError: when the first bytes are of a type the download may not store.
+        DocumentTooLargeError: when the answer declares or delivers more than the byte limit.
+    """
+    logger.info(
+        "download: direct fetch of %s url_digest=%s met a Cloudflare challenge, retried once as %s",
+        attempt.safe_url,
+        address_digest(attempt.url),
+        HONEST_USER_AGENT,
+    )
+    retried = await _fetch_direct(attempt, {USER_AGENT_HEADER: HONEST_USER_AGENT}, None, None)
+    if isinstance(retried, FetchedFile):
+        return retried
+    _raise_if_final(retried)
+    logger.info(
+        "download: the retry of %s url_digest=%s was refused too, kind=%s status=%s",
+        attempt.safe_url,
+        address_digest(attempt.url),
+        retried.kind,
+        retried.status,
+    )
+    return None
 
 
 class Downloader:
@@ -333,9 +419,13 @@ class Downloader:
                     raise allowance.exceeded() from failure
                 raise DownloadTooLargeError(settings.DOWNLOAD_MAX_BYTES) from failure
             progress.fetch_path = fetch_path
-            return await self._store_file(tenant_id, attempt, file, fetch_path, progress)
+            outcome = await self._store_file(tenant_id, attempt, file, fetch_path, progress)
         finally:
             _discard(file)
+        if attempt.passed_tier is not None:
+            await tier_memory.record(attempt.url, attempt.passed_tier)
+
+        return outcome
 
     async def _fetch(self, attempt: _Attempt) -> tuple[FetchedFile, FetchPath]:
         tiers = self.reader.download_tiers(attempt.request.profile)
@@ -369,16 +459,11 @@ class Downloader:
         url = attempt.url
         profile = attempt.request.profile
         replay = await cookie_manager.get_replay(url, profile, family=BrowserFamily.CHROMIUM)
-        result = await stream_to_file(
-            url,
-            attempt.allowance.max_bytes,
-            policy=web_hunter_fetch_policy(),
-            headers={USER_AGENT_HEADER: replay.user_agent} if replay.user_agent else None,
-            cookies=replay.cookies,
-            timeout_seconds=attempt.seconds_left(),
-            first_bytes_check=FirstBytesRefusal(settings.DOWNLOAD_ALLOWED_FAMILIES),
-            directory=download_folder(),
-            deadline_seconds=attempt.seconds_left(),
+        result = await _fetch_direct(
+            attempt,
+            {USER_AGENT_HEADER: replay.user_agent} if replay.user_agent else None,
+            replay.cookies,
+            BROWSER_IMPERSONATION,
         )
         if isinstance(result, FetchedFile):
             return result
@@ -389,6 +474,8 @@ class Downloader:
             address_digest(url),
             result.status,
         )
+        if _is_cloudflare_challenge(result) and not _replays_a_session(replay):
+            return await _honest_retry(attempt)
         return None
 
     async def _browser_session(self, attempt: _Attempt, ladder: dict[str, BaseStrategy]) -> tuple[bool, bool]:
@@ -424,7 +511,7 @@ class Downloader:
                     address_digest(attempt.url),
                 )
                 continue
-            await tier_memory.record(attempt.url, name)
+            attempt.passed_tier = name
             return True, False
         return False, False
 

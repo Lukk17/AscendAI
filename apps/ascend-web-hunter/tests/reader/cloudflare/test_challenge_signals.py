@@ -18,6 +18,7 @@ from src.reader.cloudflare.challenge_signals import (
     ChallengeVerdict,
     FiredSignal,
     assess,
+    challenge_header_vendor,
     load_catalogue,
     normalise_phrase,
 )
@@ -156,6 +157,33 @@ def test_definitive_header_near_miss() -> None:
 
     # then
     assert "definitive_header" not in _ids(verdict)
+
+
+@pytest.mark.parametrize(("headers", "vendor"), _DEFINITIVE_CASES)
+def test_the_challenge_header_vendor_names_the_vendor_of_a_definitive_header(
+    headers: dict[str, str], vendor: str
+) -> None:
+    # when
+    named = challenge_header_vendor(headers)
+
+    # then
+    assert named == vendor
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param({}, id="no-headers"),
+        pytest.param({"cf-mitigated": "pass", "cf-mitigate": "challenge"}, id="near-miss"),
+        pytest.param({"server": "cloudflare", "cf-ray": "8f2b-WAW"}, id="vendor-presence-only"),
+    ],
+)
+def test_the_challenge_header_vendor_is_none_without_a_definitive_header(headers: dict[str, str]) -> None:
+    # when
+    named = challenge_header_vendor(headers)
+
+    # then
+    assert named is None
 
 
 _PRESENCE_CASES = [

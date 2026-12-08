@@ -23,6 +23,36 @@ purposes.
   `v0.0.16`, which runs this way, and its memory ceilings drop from 3968M to 3808M. A deployment that ran the bundle
   with the edge proxy moves over with `docker compose up -d --remove-orphans`, as its README describes.
 
+### Fixed
+- A download of a public file on a Cloudflare site no longer fails with `download_failed`. Cloudflare answers a
+  managed challenge (403 with `cf-mitigated: challenge`) to every request whose User-Agent claims to be a browser,
+  which the direct fetch did through its Chrome impersonation. When the direct fetch meets that challenge and no
+  stored or replayed session is in use, it now runs once more at once, without browser impersonation and with the
+  User-Agent `ascend-web-hunter/<version>`, and a file it gets is stored with `fetch_path` `direct`. A refused
+  redirect, the deadline, a refused file type and the byte limit end the download after the retry as they do after
+  the first fetch, and every other answer goes on to the browser tiers. With a stored session the impersonation
+  stays, because a `cf_clearance` cookie is bound to the browser user agent. The byte fetch takes the impersonation
+  as a parameter whose default is the former one, so routed documents are unchanged.
+- The browser download step no longer misses a file the browser shows instead of saving it. A headed Chromium shows a
+  PDF sent without `Content-Disposition: attachment` in its built-in viewer and starts no download, so the step waited
+  30 seconds and failed. Reading the bytes of that answer does not work: the viewer replaces the answer with its own
+  page of 536 bytes, and Chromium drops the body of an answer above about 10 to 25 MB. The step now opens a Chrome
+  DevTools Protocol session on its page and pauses every document answer at its headers. A main-frame answer that is
+  2xx, not HTML and not already an attachment goes on with its `Content-Disposition` replaced by an attachment that
+  names the server's own file name, cleaned and percent-encoded, so Chromium saves it as a download under the same
+  tunnel cap, watchdog, byte limit and deadline as any other. A 2xx main-frame answer with no `Content-Type`, or an
+  empty one, counts as such a file too, because Chromium sniffs a PDF in it and shows it, and a stored body that is
+  HTML is still refused with `not_a_file`. The stored file keeps the name the server gave, else the name from the
+  address. An answer with a header that is no valid HTTP field, with two `Content-Disposition` headers whose values
+  differ (in either order), one the browser does not let go on, or one any other error stops, is failed with one log
+  line that names the error type only, and the step answers `download_failed`. When the browser cannot open the
+  DevTools session or pause the answers, the step answers `download_failed` too, never a raw browser error. When the
+  step ends, it stops listening for paused answers and detaches the session before it cancels the answers still
+  pending. The PDF viewer stays on. See the amendment of 2026-12-08 in ADR-020.
+- A browser tier is remembered for a domain only once the download stored its file or found it already stored. A
+  tier that passed while the retried direct fetch and the browser download step then gave no file no longer makes
+  later downloads of that domain skip the direct fetch.
+
 ## [0.0.16] - 2026-12-07
 
 This entry is shared by `add-file-download`, `scale-web-hunter-across-containers`,

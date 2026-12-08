@@ -27,7 +27,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote
 
 import redis.asyncio as redis
 from boto3.exceptions import Boto3Error
@@ -37,7 +36,14 @@ from redis.exceptions import RedisError
 
 from src.config.config import settings
 from src.download.errors import DownloadBudgetExceededError, DownloadNotFoundError, StorageUnavailableError
-from src.download.models import DOWNLOAD_ID_PATTERN, DownloadMeta, KeptMeta, StorageLocation, final_name
+from src.download.models import (
+    DOWNLOAD_ID_PATTERN,
+    DownloadMeta,
+    KeptMeta,
+    StorageLocation,
+    attachment_disposition,
+    final_name,
+)
 from src.download.sniffing import stored_type
 from src.observability.metrics import DOWNLOAD_EXPIRY_RULE_APPLIED, DOWNLOADS_EXPIRED_TOTAL
 from src.storage.object_store import ObjectStore
@@ -322,7 +328,7 @@ class DownloadStore:
             location.bucket,
             location.key,
             settings.DOWNLOAD_LINK_TTL_SECONDS,
-            content_disposition=f"attachment; filename*=UTF-8''{quote(file_name, safe='')}",
+            content_disposition=attachment_disposition(file_name),
             content_type=content_type,
         )
         return url, self.clock() + timedelta(seconds=settings.DOWNLOAD_LINK_TTL_SECONDS)

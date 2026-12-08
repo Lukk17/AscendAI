@@ -33,6 +33,8 @@ _CATALOGUE_PATH = Path(__file__).parent / "challenge_dictionary.json"
 
 BLOCK_STATUSES = frozenset({403, 429, 503})
 
+CLOUDFLARE_VENDOR = "cloudflare"
+
 _DEFINITIVE_SIGNALS = frozenset({"definitive_header", "status_empty_body"})
 
 _STYLE_TAG_START = re.compile(r"<style\b", re.IGNORECASE)
@@ -250,6 +252,12 @@ def _definitive_header_signal(
                 evidence=match["header"],
             )
     return None
+
+
+def challenge_header_vendor(headers: dict[str, str]) -> str | None:
+    """The vendor whose definitive challenge header *headers* carry, None when they carry none."""
+    signal = _definitive_header_signal(_lower_headers(headers))
+    return signal.vendor if signal is not None else None
 
 
 def _vendor_presence_signal(headers: dict[str, str], cookie_names: list[str]) -> FiredSignal | None:

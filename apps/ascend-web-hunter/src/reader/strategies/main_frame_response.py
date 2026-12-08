@@ -17,6 +17,15 @@ def is_main_frame_document(response: Response) -> bool:
     return response.request.is_navigation_request() and response.frame.parent_frame is None
 
 
+def is_file_answer(status: int, content_type: str | None) -> bool:
+    """True when an answer of *status* and *content_type* is a 2xx answer of a media type other than HTML."""
+    if status not in _SUCCESS_STATUSES or not content_type:
+        return False
+    media_type = content_type.split(_MEDIA_TYPE_PARAMETER_SEPARATOR, 1)[0].strip().lower()
+
+    return media_type not in _HTML_MEDIA_TYPES
+
+
 class MainFrameResponses:
     """Records the latest main-frame document response of *page* from its first navigation on."""
 
@@ -49,14 +58,10 @@ class MainFrameResponses:
 
     async def serves_file(self) -> bool:
         """True when the latest main-frame response is a 2xx answer of a media type other than HTML."""
-        if self._latest is None or self._latest.status not in _SUCCESS_STATUSES:
+        if self._latest is None:
             return False
-        content_type = (await self.headers()).get(_CONTENT_TYPE_HEADER)
-        if not content_type:
-            return False
-        media_type = content_type.split(_MEDIA_TYPE_PARAMETER_SEPARATOR, 1)[0].strip().lower()
 
-        return media_type not in _HTML_MEDIA_TYPES
+        return is_file_answer(self._latest.status, (await self.headers()).get(_CONTENT_TYPE_HEADER))
 
     async def page_html(self, content: str) -> FetchedHtml:
         """*content* with the cache validators of the latest main-frame response."""

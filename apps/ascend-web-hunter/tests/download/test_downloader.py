@@ -8,6 +8,7 @@ import time
 import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
+from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any
 from unittest.mock import ANY, AsyncMock
@@ -70,10 +71,13 @@ from tests.download.conftest import (
     FakeCurlSite,
     FakeResponse,
     MemoryObjectStore,
+    cloudflare_challenge,
     folder_is_empty,
 )
 
 _START = datetime(2026, 11, 11, 9, 0, 0, tzinfo=UTC)
+_BROWSER_IMPERSONATION = "chrome120"
+_SERVICE_AGENT = f"ascend-web-hunter/{package_version('ascend-web-hunter')}"
 _PDF_URL = "https://files.example.test/files/canary.pdf"
 _TENANT = "default"
 _PAGES = FIXTURE_FILES.parent / "pages"
@@ -152,6 +156,10 @@ def _hash(body: bytes) -> str:
 
 def _temp_folder_is_empty() -> bool:
     return folder_is_empty(download_folder())
+
+
+def _content_key(body: bytes) -> str:
+    return f"tenant/default/downloads/{_hash(body)}/content"
 
 
 @pytest.fixture(autouse=True)
@@ -1628,3 +1636,299 @@ async def test_a_server_name_ending_in_url_on_a_text_body_is_stored_as_txt(
 
     # then
     assert (outcome.meta.family, outcome.meta.file_name) == ("text", "a.txt")
+
+
+async def test_a_cloudflare_challenge_without_a_stored_session_is_retried_once_honestly_and_stored_as_direct(
+    downloader: Downloader, fake_site: FakeCurlSite, tiers: dict[str, FakeTier], objects: MemoryObjectStore
+) -> None:
+    # given
+    body = fake_site.serve_file(_PDF_URL, "canary.pdf")
+    fake_site.challenge_browsers(_PDF_URL)
+
+    # when
+    outcome = await downloader.download(_TENANT, _request())
+
+    # then
+    assert outcome.meta.fetch_path == "direct"
+    assert [sent.impersonate for sent in fake_site.sent] == [_BROWSER_IMPERSONATION, None]
+    assert fake_site.sent[1].headers == {"User-Agent": _SERVICE_AGENT}
+    assert fake_site.sent[1].cookies == {}
+    assert objects.objects[(settings.DOWNLOAD_S3_BUCKET, _content_key(body))].body == body
+    assert all(tier.calls == [] for tier in tiers.values())
+    assert await tier_memory.get(_PDF_URL) is None
+    assert _temp_folder_is_empty()
+
+
+async def test_the_honest_retry_is_logged_with_the_service_agent_and_no_query(
+    downloader: Downloader, fake_site: FakeCurlSite, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    url = f"{_PDF_URL}?token=hunter2"
+    fake_site.serve_file(url, "canary.pdf")
+    fake_site.challenge_browsers(url)
+
+    # when
+    with caplog.at_level(logging.INFO):
+        await downloader.download(_TENANT, _request(url))
+
+    # then
+    assert f"met a Cloudflare challenge, retried once as {_SERVICE_AGENT}" in caplog.text
+    assert "hunter2" not in caplog.text
+
+
+async def test_a_cloudflare_challenge_with_a_stored_session_is_never_retried_without_impersonation(
+    downloader: Downloader, fake_site: FakeCurlSite, tiers: dict[str, FakeTier]
+) -> None:
+    # given
+    fake_site.serve_file(_PDF_URL, "canary.pdf")
+    fake_site.challenge_browsers(_PDF_URL)
+    await cookie_manager.save_storage_state(
+        _PDF_URL,
+        {
+            "cookies": [{"name": "cf_clearance", "value": "w1", "domain": ".example.test", "path": "/"}],
+            "origins": [],
+        },
+        "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0",
+    )
+    for name in ("4-playwright_stealth", "4a-patchright", "4b-camoufox", "5-crawlee_adaptive"):
+        tiers[name] = _walled()
+
+    # when
+    with pytest.raises(HumanInterventionRequiredException):
+        await downloader.download(_TENANT, _request())
+
+    # then
+    assert [sent.impersonate for sent in fake_site.sent] == [_BROWSER_IMPERSONATION]
+    assert fake_site.sent[0].cookies == {"cf_clearance": "w1"}
+    assert all(sent.headers.get("User-Agent") != _SERVICE_AGENT for sent in fake_site.sent)
+
+
+async def test_a_403_that_is_no_cloudflare_challenge_is_not_retried_without_impersonation(
+    downloader: Downloader, fake_site: FakeCurlSite, tiers: dict[str, FakeTier]
+) -> None:
+    # given
+    fake_site.serve(_PDF_URL, FakeAnswer(status=403, headers={"Content-Type": "text/html"}, body=_WALL_PAGE))
+    tiers["4-playwright_stealth"] = FakeTier(on_call=lambda: fake_site.serve_file(_PDF_URL, "canary.pdf"))
+
+    # when
+    outcome = await downloader.download(_TENANT, _request())
+
+    # then
+    assert outcome.meta.fetch_path == "browser_session"
+    assert [sent.impersonate for sent in fake_site.sent] == [_BROWSER_IMPERSONATION] * 2
+
+
+async def test_another_vendors_challenge_header_is_not_retried_without_impersonation(
+    downloader: Downloader, fake_site: FakeCurlSite, tiers: dict[str, FakeTier]
+) -> None:
+    # given
+    fake_site.serve(
+        _PDF_URL, FakeAnswer(status=403, headers={"x-amzn-waf-action": "challenge"}, body=_WALL_PAGE)
+    )
+    tiers["4-playwright_stealth"] = FakeTier(on_call=lambda: fake_site.serve_file(_PDF_URL, "canary.pdf"))
+
+    # when
+    outcome = await downloader.download(_TENANT, _request())
+
+    # then
+    assert outcome.meta.fetch_path == "browser_session"
+    assert [sent.impersonate for sent in fake_site.sent] == [_BROWSER_IMPERSONATION] * 2
+
+
+async def test_an_honest_retry_that_is_refused_too_goes_on_to_the_browser_tiers(
+    downloader: Downloader, fake_site: FakeCurlSite, tiers: dict[str, FakeTier]
+) -> None:
+    # given
+    fake_site.serve(_PDF_URL, cloudflare_challenge())
+    for name in ("4-playwright_stealth", "4a-patchright", "4b-camoufox", "5-crawlee_adaptive"):
+        tiers[name] = _walled()
+
+    # when
+    with pytest.raises(HumanInterventionRequiredException):
+        await downloader.download(_TENANT, _request())
+
+    # then
+    assert [sent.impersonate for sent in fake_site.sent] == [_BROWSER_IMPERSONATION, None]
+    assert tiers[NOVNC_STRATEGY_NAME].calls == [_PDF_URL]
+
+
+async def test_an_honest_retry_redirected_to_a_private_address_ends_the_download_as_unsafe(
+    downloader: Downloader, fake_site: FakeCurlSite, tiers: dict[str, FakeTier]
+) -> None:
+    # given
+    fake_site.redirect(_PDF_URL, "https://internal.example.test/secret.pdf")
+    fake_site.challenge_browsers(_PDF_URL)
+
+    # when / then
+    with pytest.raises(UnsafeUriError):
+        await downloader.download(_TENANT, _request())
+    assert [sent.url for sent in fake_site.sent] == [_PDF_URL, _PDF_URL]
+    assert all(tier.calls == [] for tier in tiers.values())
+
+
+async def test_an_honest_retry_that_meets_a_refused_type_ends_the_download_as_file_type_not_allowed(
+    downloader: Downloader,
+    fake_site: FakeCurlSite,
+    tiers: dict[str, FakeTier],
+    browser_fetch: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    fake_site.serve_file(_PDF_URL, "firmware.elf")
+    fake_site.challenge_browsers(_PDF_URL)
+
+    # when
+    with caplog.at_level(logging.INFO), pytest.raises(FileTypeNotAllowedError):
+        await downloader.download(_TENANT, _request())
+
+    # then
+    assert [sent.impersonate for sent in fake_site.sent] == [_BROWSER_IMPERSONATION, None]
+    assert "was refused too" not in caplog.text
+    assert all(tier.calls == [] for tier in tiers.values())
+    browser_fetch.assert_not_awaited()
+    assert _temp_folder_is_empty()
+
+
+@pytest.mark.usefixtures("fast_clock")
+async def test_an_honest_retry_that_meets_the_deadline_ends_the_download_as_a_timeout(
+    downloader: Downloader,
+    fake_site: FakeCurlSite,
+    tiers: dict[str, FakeTier],
+    browser_fetch: AsyncMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # given
+    body = (FIXTURE_FILES / "canary.pdf").read_bytes()
+    fake_site.serve(_PDF_URL, FakeAnswer(body=body * 40, chunk_size=1024, chunk_delay_seconds=60))
+    fake_site.challenge_browsers(_PDF_URL)
+
+    # when
+    with caplog.at_level(logging.INFO), pytest.raises(DownloadTimeoutError):
+        await downloader.download(_TENANT, _request())
+
+    # then
+    assert [sent.impersonate for sent in fake_site.sent] == [_BROWSER_IMPERSONATION, None]
+    assert "was refused too" not in caplog.text
+    assert all(tier.calls == [] for tier in tiers.values())
+    browser_fetch.assert_not_awaited()
+    assert _temp_folder_is_empty()
+
+
+async def _bind_the_byte_limit(monkeypatch: pytest.MonkeyPatch, store: DownloadStore) -> None:
+    monkeypatch.setattr(settings, "DOWNLOAD_MAX_BYTES", 256)
+
+
+async def _bind_the_budget(monkeypatch: pytest.MonkeyPatch, store: DownloadStore) -> None:
+    monkeypatch.setattr(settings, "DOWNLOAD_MONTHLY_BUDGET_BYTES", 2048)
+    await store.client.set(budget_key(_TENANT, "2026-11"), 1900)
+
+
+@pytest.mark.parametrize(
+    ("binds", "refused"),
+    [
+        pytest.param(_bind_the_byte_limit, DownloadTooLargeError, id="byte-limit"),
+        pytest.param(_bind_the_budget, DownloadBudgetExceededError, id="budget"),
+    ],
+)
+async def test_an_honest_retry_over_the_allowance_ends_the_download_as_too_large(
+    downloader: Downloader,
+    fake_site: FakeCurlSite,
+    tiers: dict[str, FakeTier],
+    browser_fetch: AsyncMock,
+    store: DownloadStore,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    binds: Callable[[pytest.MonkeyPatch, DownloadStore], Any],
+    refused: type[Exception],
+) -> None:
+    # given
+    await binds(monkeypatch, store)
+    fake_site.serve_file(_PDF_URL, "oversized.pdf")
+    fake_site.challenge_browsers(_PDF_URL)
+
+    # when
+    with caplog.at_level(logging.INFO), pytest.raises(refused):
+        await downloader.download(_TENANT, _request())
+
+    # then
+    assert [sent.impersonate for sent in fake_site.sent] == [_BROWSER_IMPERSONATION, None]
+    assert "was refused too" not in caplog.text
+    assert all(tier.calls == [] for tier in tiers.values())
+    browser_fetch.assert_not_awaited()
+    assert _temp_folder_is_empty()
+
+
+async def test_a_cloudflare_challenge_header_on_another_status_than_403_is_not_retried_without_impersonation(
+    downloader: Downloader, fake_site: FakeCurlSite, tiers: dict[str, FakeTier]
+) -> None:
+    # given
+    challenge = cloudflare_challenge()
+    fake_site.serve(_PDF_URL, FakeAnswer(status=503, headers=challenge.headers, body=challenge.body))
+    tiers["4-playwright_stealth"] = FakeTier(on_call=lambda: fake_site.serve_file(_PDF_URL, "canary.pdf"))
+
+    # when
+    outcome = await downloader.download(_TENANT, _request())
+
+    # then
+    assert outcome.meta.fetch_path == "browser_session"
+    assert [sent.impersonate for sent in fake_site.sent] == [_BROWSER_IMPERSONATION] * 2
+
+
+async def test_a_tier_pass_whose_retry_and_browser_download_give_no_file_is_not_remembered(
+    downloader: Downloader, fake_site: FakeCurlSite, tiers: dict[str, FakeTier], browser_fetch: AsyncMock
+) -> None:
+    # given
+    fake_site.serve(_PDF_URL, cloudflare_challenge())
+    tiers["4-playwright_stealth"] = _walled()
+    browser_fetch.side_effect = DownloadFailedError("the page started no download in the browser")
+
+    # when
+    with pytest.raises(DownloadFailedError):
+        await downloader.download(_TENANT, _request())
+
+    # then
+    assert len(tiers["4a-patchright"].calls) == 1
+    browser_fetch.assert_awaited_once()
+    assert await tier_memory.get(_PDF_URL) is None
+
+
+async def test_a_tier_pass_whose_file_the_store_refuses_is_not_remembered(
+    downloader: Downloader, fake_site: FakeCurlSite, tiers: dict[str, FakeTier]
+) -> None:
+    # given
+    fake_site.serve(_PDF_URL, FakeAnswer(status=403, body=_WALL_PAGE))
+    tiers["4-playwright_stealth"] = FakeTier(on_call=lambda: fake_site.serve_file(_PDF_URL, "canary.pdf"))
+
+    # when
+    with pytest.raises(TypeMismatchError):
+        await downloader.download(_TENANT, _request(expected_type="image"))
+
+    # then
+    assert len(fake_site.sent) == 2
+    assert await tier_memory.get(_PDF_URL) is None
+
+
+async def test_a_tier_pass_with_a_still_blocked_retry_stores_the_browser_download_and_is_remembered(
+    downloader: Downloader,
+    fake_site: FakeCurlSite,
+    tiers: dict[str, FakeTier],
+    browser_fetch: AsyncMock,
+    objects: MemoryObjectStore,
+    temp_dir: Path,
+) -> None:
+    # given
+    fake_site.serve(_PDF_URL, cloudflare_challenge())
+    browser_fetch.side_effect = None
+    browser_fetch.return_value = _browser_file(temp_dir)
+    body = (FIXTURE_FILES / "canary.pdf").read_bytes()
+
+    # when
+    outcome = await downloader.download(_TENANT, _request())
+
+    # then
+    assert outcome.meta.fetch_path == "browser_download"
+    assert objects.objects[(settings.DOWNLOAD_S3_BUCKET, _content_key(body))].body == body
+    assert len(tiers["4-playwright_stealth"].calls) == 1
+    assert [sent.impersonate for sent in fake_site.sent] == [_BROWSER_IMPERSONATION, None] * 2
+    assert await tier_memory.get(_PDF_URL) == "4-playwright_stealth"
+    assert _temp_folder_is_empty()

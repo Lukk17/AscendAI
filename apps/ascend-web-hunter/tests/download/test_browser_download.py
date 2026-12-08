@@ -1,9 +1,11 @@
 import asyncio
+import gc
 import hashlib
 import logging
 import re
 import shutil
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -30,6 +32,9 @@ from tests.download.conftest import FIXTURE_FILES, folder_is_empty
 _URL = "https://files.example.test/files/canary.pdf?token=t"
 _BODY = (FIXTURE_FILES / "canary.pdf").read_bytes()
 _DOWNLOAD_PORT = 4242
+_MAIN_FRAME = "main-frame-1"
+_REQUEST_ID = "interception-1"
+_PDF_TYPE = {"name": "Content-Type", "value": "application/pdf"}
 
 
 def _write(path: Path, body: bytes) -> None:
@@ -77,6 +82,77 @@ class FakeDownload:
         self.partial.unlink(missing_ok=True)
 
 
+def _paused(
+    headers: list[dict[str, str]],
+    *,
+    status: int | None = 200,
+    frame: str = _MAIN_FRAME,
+    url: str = _URL,
+) -> dict[str, Any]:
+    event: dict[str, Any] = {
+        "requestId": _REQUEST_ID,
+        "frameId": frame,
+        "resourceType": "Document",
+        "request": {"url": url},
+        "responseHeaders": headers,
+    }
+    if status is None:
+        event["responseErrorReason"] = "ConnectionRefused"
+    else:
+        event["responseStatusCode"] = status
+    return event
+
+
+class FakeCDPSession:
+    """The Chrome DevTools Protocol session of the download page."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, dict[str, Any]]] = []
+        self.handlers: dict[str, Callable[[dict[str, Any]], None]] = {}
+        self.refused_methods: set[str] = set()
+        self.held_methods: set[str] = set()
+        self.cancelled_methods: list[str] = []
+        self.broken_methods: dict[str, BaseException] = {}
+        self.timeline: list[str] = []
+        self.detach_error: BaseException | None = None
+
+    def on(self, event: str, handler: Callable[[dict[str, Any]], None]) -> None:
+        self.handlers[event] = handler
+
+    def remove_listener(self, event: str, handler: Callable[[dict[str, Any]], None]) -> None:
+        if self.handlers.get(event) == handler:
+            del self.handlers[event]
+            self.timeline.append(f"removed {event}")
+
+    async def detach(self) -> None:
+        self.timeline.append("detached")
+        if self.detach_error is not None:
+            raise self.detach_error
+
+    async def send(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        self.sent.append((method, params or {}))
+        if method in self.held_methods:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.cancelled_methods.append(method)
+                self.timeline.append(f"cancelled {method}")
+                raise
+        if method in self.broken_methods:
+            raise self.broken_methods[method]
+        if method in self.refused_methods:
+            raise PlaywrightError(f"Protocol error ({method}): Invalid InterceptionId. {_URL}")
+        if method == "Page.getFrameTree":
+            return {"frameTree": {"frame": {"id": _MAIN_FRAME, "url": "about:blank"}}}
+        return {}
+
+    def calls(self, method: str) -> list[dict[str, Any]]:
+        return [params for name, params in self.sent if name == method]
+
+    def pause(self, event: dict[str, Any]) -> None:
+        self.handlers["Fetch.requestPaused"](event)
+
+
 class _Started:
     def __init__(self, page: "FakePage") -> None:
         self._page = page
@@ -116,9 +192,18 @@ class FakeContext:
     def __init__(self, page: FakePage) -> None:
         self.page = page
         self.closed = False
+        self.session = FakeCDPSession()
+        self.session_pages: list[FakePage] = []
+        self.session_error: BaseException | None = None
 
     async def new_page(self) -> FakePage:
         return self.page
+
+    async def new_cdp_session(self, page: FakePage) -> FakeCDPSession:
+        self.session_pages.append(page)
+        if self.session_error is not None:
+            raise self.session_error
+        return self.session
 
     async def close(self) -> None:
         self.closed = True
@@ -143,16 +228,26 @@ class Harness:
         self.goto_error: BaseException | None = PlaywrightError("Page.goto: Download is starting")
         self.refuse_after_goto = False
         self.gotos: list[str] = []
+        self.paused: list[dict[str, Any]] = []
+        self.sent_before_goto: list[str] = []
         monkeypatch.setattr(browser_pool, "get_browser", AsyncMock(return_value=self.browser))
         monkeypatch.setattr(browser_download, "install_browser_guard", AsyncMock(return_value=self.refused))
         monkeypatch.setattr(browser_download, "guarded_goto", self._goto)
 
     async def _goto(self, _page: FakePage, url: str, **_options: Any) -> None:
         self.gotos.append(url)
+        self.sent_before_goto = [method for method, _params in self.session.sent]
+        for event in self.paused:
+            self.session.pause(event)
+        await asyncio.sleep(0)
         if self.refuse_after_goto:
             self.refused.append("https://internal.example.test/")
         if self.goto_error is not None:
             raise self.goto_error
+
+    @property
+    def session(self) -> FakeCDPSession:
+        return self.context.session
 
 
 @pytest.fixture(autouse=True)
@@ -515,3 +610,434 @@ def test_a_download_folder_not_created_yet_holds_no_foreign_file(tmp_path: Path)
 
     # then
     assert names == frozenset()
+
+
+async def test_the_download_page_pauses_every_document_answer_at_its_headers_before_it_navigates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    harness = Harness(monkeypatch, FakeDownload())
+
+    # when
+    fetched = await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    fetched.path.unlink()
+    assert harness.context.session_pages == [harness.page]
+    assert harness.sent_before_goto == ["Page.getFrameTree", "Fetch.enable"]
+    patterns = [{"urlPattern": "*", "resourceType": "Document", "requestStage": "Response"}]
+    assert harness.session.calls("Fetch.enable") == [{"patterns": patterns}]
+
+
+async def test_a_pdf_the_main_frame_answers_inline_is_saved_as_an_attachment_with_the_server_name(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    harness = Harness(monkeypatch, FakeDownload())
+    disposition = 'inline; filename="board datasheet.pdf"'
+    other = {"name": "Content-Length", "value": str(len(_BODY))}
+    harness.paused = [_paused([_PDF_TYPE, {"name": "Content-Disposition", "value": disposition}, other])]
+
+    # when
+    with caplog.at_level(logging.INFO):
+        fetched = await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    attachment = {
+        "name": "Content-Disposition",
+        "value": "attachment; filename*=UTF-8''board%20datasheet.pdf",
+    }
+    rewritten = {
+        "requestId": _REQUEST_ID,
+        "responseCode": 200,
+        "responseHeaders": [_PDF_TYPE, other, attachment],
+    }
+    assert harness.session.calls("Fetch.continueResponse") == [rewritten]
+    assert harness.session.calls("Fetch.continueRequest") == []
+    assert fetched.headers == {"content-disposition": disposition}
+    assert fetched.path.read_bytes() == _BODY
+    assert f"url_digest={address_digest(_URL)} answered a file to show, saved as a download" in caplog.text
+    assert "token=t" not in caplog.text
+    fetched.path.unlink()
+
+
+async def test_a_shown_file_without_a_content_disposition_is_named_after_its_address_and_hands_on_no_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    harness = Harness(monkeypatch, FakeDownload())
+    harness.paused = [_paused([{"name": "content-type", "value": "application/pdf; qs=0.9"}])]
+
+    # when
+    fetched = await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    headers = harness.session.calls("Fetch.continueResponse")[0]["responseHeaders"]
+    assert headers[-1] == {"name": "Content-Disposition", "value": "attachment; filename*=UTF-8''canary.pdf"}
+    assert fetched.headers == {}
+    fetched.path.unlink()
+
+
+async def test_the_rewritten_name_of_a_hostile_server_name_is_cleaned_and_percent_encoded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    harness = Harness(monkeypatch, FakeDownload())
+    hostile = "inline; filename*=UTF-8''..%2F..%2Fboard%0D%0ASet-Cookie%3A%20a%3Db%22%3B%20x=1.pdf"
+    harness.paused = [_paused([_PDF_TYPE, {"name": "Content-Disposition", "value": hostile}])]
+
+    # when
+    fetched = await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    headers = harness.session.calls("Fetch.continueResponse")[0]["responseHeaders"]
+    value = headers[-1]["value"]
+    assert value == "attachment; filename*=UTF-8''boardSet-Cookie%20a%3Db%3B%20x%3D1.pdf"
+    assert re.fullmatch(r"attachment; filename\*=UTF-8''[A-Za-z0-9%._~-]+", value) is not None
+    assert [entry["name"] for entry in headers].count("Content-Disposition") == 1
+    fetched.path.unlink()
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        pytest.param(
+            _paused([{"name": "Content-Type", "value": "text/html; charset=utf-8"}]), id="html-page"
+        ),
+        pytest.param(_paused([{"name": "Content-Type", "value": "application/xhtml+xml"}]), id="xhtml-page"),
+        pytest.param(_paused([_PDF_TYPE], status=403), id="refused-pdf"),
+        pytest.param(_paused([{"name": "Location", "value": "/files/next.pdf"}], status=302), id="redirect"),
+        pytest.param(_paused([_PDF_TYPE], frame="child-frame-7"), id="pdf-in-a-child-frame"),
+        pytest.param(_paused([], status=None), id="failed-answer"),
+        pytest.param(
+            _paused([_PDF_TYPE, {"name": "Content-Disposition", "value": ' Attachment ; filename="b.pdf"'}]),
+            id="already-an-attachment",
+        ),
+    ],
+)
+async def test_an_answer_that_is_no_shown_file_of_the_main_frame_goes_on_unchanged(
+    monkeypatch: pytest.MonkeyPatch, event: dict[str, Any]
+) -> None:
+    # given
+    download = FakeDownload()
+    harness = Harness(monkeypatch, download)
+    harness.paused = [event]
+
+    # when
+    fetched = await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    assert harness.session.calls("Fetch.continueRequest") == [{"requestId": _REQUEST_ID}]
+    assert harness.session.calls("Fetch.continueResponse") == []
+    assert harness.session.calls("Fetch.failRequest") == []
+    assert fetched.headers == {"content-disposition": "attachment; filename*=UTF-8''canary%20datasheet.pdf"}
+    fetched.path.unlink()
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param({"name": "Bad Name", "value": "x"}, id="name-with-a-space"),
+        pytest.param(
+            {"name": "X-Note", "value": "a\r\nSet-Cookie: sid=secret"}, id="value-with-a-line-break"
+        ),
+        pytest.param({"name": "X-Note", "value": "a\x00b"}, id="value-with-a-null-byte"),
+        pytest.param({"name": "X-Note", "value": "a\x7fb"}, id="value-with-a-delete"),
+    ],
+)
+async def test_a_shown_file_with_a_header_that_is_no_http_field_is_failed_and_answers_not_opened(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, entry: dict[str, str]
+) -> None:
+    # given
+    harness = Harness(monkeypatch, None)
+    harness.paused = [_paused([_PDF_TYPE, entry])]
+    harness.goto_error = PlaywrightError(f"Page.goto: net::ERR_FAILED at {_URL}")
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING),
+        pytest.raises(DownloadFailedError, match="could not open the address") as failed,
+    ):
+        await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    assert harness.session.calls("Fetch.failRequest") == [{"requestId": _REQUEST_ID, "errorReason": "Failed"}]
+    assert harness.session.calls("Fetch.continueResponse") == []
+    assert (failed.value.__cause__, failed.value.__context__) == (None, None)
+    assert f"url_digest={address_digest(_URL)} holds a header that is no HTTP field, failed" in caplog.text
+    assert "token=t" not in caplog.text
+    assert "secret" not in caplog.text
+    assert harness.context.closed is True
+
+
+@pytest.mark.parametrize(
+    ("event", "refused"),
+    [
+        pytest.param(_paused([_PDF_TYPE]), {"Fetch.continueResponse"}, id="rewrite-refused"),
+        pytest.param(_paused([], status=302), {"Fetch.continueRequest"}, id="continue-refused"),
+        pytest.param(
+            _paused([_PDF_TYPE]),
+            {"Fetch.continueResponse", "Fetch.failRequest"},
+            id="rewrite-and-fail-refused",
+        ),
+    ],
+)
+async def test_an_answer_the_browser_does_not_let_go_on_is_failed_and_logged_without_its_query(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    event: dict[str, Any],
+    refused: set[str],
+) -> None:
+    # given
+    harness = Harness(monkeypatch, None)
+    harness.session.refused_methods = refused
+    harness.paused = [event]
+    harness.goto_error = PlaywrightError(f"Page.goto: net::ERR_FAILED at {_URL}")
+
+    # when
+    with caplog.at_level(logging.WARNING), pytest.raises(DownloadFailedError, match="could not open"):
+        await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    assert harness.session.calls("Fetch.failRequest") == [{"requestId": _REQUEST_ID, "errorReason": "Failed"}]
+    assert f"url_digest={address_digest(_URL)} could not go on in the browser: Error" in caplog.text
+    assert "token=t" not in caplog.text
+
+
+async def test_an_answer_still_pending_when_the_step_ends_is_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    harness = Harness(monkeypatch, FakeDownload())
+    harness.session.held_methods = {"Fetch.continueRequest"}
+    harness.paused = [_paused([], status=302)]
+
+    # when
+    fetched = await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    fetched.path.unlink()
+    assert harness.session.cancelled_methods == ["Fetch.continueRequest"]
+    assert harness.context.closed is True
+
+
+@pytest.mark.parametrize(
+    ("goto_error", "refused", "raised"),
+    [
+        pytest.param(
+            PlaywrightError(f"net::ERR_NAME_NOT_RESOLVED at {_URL}"),
+            False,
+            DownloadFailedError,
+            id="not-opened",
+        ),
+        pytest.param(None, False, DownloadFailedError, id="no-download"),
+        pytest.param(
+            PlaywrightError(f"net::ERR_BLOCKED_BY_CLIENT at {_URL}"), True, UnsafeUriError, id="refused"
+        ),
+    ],
+)
+async def test_a_failed_or_refused_start_raises_without_the_browser_error_attached(
+    monkeypatch: pytest.MonkeyPatch,
+    goto_error: BaseException | None,
+    refused: bool,
+    raised: type[Exception],
+) -> None:
+    # given
+    harness = Harness(monkeypatch, None)
+    harness.goto_error = goto_error
+    harness.refuse_after_goto = refused
+
+    # when
+    with pytest.raises(raised) as failed:
+        await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    assert (failed.value.__cause__, failed.value.__context__) == (None, None)
+    assert "token=t" not in str(failed.value)
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param([], id="no-content-type"),
+        pytest.param([{"name": "Content-Type", "value": ""}], id="empty-content-type"),
+    ],
+)
+async def test_a_main_frame_answer_without_a_media_type_is_saved_as_an_attachment(
+    monkeypatch: pytest.MonkeyPatch, headers: list[dict[str, str]]
+) -> None:
+    # given
+    harness = Harness(monkeypatch, FakeDownload())
+    harness.paused = [_paused(headers)]
+
+    # when
+    fetched = await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    attachment = {"name": "Content-Disposition", "value": "attachment; filename*=UTF-8''canary.pdf"}
+    rewritten = {"requestId": _REQUEST_ID, "responseCode": 200, "responseHeaders": [*headers, attachment]}
+    assert harness.session.calls("Fetch.continueResponse") == [rewritten]
+    assert harness.session.calls("Fetch.continueRequest") == []
+    assert fetched.headers == {}
+    fetched.path.unlink()
+
+
+@pytest.mark.parametrize(
+    "dispositions",
+    [
+        pytest.param(['inline; filename="a.pdf"', 'attachment; filename="b.pdf"'], id="inline-first"),
+        pytest.param(['attachment; filename="b.pdf"', 'inline; filename="a.pdf"'], id="attachment-first"),
+    ],
+)
+async def test_a_file_answer_with_two_differing_content_dispositions_is_failed_in_either_order(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, dispositions: list[str]
+) -> None:
+    # given
+    harness = Harness(monkeypatch, None)
+    entries = [{"name": "Content-Disposition", "value": value} for value in dispositions]
+    harness.paused = [_paused([_PDF_TYPE, *entries])]
+    harness.goto_error = PlaywrightError(f"Page.goto: net::ERR_FAILED at {_URL}")
+
+    # when
+    with caplog.at_level(logging.WARNING), pytest.raises(DownloadFailedError, match="could not open"):
+        await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    assert harness.session.calls("Fetch.failRequest") == [{"requestId": _REQUEST_ID, "errorReason": "Failed"}]
+    assert harness.session.calls("Fetch.continueResponse") == []
+    assert harness.session.calls("Fetch.continueRequest") == []
+    assert f"url_digest={address_digest(_URL)} holds Content-Disposition headers that differ, failed" in (
+        caplog.text
+    )
+    assert "token=t" not in caplog.text
+
+
+async def test_a_file_answer_with_two_equal_content_dispositions_is_saved_under_their_one_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    harness = Harness(monkeypatch, FakeDownload())
+    disposition = 'inline; filename="board.pdf"'
+    entry = {"name": "Content-Disposition", "value": disposition}
+    harness.paused = [_paused([_PDF_TYPE, entry, entry])]
+
+    # when
+    fetched = await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    attachment = {"name": "Content-Disposition", "value": "attachment; filename*=UTF-8''board.pdf"}
+    rewritten = {"requestId": _REQUEST_ID, "responseCode": 200, "responseHeaders": [_PDF_TYPE, attachment]}
+    assert harness.session.calls("Fetch.continueResponse") == [rewritten]
+    assert fetched.headers == {"content-disposition": disposition}
+    fetched.path.unlink()
+
+
+def _break_the_name(monkeypatch: pytest.MonkeyPatch, session: FakeCDPSession) -> None:
+    monkeypatch.setattr(browser_download, "server_name", _raise_leaked_value_error)
+
+
+def _break_the_rewrite(monkeypatch: pytest.MonkeyPatch, session: FakeCDPSession) -> None:
+    session.broken_methods = {"Fetch.continueResponse": RuntimeError("leaked secret")}
+
+
+def _raise_leaked_value_error(*_args: object) -> str:
+    raise ValueError("leaked secret")
+
+
+@pytest.mark.parametrize(
+    ("breaks", "error_type"),
+    [
+        pytest.param(_break_the_name, "ValueError", id="error-before-the-send"),
+        pytest.param(_break_the_rewrite, "RuntimeError", id="error-in-the-send"),
+    ],
+)
+async def test_an_unexpected_error_of_an_answer_fails_it_and_logs_only_the_error_type(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    breaks: Callable[[pytest.MonkeyPatch, FakeCDPSession], None],
+    error_type: str,
+) -> None:
+    # given
+    harness = Harness(monkeypatch, None)
+    breaks(monkeypatch, harness.session)
+    harness.paused = [_paused([_PDF_TYPE])]
+    harness.goto_error = PlaywrightError(f"Page.goto: net::ERR_FAILED at {_URL}")
+
+    # when
+    with caplog.at_level(logging.WARNING), pytest.raises(DownloadFailedError, match="could not open"):
+        await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+    gc.collect()
+
+    # then
+    assert harness.session.calls("Fetch.failRequest") == [{"requestId": _REQUEST_ID, "errorReason": "Failed"}]
+    assert f"url_digest={address_digest(_URL)} could not go on in the browser: {error_type}" in caplog.text
+    assert "leaked secret" not in caplog.text
+    assert "token=t" not in caplog.text
+    assert "never retrieved" not in caplog.text
+
+
+def _refuse_the_session(context: FakeContext) -> None:
+    context.session_error = PlaywrightError(f"Target page, context or browser has been closed {_URL}")
+
+
+def _refuse_the_frame_tree(context: FakeContext) -> None:
+    context.session.refused_methods = {"Page.getFrameTree"}
+
+
+def _refuse_the_pause(context: FakeContext) -> None:
+    context.session.refused_methods = {"Fetch.enable"}
+
+
+@pytest.mark.parametrize(
+    "refuses",
+    [
+        pytest.param(_refuse_the_session, id="new-cdp-session"),
+        pytest.param(_refuse_the_frame_tree, id="page-get-frame-tree"),
+        pytest.param(_refuse_the_pause, id="fetch-enable"),
+    ],
+)
+async def test_a_page_the_browser_cannot_prepare_answers_download_failed_without_the_browser_error(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    refuses: Callable[[FakeContext], None],
+) -> None:
+    # given
+    harness = Harness(monkeypatch, FakeDownload())
+    refuses(harness.context)
+
+    # when
+    with (
+        caplog.at_level(logging.WARNING),
+        pytest.raises(DownloadFailedError, match="could not prepare the page") as failed,
+    ):
+        await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    assert (failed.value.__cause__, failed.value.__context__) == (None, None)
+    assert "token=t" not in str(failed.value)
+    assert harness.gotos == []
+    assert harness.context.closed is True
+    assert f"url_digest={address_digest(_URL)} could not be prepared for the download: Error" in caplog.text
+    assert "token=t" not in caplog.text
+
+
+async def test_the_step_end_removes_the_pause_listener_and_detaches_before_it_cancels_pending_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    harness = Harness(monkeypatch, FakeDownload())
+    harness.session.held_methods = {"Fetch.continueRequest"}
+    harness.session.detach_error = PlaywrightError("Target closed")
+    harness.paused = [_paused([], status=302)]
+
+    # when
+    fetched = await fetch_through_browser(_URL, None, settings.DOWNLOAD_MAX_BYTES, _deadline())
+
+    # then
+    fetched.path.unlink()
+    assert harness.session.timeline == [
+        "removed Fetch.requestPaused",
+        "detached",
+        "cancelled Fetch.continueRequest",
+    ]
+    assert "Fetch.requestPaused" not in harness.session.handlers

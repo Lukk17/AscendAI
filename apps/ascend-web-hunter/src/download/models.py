@@ -3,7 +3,7 @@ from datetime import datetime
 from email.message import Message
 from pathlib import PurePosixPath
 from typing import Any, Final, Literal
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 
@@ -177,6 +177,11 @@ def server_name(headers: dict[str, str], final_url: str, max_length: int) -> str
             return cleaned
 
     return FALLBACK_FILE_NAME
+
+
+def attachment_disposition(name: str) -> str:
+    """A Content-Disposition of type attachment that names *name*, percent-encoded as UTF-8."""
+    return f"attachment; filename*=UTF-8''{quote(name, safe='')}"
 
 
 def final_name(name: str, sniffed: SniffedType, max_length: int) -> str:

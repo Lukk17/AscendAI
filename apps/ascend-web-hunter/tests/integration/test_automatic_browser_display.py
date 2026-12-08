@@ -1,16 +1,13 @@
 """Automatic browser reads stay off the screen the human sees, in real headed browsers on two X screens."""
 
 import asyncio
-import os
-import select
 import shutil
-import subprocess
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 from unittest.mock import AsyncMock
 
 import pytest
@@ -31,6 +28,9 @@ from src.validator.url_validator import url_validator
 from tests.integration.test_novnc_window_teardown import _flow
 from tests.reader.novnc.test_flow_registry import FakeRedis
 
+if TYPE_CHECKING:
+    from tests.integration.conftest import XScreens
+
 _REQUIRED_PROGRAMS: Final[tuple[str, ...]] = ("Xvfb", "fluxbox")
 _MISSING_PROGRAMS: Final[list[str]] = [
     program for program in _REQUIRED_PROGRAMS if shutil.which(program) is None
@@ -41,16 +41,12 @@ pytestmark = [
     pytest.mark.skipif(bool(_MISSING_PROGRAMS), reason=f"needs {', '.join(_MISSING_PROGRAMS)} on PATH"),
 ]
 
-_SCREEN_SIZE: Final[str] = "1920x1080"
-_SCREEN_START_TIMEOUT_SECONDS: Final[float] = 10.0
-_PROCESS_STOP_TIMEOUT_SECONDS: Final[float] = 10.0
 _WINDOW_MANAGER_START_TIMEOUT_SECONDS: Final[float] = 10.0
 _WINDOW_APPEARS_TIMEOUT_SECONDS: Final[float] = 30.0
 _SETTLE_TIMEOUT_SECONDS: Final[float] = 10.0
 _SETTLED_SAMPLES: Final[int] = 10
 _SAMPLE_STEP_SECONDS: Final[float] = 0.05
 _PAGE_ANSWER_DELAY_SECONDS: Final[float] = 1.5
-_DISPLAY_NUMBER_MAX_BYTES: Final[int] = 32
 _NOVNC_WINDOW_CLASS: Final[str] = "chromium-browser"
 _HOST: Final[str] = "localhost"
 _ARTICLE_PATH: Final[str] = "/article"
@@ -101,55 +97,6 @@ class _InterventionWindow:
         await asyncio.wait({self.task})
 
 
-def _program(name: str) -> str:
-    path = shutil.which(name)
-    if path is None:
-        pytest.fail(f"{name} is not on PATH")
-
-    return path
-
-
-def _read_display_number(read_end: int) -> str:
-    ready, _, _ = select.select([read_end], [], [], _SCREEN_START_TIMEOUT_SECONDS)
-    if not ready:
-        pytest.fail("Xvfb did not report its display number")
-
-    return os.read(read_end, _DISPLAY_NUMBER_MAX_BYTES).decode("ascii").strip()
-
-
-def _start_screen(processes: list[subprocess.Popen[bytes]]) -> str:
-    read_end, write_end = os.pipe()
-    try:
-        try:
-            processes.append(
-                subprocess.Popen(  # noqa: S603
-                    [
-                        _program("Xvfb"),
-                        "-displayfd",
-                        str(write_end),
-                        "-screen",
-                        "0",
-                        f"{_SCREEN_SIZE}x24",
-                        "-ac",
-                        "+extension",
-                        "GLX",
-                        "+render",
-                        "-noreset",
-                    ],
-                    pass_fds=(write_end,),
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-            )
-        finally:
-            os.close(write_end)
-        number = _read_display_number(read_end)
-    finally:
-        os.close(read_end)
-
-    return f":{number}"
-
-
 def _has_window_manager(name: str) -> bool:
     display = Display(name)
     try:
@@ -160,14 +107,8 @@ def _has_window_manager(name: str) -> bool:
         display.close()
 
 
-def _start_window_manager(name: str, processes: list[subprocess.Popen[bytes]]) -> None:
-    processes.append(
-        subprocess.Popen(  # noqa: S603
-            [_program("fluxbox"), "-display", name],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    )
+def _start_window_manager(name: str, x_screens: "XScreens") -> None:
+    x_screens.start_program("fluxbox", "-display", name)
     deadline = time.monotonic() + _WINDOW_MANAGER_START_TIMEOUT_SECONDS
     while not _has_window_manager(name):
         if time.monotonic() > deadline:
@@ -175,30 +116,17 @@ def _start_window_manager(name: str, processes: list[subprocess.Popen[bytes]]) -
         time.sleep(_SAMPLE_STEP_SECONDS)
 
 
-def _stop(process: subprocess.Popen[bytes]) -> None:
-    process.terminate()
-    try:
-        process.wait(timeout=_PROCESS_STOP_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
-
-
 @pytest.fixture(scope="module")
-def screens() -> Iterator[_Screens]:
-    processes: list[subprocess.Popen[bytes]] = []
+def screens(x_screens: "XScreens") -> _Screens:
     names: list[str] = []
-    try:
-        for _ in range(2):
-            name = _start_screen(processes)
-            _start_window_manager(name, processes)
-            names.append(name)
-        started = _Screens(human=names[0], automatic=names[1])
-        _settled_sample(started)
-        yield started
-    finally:
-        for process in reversed(processes):
-            _stop(process)
+    for _ in range(2):
+        name = x_screens.start_screen()
+        _start_window_manager(name, x_screens)
+        names.append(name)
+    started = _Screens(human=names[0], automatic=names[1])
+    _settled_sample(started)
+
+    return started
 
 
 def _mapped_top_level_windows(display: Any) -> frozenset[int]:

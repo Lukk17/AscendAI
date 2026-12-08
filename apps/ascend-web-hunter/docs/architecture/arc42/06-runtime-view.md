@@ -154,15 +154,17 @@ sequenceDiagram
     Gate-->>DL: session_expired, or go on
     DL->>Fetch: 3 direct, stored cookies and user agent
     Fetch-->>DL: file, or refusal (401, 403, 429, 503, wall)
+    DL->>Fetch: once more on a Cloudflare challenge with no stored or replayed session, no impersonation, own user agent
     DL->>Tiers: 4 browser_session, ladder order, no read cache
-    Tiers-->>DL: session stored, tier memory recorded
+    Tiers-->>DL: session stored
     DL->>Fetch: retry the direct fetch with that session
     DL->>BD: 5 browser_download, capped tunnel listener, size watchdog
-    BD-->>DL: file
+    BD-->>DL: file, a 2xx file answer the browser would show rewritten into a download first
     DL->>Human: 6 human help when a tier met a captcha or login
     Human-->>Caller: 428 human_intervention_required or 409 novnc_busy
     DL->>DL: sniff the family, check expected_type
     DL->>Store: find by content hash, else scan, store, count the budget
+    DL->>DL: remember the tier that passed, once the file is stored
     Store-->>Caller: record with a presigned download_url
 ```
 

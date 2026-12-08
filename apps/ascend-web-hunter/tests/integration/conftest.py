@@ -1,8 +1,108 @@
 """Fixtures every live-browser integration test shares."""
 
-from collections.abc import AsyncIterator
+import os
+import select
+import shutil
+import subprocess
+from collections.abc import AsyncIterator, Iterator
+from typing import Final
 
 import pytest
+
+_SCREEN_SIZE: Final[str] = "1920x1080"
+_SCREEN_START_TIMEOUT_SECONDS: Final[float] = 10.0
+_PROCESS_STOP_TIMEOUT_SECONDS: Final[float] = 10.0
+_DISPLAY_NUMBER_MAX_BYTES: Final[int] = 32
+
+
+def _program(name: str) -> str:
+    path = shutil.which(name)
+    if path is None:
+        pytest.fail(f"{name} is not on PATH")
+
+    return path
+
+
+def _read_display_number(read_end: int) -> str:
+    ready, _, _ = select.select([read_end], [], [], _SCREEN_START_TIMEOUT_SECONDS)
+    if not ready:
+        pytest.fail("Xvfb did not report its display number")
+
+    return os.read(read_end, _DISPLAY_NUMBER_MAX_BYTES).decode("ascii").strip()
+
+
+def _stop(process: subprocess.Popen[bytes]) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=_PROCESS_STOP_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+class XScreens:
+    """Xvfb screens of their own and the programs drawn on them, stopped in reverse order at the end."""
+
+    def __init__(self) -> None:
+        self._processes: list[subprocess.Popen[bytes]] = []
+
+    def start_screen(self) -> str:
+        """Start one Xvfb screen and answer its display name, such as ``:3``."""
+        read_end, write_end = os.pipe()
+        try:
+            try:
+                self._processes.append(
+                    subprocess.Popen(  # noqa: S603
+                        [
+                            _program("Xvfb"),
+                            "-displayfd",
+                            str(write_end),
+                            "-screen",
+                            "0",
+                            f"{_SCREEN_SIZE}x24",
+                            "-ac",
+                            "+extension",
+                            "GLX",
+                            "+render",
+                            "-noreset",
+                        ],
+                        pass_fds=(write_end,),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                )
+            finally:
+                os.close(write_end)
+            number = _read_display_number(read_end)
+        finally:
+            os.close(read_end)
+
+        return f":{number}"
+
+    def start_program(self, name: str, *arguments: str) -> None:
+        """Start the program *name* found on PATH with *arguments*, stopped with the screens."""
+        self._processes.append(
+            subprocess.Popen(  # noqa: S603
+                [_program(name), *arguments],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        )
+
+    def stop(self) -> None:
+        for process in reversed(self._processes):
+            _stop(process)
+        self._processes.clear()
+
+
+@pytest.fixture(scope="module")
+def x_screens() -> Iterator[XScreens]:
+    """Xvfb screens a test module starts, every one of them and its programs stopped when the module ends."""
+    screens = XScreens()
+    try:
+        yield screens
+    finally:
+        screens.stop()
 
 
 @pytest.fixture(autouse=True)
