@@ -1,6 +1,7 @@
 import os
 
 os.environ["OPENAI_API_KEY"] = "dummy"  # Set dummy key before importing modules that init OpenAI client
+import asyncio
 import json
 import tempfile
 from collections.abc import AsyncIterator
@@ -11,6 +12,7 @@ from typing import Any, NoReturn
 import pytest
 import pytest_asyncio
 from asgi_lifespan import LifespanManager
+from fastmcp import Client
 from httpx import ASGITransport, AsyncClient, Response
 
 import src.api.mcp.mcp_server as mcp_server_module
@@ -1252,3 +1254,50 @@ async def test_transcribe_audacity_propagates_runtime_error_as_internal_error(
     text = _first_text_block(payload)
     assert "zip corrupt" not in text
     assert "internal:" in text
+
+
+# --- the audio length is measured outside the event loop -------------------
+
+SINGLE_FILE_TOOLS = ["transcribe_local", "transcribe_openai", "transcribe_hf"]
+
+
+def _fake_remote_transcription(**_kwargs: object) -> str:
+    return "REMOTE OK"
+
+
+@pytest.mark.parametrize("tool_name", SINGLE_FILE_TOOLS)
+async def test_single_file_tool_measures_the_audio_length_outside_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch, temp_audio_file: str, tool_name: str
+) -> None:
+    # given
+    outside_loop: list[bool] = []
+
+    def measure(_path: str) -> float:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            outside_loop.append(True)
+        else:
+            outside_loop.append(False)
+        return 1.0
+
+    async def _fake_download(_uri: str) -> str:
+        return temp_audio_file
+
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "test")
+    monkeypatch.setattr(settings, "HF_TOKEN", "test")
+    monkeypatch.setattr(mcp_server_module, "download_to_temp_async", _fake_download)
+    monkeypatch.setattr(mcp_server_module, "local_speech_transcription", _fake_local_transcription)
+    monkeypatch.setattr(mcp_server_module, "openai_speech_transcription", _fake_remote_transcription)
+    monkeypatch.setattr(mcp_server_module, "hf_speech_transcription", _fake_remote_transcription)
+    monkeypatch.setattr(mcp_server_module, "probe_audio_duration_seconds", measure)
+
+    # when
+    async with Client(mcp_server_module.mcp) as client:
+        result = await client.call_tool(
+            tool_name, {"audio_uri": "https://example.com/a.wav"}, raise_on_error=False
+        )
+
+    # then
+    assert result.is_error is False
+    assert outside_loop == [True]

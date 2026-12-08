@@ -114,7 +114,7 @@ async def transcribe_local(
     started = time.monotonic()
     try:
         temp_file_path = await download_to_temp_async(audio_uri)
-        audio_duration_s = probe_audio_duration_seconds(temp_file_path)
+        audio_duration_s = await asyncio.to_thread(probe_audio_duration_seconds, temp_file_path)
         lang = _resolve_language(language)
 
         segments = await _collect_local_segments(temp_file_path, model, lang)
@@ -153,7 +153,7 @@ async def transcribe_openai(
     started = time.monotonic()
     try:
         temp_file_path = await download_to_temp_async(audio_uri)
-        audio_duration_s = probe_audio_duration_seconds(temp_file_path)
+        audio_duration_s = await asyncio.to_thread(probe_audio_duration_seconds, temp_file_path)
         lang = _resolve_language(language)
         response_text = await asyncio.to_thread(
             openai_speech_transcription,
@@ -192,7 +192,7 @@ async def transcribe_hf(
     started = time.monotonic()
     try:
         temp_file_path = await download_to_temp_async(audio_uri)
-        audio_duration_s = probe_audio_duration_seconds(temp_file_path)
+        audio_duration_s = await asyncio.to_thread(probe_audio_duration_seconds, temp_file_path)
         response_text = await asyncio.to_thread(
             hf_speech_transcription,
             audio_file_path=temp_file_path,

@@ -1137,3 +1137,40 @@ def test_successful_local_transcription_increments_duration_count(
     # then
     assert response.status_code == 200
     assert _ok_count() - before == 1.0
+
+
+# --- the audio length is measured outside the event loop -------------------
+
+SINGLE_FILE_ROUTES = ["local", "openai", "hf"]
+
+
+def _runs_outside_the_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return True
+    return False
+
+
+@pytest.mark.parametrize("stream", ["false", "true"])
+@pytest.mark.parametrize("route", SINGLE_FILE_ROUTES)
+def test_single_file_route_measures_the_audio_length_outside_the_event_loop(
+    client: TestClient, transcript_dir: Path, monkeypatch: pytest.MonkeyPatch, route: str, stream: str
+) -> None:
+    # given
+    import src.api.rest.rest_endpoints as rest
+
+    outside_loop: list[bool] = []
+
+    def measure(_path: str) -> float:
+        outside_loop.append(_runs_outside_the_event_loop())
+        return 1.0
+
+    monkeypatch.setattr(rest, "probe_audio_duration_seconds", measure)
+
+    # when
+    response = client.post(f"/api/v1/transcribe/{route}", files=_multipart(), data={"stream": stream})
+
+    # then
+    assert response.status_code == 200
+    assert outside_loop == [True]

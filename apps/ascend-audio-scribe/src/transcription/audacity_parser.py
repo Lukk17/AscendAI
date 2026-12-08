@@ -69,9 +69,10 @@ def _assemble_clip_blocks(
 ) -> str | None:
     valid_paths = [au_file_map[name] for name in au_files if name in au_file_map]
     if len(valid_paths) != len(au_files):
-        missing = [name for name in au_files if name not in au_file_map]
-        for name in missing:
-            logger.warning(f"Could not find AU file: {name}")
+        missing_count = len(au_files) - len(valid_paths)
+        logger.warning(
+            f"Could not find {missing_count} of {len(au_files)} audio block files of clip {clip_index + 1}."
+        )
 
     if not valid_paths:
         return None
@@ -190,8 +191,10 @@ def _process_craig_imports(
     tracks: dict[str, str],
 ) -> dict[str, str]:
     del rate  # The Craig path overrides offset directly; rate is informational only.
-    logger.info(f"Found {len(imports)} Craig/import tracks in the project.")
+    total_tracks = len(imports)
+    logger.info(f"Found {total_tracks} Craig/import tracks in the project.")
     for track_idx, imp in enumerate(imports):
+        track_label = f"{track_idx + 1}/{total_tracks}"
         filename = imp.attrib.get("filename")
         if not filename:
             continue
@@ -201,7 +204,7 @@ def _process_craig_imports(
 
         found_path = au_file_map.get(filename) or au_file_map.get(Path(filename).name)
         if not found_path:
-            logger.warning(f"Could not find imported file: {filename}")
+            logger.warning(f"Could not find the imported file of track {track_label}.")
             continue
 
         track_wav_path = str(Path(extraction_dir) / f"track_{track_idx}_{safe_token()}.wav")
@@ -209,7 +212,7 @@ def _process_craig_imports(
 
         track_start = time.monotonic()
         convert_and_normalize(found_path, track_wav_path, offset_ms)
-        logger.info(f"Track '{track_name}' extracted in {time.monotonic() - track_start:.2f}s")
+        logger.info(f"Track {track_label} extracted in {time.monotonic() - track_start:.2f}s")
 
         tracks[track_name] = track_wav_path
 
@@ -222,21 +225,23 @@ def _process_standard_wavetracks(
     extraction_dir: str,
     tracks: dict[str, str],
 ) -> dict[str, str]:
-    logger.info(f"Found {len(wavetracks)} Standard Audacity tracks in the project.")
+    total_tracks = len(wavetracks)
+    logger.info(f"Found {total_tracks} Standard Audacity tracks in the project.")
 
     for track_idx, track in enumerate(wavetracks):
         track_name = track.attrib.get("name", f"Track_{track_idx + 1}")
-        logger.info(f"Processing track: {track_name}")
+        track_label = f"{track_idx + 1}/{total_tracks}"
+        logger.info(f"Processing track {track_label}.")
         track_start = time.monotonic()
 
         clips = _parse_clips_from_track(track)
         track_wav = _build_track_from_clips(clips, au_file_map, track_idx, extraction_dir)
 
         if track_wav:
-            logger.info(f"Track '{track_name}' extracted in {time.monotonic() - track_start:.2f}s")
+            logger.info(f"Track {track_label} extracted in {time.monotonic() - track_start:.2f}s")
             tracks[track_name] = track_wav
         else:
-            logger.info(f"Track '{track_name}' is empty. Skipping.")
+            logger.info(f"Track {track_label} is empty. Skipping.")
 
     return tracks
 

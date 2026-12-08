@@ -45,6 +45,11 @@ workflow does not read; if the two ever disagree, this file wins for release pur
   traceback, no command line and no path. It still answers `500` with code `internal`. The Audacity parser no longer
   logs the path of the zip, and the merger logs the track number instead of the speaker name. The progress stream of a
   zip route logs only the error code of a refusal, not its detail.
+- The Audacity parser logs a track by its number, such as `Track 1/2 extracted in 0.85s`, and a missing file by its
+  track or clip number, never the track name or the file name, which are the names of the people in the recording.
+  The answers and progress events of `/audacity` and `transcribe_audacity` are unchanged.
+- `/local`, `/openai`, `/hf` and the MCP tools `transcribe_local`, `transcribe_openai` and `transcribe_hf` measure the
+  audio length with ffprobe in a worker thread, with and without `stream`, so it no longer blocks other requests.
 - The service pins `ascend-python-common==2.2.0`. `compose.yaml` hands `REDIS_URL` to the container as the compose
   secret file `/run/secrets/redis_url`, which the service reads through the new `REDIS_URL_FILE`, so it is no longer in
   the environment of any process. A run without Docker still reads `REDIS_URL`. An empty value, `memory://`, or a value

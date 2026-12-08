@@ -431,3 +431,85 @@ def test_extract_tracks_refuses_a_zip_above_the_uncompressed_cap_with_the_shared
 def test_no_usable_track_message_is_the_one_the_routes_answer() -> None:
     # when / then
     assert ap.NO_USABLE_TRACK_MESSAGE == "No usable audio tracks found in the uploaded Audacity project."
+
+
+PARTICIPANT_NAMES = ("Anna Kowalska", "Anna_Kowalska", "Jan_Nowak", "Piotr Zielinski", "Ewa_Lis")
+
+
+def _write_participant_project(zip_path: Path, aup_xml: str, audio_files: tuple[str, ...]) -> None:
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("project.aup", '<?xml version="1.0"?>' + aup_xml)
+        for audio_file in audio_files:
+            zf.writestr(audio_file, b"\x00" * 16)
+
+
+def _copy_to_output(input_path: str, output_path: str, _offset_ms: int = 0) -> None:
+    Path(output_path).write_bytes(Path(input_path).read_bytes())
+
+
+def test_extract_craig_tracks_logs_track_numbers_and_no_participant_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    zip_path = tmp_path / "craig.zip"
+    _write_participant_project(
+        zip_path,
+        '<project rate="44100.0">'
+        '  <import filename="Anna_Kowalska.wav" offset="0.0"/>'
+        '  <import filename="Jan_Nowak.wav" offset="1.0"/>'
+        "</project>",
+        ("Anna_Kowalska.wav",),
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(ap, "convert_and_normalize", MagicMock(side_effect=_copy_to_output))
+    caplog.set_level(logging.DEBUG, logger=ap.__name__)
+
+    # when
+    tracks = ap.extract_tracks_from_aup(str(zip_path), str(out))
+
+    # then
+    assert list(tracks) == ["Anna_Kowalska"]
+    assert not [name for name in PARTICIPANT_NAMES if name in caplog.text]
+    assert "Track 1/2 extracted in" in caplog.text
+    assert "Could not find the imported file of track 2/2." in caplog.text
+
+
+def test_extract_standard_tracks_logs_track_numbers_and_no_participant_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    zip_path = tmp_path / "standard.zip"
+    _write_participant_project(
+        zip_path,
+        '<project rate="44100.0">'
+        '  <wavetrack name="Anna Kowalska">'
+        '    <waveclip offset="0.0"><waveblock start="0">'
+        '      <simpleblockfile filename="b0.au"/>'
+        '      <pcmaliasblockfile aliasfile="C:/rec/Jan_Nowak.wav"/>'
+        "    </waveblock></waveclip>"
+        "  </wavetrack>"
+        '  <wavetrack name="Piotr Zielinski">'
+        '    <waveclip offset="0.0"><waveblock start="0">'
+        '      <pcmaliasblockfile aliasfile="Ewa_Lis.wav"/>'
+        "    </waveblock></waveclip>"
+        "  </wavetrack>"
+        "</project>",
+        ("b0.au",),
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(ap, "convert_and_normalize", MagicMock(side_effect=_copy_to_output))
+    monkeypatch.setattr(ap, "read_audio_duration_seconds", MagicMock(return_value=1.0))
+    caplog.set_level(logging.DEBUG, logger=ap.__name__)
+
+    # when
+    tracks = ap.extract_tracks_from_aup(str(zip_path), str(out))
+
+    # then
+    assert list(tracks) == ["Anna Kowalska"]
+    assert not [name for name in PARTICIPANT_NAMES if name in caplog.text]
+    assert "Processing track 1/2." in caplog.text
+    assert "Track 1/2 extracted in" in caplog.text
+    assert "Could not find 1 of 2 audio block files of clip 1." in caplog.text
+    assert "Track 2/2 is empty. Skipping." in caplog.text

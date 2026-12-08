@@ -237,7 +237,7 @@ async def transcribe_local_endpoint(
     audio_duration_s: float | None = None
     try:
         temp_file_path = await save_upload_to_temp_async(file)
-        audio_duration_s = probe_audio_duration_seconds(temp_file_path)
+        audio_duration_s = await asyncio.to_thread(probe_audio_duration_seconds, temp_file_path)
         all_segments: list[dict[str, Any]] = [
             segment
             async for segment in local_speech_transcription(
@@ -262,7 +262,7 @@ async def _stream_local(file: UploadFile, model: str, lang: str, with_timestamps
     audio_duration_s: float | None = None
     try:
         temp_file_path = await save_upload_to_temp_async(file)
-        audio_duration_s = probe_audio_duration_seconds(temp_file_path)
+        audio_duration_s = await asyncio.to_thread(probe_audio_duration_seconds, temp_file_path)
         yield _sse_event({"type": SSE_PROGRESS, "message": "File uploaded, starting local transcription"})
 
         all_segments: list[dict[str, Any]] = []
@@ -321,7 +321,7 @@ async def transcribe_openai_endpoint(
     audio_duration_s: float | None = None
     try:
         temp_file_path = await save_upload_to_temp_async(file)
-        audio_duration_s = probe_audio_duration_seconds(temp_file_path)
+        audio_duration_s = await asyncio.to_thread(probe_audio_duration_seconds, temp_file_path)
         response_text = await asyncio.to_thread(
             openai_speech_transcription,
             audio_file_path=temp_file_path,
@@ -359,7 +359,7 @@ async def _stream_openai(file: UploadFile, model: str, lang: str) -> AsyncIterat
     audio_duration_s: float | None = None
     try:
         temp_file_path = await save_upload_to_temp_async(file)
-        audio_duration_s = probe_audio_duration_seconds(temp_file_path)
+        audio_duration_s = await asyncio.to_thread(probe_audio_duration_seconds, temp_file_path)
         yield _sse_event({"type": SSE_PROGRESS, "message": "File uploaded, starting OpenAI transcription"})
 
         progress_queue = _make_progress_queue()
@@ -415,7 +415,7 @@ async def transcribe_hf_endpoint(
     audio_duration_s: float | None = None
     try:
         temp_file_path = await save_upload_to_temp_async(file)
-        audio_duration_s = probe_audio_duration_seconds(temp_file_path)
+        audio_duration_s = await asyncio.to_thread(probe_audio_duration_seconds, temp_file_path)
         response_text = await asyncio.to_thread(
             hf_speech_transcription,
             audio_file_path=temp_file_path,
@@ -441,7 +441,7 @@ async def _stream_hf(file: UploadFile, model: str, hf_provider: str) -> AsyncIte
     audio_duration_s: float | None = None
     try:
         temp_file_path = await save_upload_to_temp_async(file)
-        audio_duration_s = probe_audio_duration_seconds(temp_file_path)
+        audio_duration_s = await asyncio.to_thread(probe_audio_duration_seconds, temp_file_path)
         yield _sse_event(
             {
                 "type": SSE_PROGRESS,
