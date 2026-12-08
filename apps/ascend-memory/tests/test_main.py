@@ -1,45 +1,13 @@
-import sys
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
 import src.main as main_module
-from src.main import _configure_otel, app
-
-
-def _otel_sys_modules() -> dict[str, MagicMock]:
-    m = MagicMock()
-    return {
-        "opentelemetry": m,
-        "opentelemetry.sdk": m,
-        "opentelemetry.sdk.trace": m,
-        "opentelemetry.sdk.trace.export": m,
-        "opentelemetry.sdk.resources": m,
-        "opentelemetry.exporter": m,
-        "opentelemetry.exporter.otlp": m,
-        "opentelemetry.exporter.otlp.proto": m,
-        "opentelemetry.exporter.otlp.proto.grpc": m,
-        "opentelemetry.exporter.otlp.proto.grpc.trace_exporter": m,
-        "opentelemetry.instrumentation": m,
-        "opentelemetry.instrumentation.fastapi": m,
-    }
-
-
-def test_configure_otel_noop_when_env_var_absent(monkeypatch: pytest.MonkeyPatch) -> None:
-    # given
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
-
-    # when / then
-    _configure_otel()
-
-
-def test_configure_otel_activates_when_endpoint_set(monkeypatch: pytest.MonkeyPatch) -> None:
-    # given
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel:4317")
-    with patch.dict(sys.modules, _otel_sys_modules()):
-        # when / then
-        _configure_otel()
+from src.main import app
+from src.service.dependency_outage import DependencyUnavailableError
+from tests.outage_errors import capture_every_logger, records_at_or_above, records_with_traceback
 
 
 def test_liveness_health_always_returns_200(override_dependencies: MagicMock) -> None:
@@ -148,3 +116,67 @@ async def test_warmup_client_logs_warning_on_transient_failure(monkeypatch: pyte
     # then
     assert main_module.is_ready is True
     assert call_count["n"] == 2
+
+
+@pytest.mark.asyncio
+async def test_warmup_client_with_zero_attempts_runs_no_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # given
+    main_module.is_ready = False
+    monkeypatch.setattr(main_module, "WARMUP_MAX_ATTEMPTS", 0)
+
+    with patch("src.main.get_memory_client") as mock_get_client:
+        # when
+        await main_module.warmup_client()
+
+    # then
+    assert main_module.is_ready is False
+    mock_get_client.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_warmup_client_logs_one_warning_per_attempt_and_no_traceback_while_a_dependency_is_down(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    main_module.is_ready = False
+    monkeypatch.setattr(main_module, "WARMUP_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(main_module, "WARMUP_RETRY_DELAY_SECONDS", 0)
+    mock_client = MagicMock()
+    mock_client.search.side_effect = DependencyUnavailableError(
+        "embedding API of provider lmstudio", "ConnectError: [Errno 111] Connection refused"
+    )
+    capture_every_logger(caplog)
+
+    with patch("src.main.get_memory_client", return_value=mock_client):
+        # when
+        await main_module.warmup_client()
+
+    # then
+    assert main_module.is_ready is False
+    warnings = records_at_or_above(caplog, logging.WARNING)
+    assert [record.levelno for record in warnings] == [logging.WARNING] * 3
+    assert all(
+        "embedding API of provider lmstudio is unavailable" in record.getMessage() for record in warnings
+    )
+    assert records_with_traceback(caplog) == []
+
+
+@pytest.mark.asyncio
+async def test_warmup_client_keeps_the_traceback_of_an_unexpected_final_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # given
+    main_module.is_ready = False
+    monkeypatch.setattr(main_module, "WARMUP_MAX_ATTEMPTS", 1)
+    capture_every_logger(caplog)
+
+    with patch("src.main.get_memory_client", side_effect=RuntimeError("bad config")):
+        # when
+        await main_module.warmup_client()
+
+    # then
+    tracebacks = records_with_traceback(caplog)
+    assert len(tracebacks) == 1
+    assert tracebacks[0].levelno == logging.ERROR

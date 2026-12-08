@@ -41,7 +41,7 @@ Expect both file paths printed. The photos cannot be regenerated, see
 Check the object store is reachable on the host, because every successful reading writes its result there.
 
 ```bash
-curl -fsS http://localhost:9070/_floci/health
+curl -fsS http://localhost:4566/_floci/health
 ```
 
 Expect HTTP 200 with `"s3":"running"` in the JSON body.
@@ -70,7 +70,7 @@ Never issue a command that sweeps buckets instead of naming one, because the sam
 projects on this machine.
 
 ```bash
-curl -fsS "http://localhost:9070/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:9070/ocr-results/{}"
+curl -fsS "http://localhost:4566/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:4566/ocr-results/{}"
 ```
 
 Expect no output.
@@ -81,10 +81,10 @@ Confirm the service is idle and the bucket is empty.
 curl -fsS http://localhost:7022/ready
 ```
 
-Expect `"jobs_queued":0` and `"jobs_running":0`.
+Expect `"status":"ready"` with `checks.jobs` reporting zero `queued` and zero `running`.
 
 ```bash
-curl -fsS "http://localhost:9070/ocr-results?list-type=2"
+curl -fsS "http://localhost:4566/ocr-results?list-type=2"
 ```
 
 Expect a `ListBucketResult` with no `<Key>` elements.

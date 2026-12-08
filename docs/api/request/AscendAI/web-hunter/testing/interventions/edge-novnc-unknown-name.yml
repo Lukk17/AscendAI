@@ -1,0 +1,23 @@
+info:
+  name: edge-novnc-unknown-name
+  type: http
+  seq: 68
+
+http:
+  method: GET
+  url: "{{protocol}}://{{baseUrl}}:7021/novnc/ascend-agent/vnc.html"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 404 for a name that is not a copy", function () {
+            expect(res.getStatus()).to.equal(404);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: false
+  maxRedirects: 0

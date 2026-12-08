@@ -32,4 +32,4 @@
 | :---------------------- | :------------------------------------------------------------------------------------------------------------ |
 | Hexagonal architecture  | Domain logic has zero framework dependencies (except Lombok).                                                 |
 | Configuration via YAML  | All environment-specific values in [application.yaml](../../../src/main/resources/application.yaml) with `${ENV_VAR:default}` patterns. |
-| No hardcoded secrets    | API keys always sourced from environment variables.                                                           |
+| No hardcoded secrets    | API keys always sourced from environment variables, or from compose secret files in the container.            |

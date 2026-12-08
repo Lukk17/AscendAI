@@ -1,9 +1,14 @@
 import asyncio
 import logging
+import os
 
 from playwright.async_api import Browser, Playwright, async_playwright
 
 from src.config.config import settings
+from src.download.temp_files import browser_downloads_folder
+from src.reader.browser_environment import browser_environment
+from src.reader.browser_guard import chromium_guard_args
+from src.runtime.browser_sandbox import naming_the_sandbox_setting
 
 logger = logging.getLogger(__name__)
 
@@ -35,14 +40,14 @@ class BrowserPool:
                 try:
                     await self._browser.close()
                 except Exception as e:
-                    logger.warning(f"BrowserPool: error closing browser on shutdown: {e}")
+                    logger.warning("BrowserPool: error closing browser on shutdown: %s", type(e).__name__)
                 self._browser = None
 
             if self._playwright is not None:
                 try:
                     await self._playwright.stop()
                 except Exception as e:
-                    logger.warning(f"BrowserPool: error stopping playwright on shutdown: {e}")
+                    logger.warning("BrowserPool: error stopping playwright on shutdown: %s", type(e).__name__)
                 self._playwright = None
 
     async def get_browser(self) -> Browser:
@@ -66,14 +71,20 @@ class BrowserPool:
             try:
                 await self._playwright.stop()
             except Exception as e:
-                logger.warning(f"BrowserPool: error stopping prior playwright on relaunch: {e}")
+                logger.warning(
+                    "BrowserPool: error stopping prior playwright on relaunch: %s", type(e).__name__
+                )
             self._playwright = None
 
         self._playwright = await async_playwright().start()
-        self._browser = await self._playwright.chromium.launch(
-            headless=settings.PLAYWRIGHT_HEADLESS,
-            args=["--no-sandbox"],
-        )
+        with naming_the_sandbox_setting():
+            self._browser = await self._playwright.chromium.launch(
+                headless=settings.PLAYWRIGHT_HEADLESS,
+                chromium_sandbox=settings.BROWSER_SANDBOX_ENABLED,
+                args=list(chromium_guard_args()),
+                env=browser_environment(os.environ),
+                downloads_path=browser_downloads_folder() if settings.downloads_enabled else None,
+            )
         logger.info(
             f"BrowserPool: launched Chromium (headless={settings.PLAYWRIGHT_HEADLESS}, "
             f"connected={self._browser.is_connected()})"

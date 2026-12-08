@@ -99,17 +99,17 @@ The requirement is object-store-neutral. It SHALL hold against any S3-compatible
 
 #### Scenario: URL fetchable from caller's network
 
-- **GIVEN** the agent runs in docker-compose with `app.s3.endpoint=http://host.docker.internal:9070` and `app.s3.public-endpoint=http://localhost:9070`, both reaching the same external Floci instance
+- **GIVEN** the agent runs in docker-compose with `app.s3.endpoint=http://host.docker.internal:4566` and `app.s3.public-endpoint=http://localhost:4566`, both reaching the same external Floci instance
 - **WHEN** a caller on the host receives a `downloadUrl` and issues a GET against it
 - **THEN** the GET returns 200 with the file bytes
-- **AND** the URL's host portion is `localhost:9070`, NOT `host.docker.internal:9070`
+- **AND** the URL's host portion is `localhost:4566`, NOT `host.docker.internal:4566`
 
 #### Scenario: URL resolves against an endpoint that does not validate credentials
 
 - **GIVEN** the object store is Floci, which accepts any credential value
 - **WHEN** a caller issues a GET against a `downloadUrl` returned by the agent
 - **THEN** the GET returns 200 with the file bytes
-- **AND** the response is byte-identical to a direct unauthenticated `GET http://localhost:9070/{bucket}/{key}`
+- **AND** the response is byte-identical to a direct unauthenticated `GET http://localhost:4566/{bucket}/{key}`
 
 ### Requirement: Size cap for attached sources
 

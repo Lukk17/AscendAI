@@ -86,8 +86,55 @@ transcription).
 - The readiness banner changes from a single `MCP tools:` line to a multi-line `MCP servers:` section. Log-parsing
   tooling that expected the old format needs updating.
 - An MCP server that is unreachable at startup requires an agent restart to become available; there is no automatic
-  retry (deferred to a future change).
+  retry (deferred to a future change). Superseded by the 2026-12-07 amendment below.
 - Operators can raise `app.mcp.startup.init-timeout` if a healthy server triggers a false-negative due to cold-start
   latency.
 - `McpClientStatus` carries `CONNECTED` and `FAILED` only. A `DISABLED` state was considered and dropped: when
   `spring.ai.mcp.client.enabled=false` no client bean and no initialiser exist, so nothing could ever record it.
+
+## Amendment (2026-12-07): a failed server is retried in the background
+
+The live run of 2026-12-03 started ascend-agent before ascend-web-hunter. The agent connected two of its three MCP
+servers and had no web search until it was restarted, because a client recorded `FAILED` was never tried again.
+
+### Decision
+
+`McpReconnectScheduler` retries every client the registry holds as `FAILED`, once every `app.mcp.reconnect.interval`
+(default `60s`, environment variable `APP_MCP_RECONNECT_INTERVAL`, bound by the record `McpReconnectProperties`). This
+follows design D19 of the open change `add-deployment-modules`, decided by the owner on 2026-10-08.
+
+- The retry runs on Spring Boot's auto-configured `TaskScheduler`. `SchedulingConfig` switches on `@EnableScheduling`
+  once, and the agent creates no scheduler of its own. D19 describes the retry as a `@Scheduled` method. It is
+  registered through `SchedulingConfigurer` instead, as a fixed-delay task on that same scheduler, so the interval is
+  read from the `McpReconnectProperties` record and not from a second placeholder in an annotation. A fixed delay means
+  a run never starts while the previous one still runs. The first run starts one interval after the context starts.
+- `spring.task.scheduling.pool.size` is `2`. Spring Integration's S3 inbound poller runs on the same scheduler every
+  second, and a retry against a stalled server holds its thread for up to the init timeout per client. With one thread
+  the poller would wait behind the retry.
+- A client is contacted only while its registry entry is `FAILED`. A client with no entry and a `CONNECTED` client are
+  never contacted.
+- Each attempt is the same `initialize()` handshake, bounded by `app.mcp.startup.init-timeout`, behind the same
+  per-client gate the stale-session reconnect uses. `McpClientHandshake` owns that gate and the timed handshake, and
+  `McpClientStartupInitializer`, `FilteredToolCallbackProvider` and `McpReconnectScheduler` all call it, so a retry and
+  a stale-session reconnect of one client never run at the same time.
+- Success records the client `CONNECTED` and writes one INFO line that names it. The connected set changes, so the
+  tool listing cache of ADR-010 lists again on the next prompt and the server's tools are offered. Failure leaves the
+  client `FAILED` and writes one DEBUG line, so a server that stays down adds no WARN line per retry. Every attempt sits
+  in its own try and catch, and no chat request waits for a retry.
+- The same retry brings back a client that `FilteredToolCallbackProvider` demoted to `FAILED` after a stale session.
+
+Spring AI 1.1.5 has no option for this. `McpClientCommonProperties` holds only the `initialized` flag, and
+`McpClientAutoConfiguration` initialises a client once, so the retry stays in the agent. The MCP Java SDK 0.17.0 that
+Spring AI 1.1.5 uses clears a failed initialisation, so a later `initialize()` on the same client object starts a new
+handshake.
+
+### Alternative considered
+
+Connecting a failed client on the first chat request that lists tools. Rejected, because that request would wait up to
+the init timeout for a server that is still down.
+
+### Consequences
+
+- A server that comes up after the agent is connected within one interval, with no agent restart.
+- A server that comes up is unused for up to one interval. Lower `app.mcp.reconnect.interval` to shorten that.
+- While a server is down the agent makes one handshake attempt to it per interval.

@@ -16,12 +16,11 @@ graph TB
         Postgres["PostgreSQL<br/>:5432"]
         Redis["Redis<br/>:6379"]
         Qdrant["Qdrant<br/>:6333"]
-        S3["S3-compatible storage<br/>:9070"]
+        S3["S3-compatible storage<br/>:4566"]
     end
 
     subgraph "Search Infrastructure"
         SearXNG["SearXNG<br/>:9020"]
-        FlareSolverr["FlareSolverr<br/>:8191"]
     end
 
     subgraph "LLM Providers"
@@ -41,7 +40,6 @@ graph TB
     AscendAiAgent --> LMStudio
     AscendAiAgent --> CloudAPIs
     WebHunter --> SearXNG
-    WebHunter --> FlareSolverr
     Memory --> Qdrant
 ```
 

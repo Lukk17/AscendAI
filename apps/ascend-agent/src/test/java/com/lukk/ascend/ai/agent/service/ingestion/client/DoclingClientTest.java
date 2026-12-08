@@ -3,9 +3,11 @@ package com.lukk.ascend.ai.agent.service.ingestion.client;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lukk.ascend.ai.agent.config.properties.DoclingProperties;
 import com.lukk.ascend.ai.agent.exception.IngestionException;
+import com.lukk.ascend.ai.agent.util.NamedByteArrayResource;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -14,6 +16,7 @@ import org.springframework.ai.document.Document;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -51,10 +54,10 @@ class DoclingClientTest {
     private DoclingClient doclingClient;
 
     @Test
-    @DisplayName("process extracts text from a valid Docling JSON response")
+    @DisplayName("process extracts the Markdown of a valid Docling JSON response")
     void process_WhenValidResponse_ThenExtractsTextSuccessfully() {
         // given
-        String jsonResponse = "{ \"text\": \"Extracted text\", \"pages\": [ { \"text\": \"Nested page text\" } ] }";
+        String jsonResponse = "{ \"document\": { \"md_content\": \"Extracted text\\n\\nNested page text\" } }";
 
         RestClient.RequestBodyUriSpec postMock = mock(RestClient.RequestBodyUriSpec.class);
         RestClient.RequestBodySpec bodySpecMock = mock(RestClient.RequestBodySpec.class);
@@ -78,6 +81,58 @@ class DoclingClientTest {
         assertThat(result.getFirst().getMetadata())
                 .containsEntry("source", FILENAME)
                 .containsEntry("type", "docling");
+    }
+
+    @Test
+    @DisplayName("process asks Docling for Markdown with image placeholders through form fields, not the query string")
+    void process_WhenConverting_ThenSendsMarkdownAndPlaceholderImagesAsFormFields() {
+        // given
+        RestClient.RequestBodyUriSpec postMock = mock(RestClient.RequestBodyUriSpec.class);
+        RestClient.RequestBodySpec bodySpecMock = mock(RestClient.RequestBodySpec.class);
+        RestClient.ResponseSpec responseSpecMock = mock(RestClient.ResponseSpec.class);
+        ArgumentCaptor<String> uriCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object> bodyCaptor = ArgumentCaptor.forClass(Object.class);
+
+        when(restClient.post()).thenReturn(postMock);
+        when(postMock.uri(uriCaptor.capture())).thenReturn(bodySpecMock);
+        when(bodySpecMock.contentType(MediaType.MULTIPART_FORM_DATA)).thenReturn(bodySpecMock);
+        when(bodySpecMock.body(bodyCaptor.capture())).thenReturn(bodySpecMock);
+        when(bodySpecMock.retrieve()).thenReturn(responseSpecMock);
+        when(responseSpecMock.body(String.class)).thenReturn("{ \"document\": { \"md_content\": \"# Title\" } }");
+
+        // when
+        doclingClient.process(BYTES, FILENAME);
+
+        // then
+        assertThat(uriCaptor.getValue()).endsWith("/v1/convert/file");
+        MultiValueMap<String, Object> body = formBody(bodyCaptor.getValue());
+        assertThat(body.get("to_formats")).containsExactly("md");
+        assertThat(body.get("image_export_mode")).containsExactly("placeholder");
+        assertThat(body.getFirst("files")).isInstanceOf(NamedByteArrayResource.class);
+    }
+
+    @Test
+    @DisplayName("process ingests nothing when Docling answers without Markdown content")
+    void process_WhenResponseCarriesNoMarkdown_ThenReturnsNoDocument() {
+        // given
+        String jsonResponse = "{ \"document\": { \"text_content\": \"plain\", \"json_content\": { \"text\": \"tree\" } } }";
+
+        RestClient.RequestBodyUriSpec postMock = mock(RestClient.RequestBodyUriSpec.class);
+        RestClient.RequestBodySpec bodySpecMock = mock(RestClient.RequestBodySpec.class);
+        RestClient.ResponseSpec responseSpecMock = mock(RestClient.ResponseSpec.class);
+
+        when(restClient.post()).thenReturn(postMock);
+        when(postMock.uri(anyString())).thenReturn(bodySpecMock);
+        when(bodySpecMock.contentType(MediaType.MULTIPART_FORM_DATA)).thenReturn(bodySpecMock);
+        when(bodySpecMock.body(any(Object.class))).thenReturn(bodySpecMock);
+        when(bodySpecMock.retrieve()).thenReturn(responseSpecMock);
+        when(responseSpecMock.body(String.class)).thenReturn(jsonResponse);
+
+        // when
+        List<Document> result = doclingClient.process(BYTES, FILENAME);
+
+        // then
+        assertThat(result).isEmpty();
     }
 
     @Test
@@ -203,5 +258,12 @@ class DoclingClientTest {
                 .hasMessageContaining("Failed to process document with Docling")
                 .hasCauseInstanceOf(HttpClientErrorException.class);
         verify(restClient, times(1)).post();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static MultiValueMap<String, Object> formBody(Object body) {
+        assertThat(body).isInstanceOf(MultiValueMap.class);
+
+        return (MultiValueMap<String, Object>) body;
     }
 }

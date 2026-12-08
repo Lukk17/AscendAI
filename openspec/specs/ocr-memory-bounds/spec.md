@@ -8,12 +8,9 @@ configuration rather than a property of whatever the caller happened to upload.
 
 ### Requirement: The input to one inference is bounded by configuration, not by the caller
 
-The service SHALL bound the input given to text detection to a longest-side limit set by the operator, independently
-of the size of the page or image submitted. A caller MAY choose among operator-configured quality modes, each of
-which names its own bound, and SHALL NOT supply the bound as a number. The bound SHALL NOT be unset. Lowering a bound
-reduces memory and reduces the smallest text that can be detected, so the deployed values SHALL be chosen by
-measuring both against real documents rather than taken as unexamined defaults. The modes, the bound each ships with
-and the largest downscale a bound may impose are owned by the `ocr-page-resolution` capability.
+The service SHALL bound the input given to text detection to a longest-side limit set by the operator, independently of
+the size of the page or image submitted. A caller MAY choose among operator-configured quality modes, each of which
+names its own bound, and SHALL NOT supply the bound as a number. The bound SHALL NOT be unset.
 
 #### Scenario: Input larger than the bound
 
@@ -25,6 +22,12 @@ and the largest downscale a bound may impose are owned by the `ocr-page-resoluti
 
 - **WHEN** a page whose longest side is below its mode's bound is submitted
 - **THEN** the page is not scaled up to reach the bound
+
+### Requirement: The deployed bounds are chosen by measuring them against real documents
+
+Lowering a bound reduces memory and reduces the smallest text that can be detected, so the deployed values SHALL be
+chosen by measuring both against real documents rather than taken as unexamined defaults. The modes, the bound each
+ships with and the largest downscale a bound may impose are owned by the `ocr-page-resolution` capability.
 
 #### Scenario: Recognition reads the rendered page, within a measured ratio
 

@@ -19,12 +19,11 @@ graph TB
         Postgres["PostgreSQL :5432"]
         Redis["Redis :6379"]
         Qdrant["Qdrant :6333"]
-        S3["S3-compatible storage :9070"]
+        S3["S3-compatible storage :4566"]
     end
 
     subgraph "Support Services"
         SearXNG["SearXNG :9020"]
-        Flare["FlareSolverr :8191"]
         Docling["Docling :5001"]
         Unstructured["Unstructured :9080"]
     end
@@ -41,7 +40,6 @@ graph TB
     Agent --> Docling
     Agent --> Unstructured
     WebHunter --> SearXNG
-    WebHunter --> Flare
     Memory --> Qdrant
 ```
 

@@ -119,7 +119,7 @@ final class AscendOcrJobFixtures {
                   "result": {
                     "bucket": "%s",
                     "key": "%s",
-                    "url": "http://localhost:9070/%s/%s?X-Amz-Signature=stub",
+                    "url": "http://localhost:4566/%s/%s?X-Amz-Signature=stub",
                     "schema_version": "1",
                     "filename": "%s",
                     "language": "en",
@@ -176,7 +176,10 @@ final class AscendOcrJobFixtures {
 
     static String queueFullBody() {
         return """
-                {"code": "QUEUE_FULL", "detail": "Queue is full, retry later"}
+                {"type": "https://ascend.ai/errors/queue-full", "title": "Service Unavailable",
+                 "status": 503, "detail": "Queue is full, retry later",
+                 "instance": "/v1/ocr/jobs", "code": "QUEUE_FULL",
+                 "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"}
                 """;
     }
 

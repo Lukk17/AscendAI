@@ -23,11 +23,11 @@ Drop the two dedup fixtures from the object store. Each command names the `knowl
 If one of these deletes returns HTTP 404 with `<Code>NoSuchBucket</Code>` rather than 204, `knowledge-base` does not exist, which means the agent never completed startup. That is a broken prerequisite, not a clean slate.
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/markdown/dedup-pierogi-helena.md"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/markdown/dedup-pierogi-helena.md"
 ```
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/markdown/dedup-pierogi-grandma.md"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/markdown/dedup-pierogi-grandma.md"
 ```
 
 Truncate the metadata store for the two fixtures so re-ingest is clean.
@@ -99,11 +99,11 @@ Every Group A spec self-cleans so the next sweep sees a hermetic RAG state witho
 Drop the two dedup fixtures from the object store.
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/markdown/dedup-pierogi-helena.md"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/markdown/dedup-pierogi-helena.md"
 ```
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/markdown/dedup-pierogi-grandma.md"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/markdown/dedup-pierogi-grandma.md"
 ```
 
 Drop their `int_metadata_store` rows.

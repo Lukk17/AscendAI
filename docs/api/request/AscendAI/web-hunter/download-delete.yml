@@ -1,0 +1,26 @@
+info:
+  name: download-delete
+  type: http
+  seq: 18
+
+http:
+  method: DELETE
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads/{{downloadId}}"
+  headers:
+    - name: X-Ascend-Tenant
+      value: default
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 204 with no body", function () {
+            expect(res.getStatus()).to.equal(204);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

@@ -64,7 +64,7 @@ public abstract class TestcontainersBase {
             DockerImageName.parse("qdrant/qdrant:v1.13.0"));
 
     protected static final GenericContainer<?> FLOCI = new GenericContainer<>(
-            DockerImageName.parse("floci/floci:2.0.1"))
+            DockerImageName.parse("floci/floci:2.4.0@sha256:5ee85db604c4aa74ac76e07ea5cc83086f37bb472bf3dbb97e34019e48efae9c"))
             .withExposedPorts(FLOCI_EDGE_PORT)
             .waitingFor(Wait.forHttp("/_floci/health").forStatusCode(200));
 

@@ -1,0 +1,63 @@
+info:
+  name: fake-area-solved
+  type: http
+  seq: 119
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/read"
+  body:
+    type: json
+    # Spec 24 and spec 11 area read after the window, the area travels in --env-var fake_area, the profile in --env-var profile.
+    data: |-
+      {}
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        const site = "http://" + bru.getEnvVar("fake_site_allowed_url") + ":7031";
+        const areas = {
+            "js-cookie": site + "/app-js/feed",
+            "local-storage": site + "/app-ls/feed",
+            "indexeddb": site + "/app-idb/feed",
+            "sub-domain": "http://www.e2e-fake-site.home.arpa:7031/sso/feed",
+            "short-login": site + "/short/feed",
+            "ua-pass": site + "/ua-pass/",
+            "short-pass": site + "/short-pass/"
+        };
+        req.setBody({
+            url: areas[bru.getEnvVar("fake_area")] || "",
+            include_links: false,
+            heavy_mode: false,
+            profile: bru.getEnvVar("profile")
+        });
+    - type: tests
+      code: |-
+        const canaries = {
+            "js-cookie": "CORMORANT-LEDGE",
+            "local-storage": "PUFFIN-CAPSTAN",
+            "indexeddb": "SKUA-BEACON",
+            "sub-domain": "SANDPIPER-WINCH",
+            "short-login": "DUNLIN-HAWSER",
+            "ua-pass": "GUILLEMOT-RUDDER",
+            "short-pass": "FULMAR-TILLER"
+        };
+        test("fake_area was passed with --env-var as a fake site area", function () {
+            expect(canaries).to.have.property(bru.getEnvVar("fake_area"));
+        });
+        test("Status code is 200", function () {
+            expect(res.getStatus()).to.equal(200);
+        });
+        test("the protected page of the area is read with its canary word", function () {
+            const b = res.getBody();
+            expect(b.status).to.equal("success");
+            expect(b.content).to.include(canaries[bru.getEnvVar("fake_area")]);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

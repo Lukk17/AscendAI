@@ -47,8 +47,6 @@ public class PromptCacheStrategyResolver {
 
     private PromptCacheStrategy noop(String providerName) {
         String key = providerName == null ? "unknown" : providerName;
-        return noopByProvider.computeIfAbsent(
-                key,
-                name -> new NoopPromptCacheStrategy(name, meterRegistry));
+        return noopByProvider.computeIfAbsent(key, NoopPromptCacheStrategy::new);
     }
 }

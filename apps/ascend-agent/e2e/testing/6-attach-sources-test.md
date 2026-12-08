@@ -2,7 +2,7 @@
 
 ## What this verifies
 
-When `attachSources=true` is sent on a prompt request, the response carries a `sources[]` array whose `downloadUrl` (a) returns HTTP 200 from the object store when followed from the host network, and (b) uses the host-reachable hostname `localhost:9070`, NOT the docker-internal `host.docker.internal:9070`. This proves end-to-end that the presigning service works AND that the `app.s3.public-endpoint` override is in effect under the docker profile.
+When `attachSources=true` is sent on a prompt request, the response carries a `sources[]` array whose `downloadUrl` (a) returns HTTP 200 from the object store when followed from the host network, and (b) uses the host-reachable hostname `localhost:4566`, NOT the docker-internal `host.docker.internal:4566`. This proves end-to-end that the presigning service works AND that the `app.s3.public-endpoint` override is in effect under the docker profile.
 
 The spec is hermetic: it owns its own object-store key + Qdrant points + chat-history rows for the user-id `frostyAttachSourcesTest`. It re-uses the existing `pierogi-recipe.docx` fixture from the rag suite.
 
@@ -26,10 +26,10 @@ Check Qdrant is reachable.
 curl -fsS http://localhost:6333/healthz
 ```
 
-Check the object store is reachable. It serves the S3 API on port 9070 without authentication, so the runbook needs no client and no credentials.
+Check the object store is reachable. It serves the S3 API on port 4566 without authentication, so the runbook needs no client and no credentials.
 
 ```bash
-curl -fsS http://localhost:9070/_floci/health
+curl -fsS http://localhost:4566/_floci/health
 ```
 
 Expect HTTP 200 with `"s3":"running"` in the JSON body.
@@ -53,15 +53,15 @@ Drop all three objects the Run step uploads. Step 1 re-uses `rag-ingestion-uploa
 If one of these deletes returns HTTP 404 with `<Code>NoSuchBucket</Code>` rather than 204, `knowledge-base` does not exist, which means the agent never completed startup. That is a broken prerequisite, not a clean slate.
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/pierogi-recipe.docx"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/pierogi-recipe.docx"
 ```
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/banana-price-poland.pdf"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/banana-price-poland.pdf"
 ```
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/markdown/markdown-canary.md"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/markdown/markdown-canary.md"
 ```
 
 Truncate Spring Integration metadata for the same three keys so the run step does not classify any of them as already-ingested.
@@ -149,15 +149,15 @@ Step 1 re-uses `rag-ingestion-upload.yml`, which writes three objects into `know
 Drop the three uploaded fixtures from the object store.
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/pierogi-recipe.docx"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/pierogi-recipe.docx"
 ```
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/banana-price-poland.pdf"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/banana-price-poland.pdf"
 ```
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/markdown/markdown-canary.md"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/markdown/markdown-canary.md"
 ```
 
 Drop their `int_metadata_store` rows so the next ingestion run does not skip a re-upload.
@@ -201,7 +201,7 @@ Expect `{"status":"success","message":"All memories wiped for user frostyAttachS
 - After step 1: HTTP 200, `uploaded` field includes `documents/pierogi-recipe.docx`.
 - After step 2: HTTP 200, `indexed >= 1`.
 - After step 3: HTTP 200, response body is JSON containing a `sources` field of type array with at least 1 entry. The first entry has non-empty `name`, `mimeType`, `downloadUrl`, and `expiresAt`.
-- After step 3, **the `downloadUrl` host portion equals `localhost:9070`** (NOT `host.docker.internal:9070`). Verify with: `echo "<downloadUrl>" | grep -oE 'https?://[^/]+'` should print `http://localhost:9070`.
+- After step 3, **the `downloadUrl` host portion equals `localhost:4566`** (NOT `host.docker.internal:4566`). Verify with: `echo "<downloadUrl>" | grep -oE 'https?://[^/]+'` should print `http://localhost:4566`.
 - After step 4: HTTP 200, the file at `/tmp/attach-sources-payload` is non-empty (a valid `.docx` blob).
 
 ## Fixtures

@@ -8,26 +8,26 @@ time is never handed more work than it can finish or more waiting work than it c
 
 ### Requirement: A document has a page ceiling, and it bounds what one document may do to the queue
 
-The service SHALL refuse a document whose page count exceeds a configured ceiling. That ceiling SHALL be
-configurable, and its default SHALL be derived from how long one document may occupy the single worker and hold up
-everything queued behind it, stated as a measured per-page cost multiplied by the ceiling. It SHALL NOT be derived
-from a time limit on a request, because no caller is holding a connection against the work. The documentation SHALL
-also record the memory the ceiling implies, as a cross-check rather than as the derivation, together with the
-per-page memory term it uses and whether that term is measured or carried forward. The refusal SHALL use the
-service's existing oversized-input error code, SHALL name the document's page count and the ceiling, and SHALL
-happen before any page is read.
-
-#### Scenario: Document above the page ceiling
-
-- **WHEN** a document with more pages than the ceiling is submitted
-- **THEN** the service refuses it with the existing oversized-input code
-- **AND** the refusal names the document's page count and the ceiling
-- **AND** no page of it is read and no worker is occupied
+The service SHALL refuse a document whose page count exceeds a configured ceiling. That ceiling SHALL be configurable,
+and its default SHALL be derived from how long one document may occupy the single worker and hold up everything queued
+behind it, stated as a measured per-page cost multiplied by the ceiling. It SHALL NOT be derived from a time limit on a
+request, because no caller is holding a connection against the work.
 
 #### Scenario: Document at the page ceiling
 
 - **WHEN** a document with exactly the ceiling's page count is submitted
 - **THEN** it is accepted
+
+#### Scenario: No page ceiling is derived from a deadline
+
+- **WHEN** the service's settings are read
+- **THEN** the page ceiling is the configured one
+- **AND** no setting bounds a request's total duration, because no request holds a connection
+
+### Requirement: The documentation records the memory the page ceiling implies
+
+The documentation SHALL also record the memory the ceiling implies, as a cross-check rather than as the derivation,
+together with the per-page memory term it uses and whether that term is measured or carried forward.
 
 #### Scenario: The basis of the ceiling is documented
 
@@ -38,11 +38,17 @@ happen before any page is read.
   measured against the models the service runs today or carried forward from an earlier fit
 - **AND** raising the ceiling is described as a decision about the queue rather than as a throughput setting
 
-#### Scenario: No page ceiling is derived from a deadline
+### Requirement: A page-ceiling refusal names the page count and comes before any page is read
 
-- **WHEN** the service's settings are read
-- **THEN** the page ceiling is the configured one
-- **AND** no setting bounds a request's total duration, because no request holds a connection
+The refusal SHALL use the service's existing oversized-input error code, SHALL name the document's page count and the
+ceiling, and SHALL happen before any page is read.
+
+#### Scenario: Document above the page ceiling
+
+- **WHEN** a document with more pages than the ceiling is submitted
+- **THEN** the service refuses it with the existing oversized-input code
+- **AND** the refusal names the document's page count and the ceiling
+- **AND** no page of it is read and no worker is occupied
 
 ### Requirement: Work that provably cannot finish is still refused up front
 
@@ -65,17 +71,8 @@ finish occupies the only worker for the whole ceiling and tells the caller nothi
 ### Requirement: The per-page allowance is a deadline sized above the measured cost
 
 Each page's allowance SHALL be set above the measured cost of reading a page on the engine that reads it, by a stated
-margin, and every other duration the service derives SHALL be derived from those allowances. How an engine's
-allowance is computed, and the one configured time input it follows, are owned by the `ocr-page-resolution`
-capability. The documentation SHALL record the measurements, the margin, and whether those measurements came from
-real documents or from synthetic ones. An allowance sized at the measured cost would fail legitimate pages, and an
-allowance stated without its evidence cannot be revised when the evidence changes.
-
-#### Scenario: The allowance is documented against its evidence
-
-- **WHEN** an engine's per-page allowance is read together with its documentation
-- **THEN** the documentation gives the measurements it was derived from and the margin above them
-- **AND** it states plainly whether those measurements were taken on real scanned documents or on synthetic pages
+margin, and every other duration the service derives SHALL be derived from those allowances. How an engine's allowance
+is computed, and the one configured time input it follows, are owned by the `ocr-page-resolution` capability.
 
 #### Scenario: Every derived duration follows the allowance
 
@@ -83,6 +80,18 @@ allowance stated without its evidence cannot be revised when the evidence change
 - **THEN** the reading ceiling, the reclamation grace, the maximum lifetime, the queue's promised wait and the poll
   hint all change with it wherever that engine's allowance enters them
 - **AND** none of them has to be edited separately for them to agree
+
+### Requirement: The documentation records the evidence behind each allowance
+
+The documentation SHALL record the measurements, the margin, and whether those measurements came from real documents or
+from synthetic ones. An allowance sized at the measured cost would fail legitimate pages, and an allowance stated
+without its evidence cannot be revised when the evidence changes.
+
+#### Scenario: The allowance is documented against its evidence
+
+- **WHEN** an engine's per-page allowance is read together with its documentation
+- **THEN** the documentation gives the measurements it was derived from and the margin above them
+- **AND** it states plainly whether those measurements were taken on real scanned documents or on synthetic pages
 
 ### Requirement: Every existing input guard applies at submission
 

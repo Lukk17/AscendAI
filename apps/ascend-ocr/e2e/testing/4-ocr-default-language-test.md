@@ -44,7 +44,7 @@ Expect the file path printed. If missing, generate it per
 Check the object store is reachable on the host, because every successful reading writes its result there.
 
 ```bash
-curl -fsS http://localhost:9070/_floci/health
+curl -fsS http://localhost:4566/_floci/health
 ```
 
 Expect HTTP 200 with `"s3":"running"` in the JSON body.
@@ -85,7 +85,7 @@ Never issue a command that sweeps buckets instead of naming one, because the sam
 projects on this machine.
 
 ```bash
-curl -fsS "http://localhost:9070/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:9070/ocr-results/{}"
+curl -fsS "http://localhost:4566/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:4566/ocr-results/{}"
 ```
 
 Expect no output. Re-running it against an empty bucket is also silent.
@@ -93,7 +93,7 @@ Expect no output. Re-running it against an empty bucket is also silent.
 Confirm the bucket is empty.
 
 ```bash
-curl -fsS "http://localhost:9070/ocr-results?list-type=2"
+curl -fsS "http://localhost:4566/ocr-results?list-type=2"
 ```
 
 Expect a `ListBucketResult` with no `<Key>` elements.

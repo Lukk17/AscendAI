@@ -14,8 +14,8 @@ deployed them (native, `docker run`, managed cloud).
 
 ### 1. Object store: resetting the `knowledge-base` bucket
 
-The local object store runs on `http://localhost:9070`, an S3-compatible emulator with a web UI
-on `http://localhost:9071`. It answers the S3 REST API without authentication, so every recipe below is a plain `curl`.
+The local object store runs on `http://localhost:4566`, an S3-compatible emulator with a web UI
+in the separate `floci-ui` container of the local development stack on `http://localhost:4500`. It answers the S3 REST API without authentication, so every recipe below is a plain `curl`.
 There is no client to install and no container to shell into.
 
 One rule applies to everything in this section. Always name the bucket literally, and only ever name a bucket this
@@ -27,13 +27,13 @@ Check the object store is up.
 Bash:
 
 ```bash
-curl -fsS http://localhost:9070/_floci/health
+curl -fsS http://localhost:4566/_floci/health
 ```
 
 PowerShell:
 
 ```powershell
-curl.exe -fsS http://localhost:9070/_floci/health
+curl.exe -fsS http://localhost:4566/_floci/health
 ```
 
 Expect HTTP 200 and a JSON body carrying `"s3":"running"`. This is the only liveness path the object store
@@ -45,13 +45,13 @@ remove before the bucket itself will go.
 Bash:
 
 ```bash
-curl -fsS "http://localhost:9070/knowledge-base?list-type=2"
+curl -fsS "http://localhost:4566/knowledge-base?list-type=2"
 ```
 
 PowerShell:
 
 ```powershell
-curl.exe -fsS "http://localhost:9070/knowledge-base?list-type=2"
+curl.exe -fsS "http://localhost:4566/knowledge-base?list-type=2"
 ```
 
 Narrow the listing to one folder prefix when the bucket is large. The response echoes the filter back in a `<Prefix>`
@@ -60,13 +60,13 @@ element, so you can see the filter that produced the keys.
 Bash:
 
 ```bash
-curl -fsS "http://localhost:9070/knowledge-base?list-type=2&prefix=documents/"
+curl -fsS "http://localhost:4566/knowledge-base?list-type=2&prefix=documents/"
 ```
 
 PowerShell:
 
 ```powershell
-curl.exe -fsS "http://localhost:9070/knowledge-base?list-type=2&prefix=documents/"
+curl.exe -fsS "http://localhost:4566/knowledge-base?list-type=2&prefix=documents/"
 ```
 
 Delete one object, using the key exactly as the listing printed it. Repeat once per key. A key that is already gone
@@ -75,13 +75,13 @@ also returns HTTP 204, so re-running the step is safe.
 Bash:
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/pierogi-recipe.docx"
+curl -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/pierogi-recipe.docx"
 ```
 
 PowerShell:
 
 ```powershell
-curl.exe -fsS -X DELETE "http://localhost:9070/knowledge-base/documents/pierogi-recipe.docx"
+curl.exe -fsS -X DELETE "http://localhost:4566/knowledge-base/documents/pierogi-recipe.docx"
 ```
 
 Delete the emptied bucket. S3 refuses to drop a bucket that still holds objects, so HTTP 409 with
@@ -90,13 +90,13 @@ Delete the emptied bucket. S3 refuses to drop a bucket that still holds objects,
 Bash:
 
 ```bash
-curl -sS -X DELETE "http://localhost:9070/knowledge-base"
+curl -sS -X DELETE "http://localhost:4566/knowledge-base"
 ```
 
 PowerShell:
 
 ```powershell
-curl.exe -sS -X DELETE "http://localhost:9070/knowledge-base"
+curl.exe -sS -X DELETE "http://localhost:4566/knowledge-base"
 ```
 
 Expect HTTP 204. Then restart ascend-ai-agent: `BucketInitConfig` recreates `knowledge-base` empty during startup, so you
@@ -107,13 +107,13 @@ Confirm the bucket came back after the restart.
 Bash:
 
 ```bash
-curl -fsS "http://localhost:9070/knowledge-base?list-type=2"
+curl -fsS "http://localhost:4566/knowledge-base?list-type=2"
 ```
 
 PowerShell:
 
 ```powershell
-curl.exe -fsS "http://localhost:9070/knowledge-base?list-type=2"
+curl.exe -fsS "http://localhost:4566/knowledge-base?list-type=2"
 ```
 
 Expect a `ListBucketResult` with `<KeyCount>0</KeyCount>`. HTTP 404 with `<Code>NoSuchBucket</Code>` means the agent has

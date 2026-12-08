@@ -11,14 +11,14 @@ Copy this file to `../runs/<UTC-timestamp>_17-ocr-rotated-photo-tasks.md` before
 - [ ] Bruno CLI present (`bru --version` returns a version)
 - [ ] ascend-ocr `/health` returns HTTP 200 with `"status":"ok"`
 - [ ] `straightening-photo-rotated-90.jpg` and `straightening-test-page.txt` exist
-- [ ] The object store answers on `http://localhost:9070/_floci/health`
+- [ ] The object store answers on `http://localhost:4566/_floci/health`
 - [ ] The startup banner reports the result store as `[answered]`
 
 ### Reset state
 
 - [ ] Job records dropped from the container's jobs directory
 - [ ] `ocr-results` bucket emptied
-- [ ] `/ready` reports `jobs_queued=0` and `jobs_running=0`, and the bucket is confirmed empty
+- [ ] `/ready` reports `checks.jobs.queued=0` and `checks.jobs.running=0`, and the bucket is confirmed empty
 
 ### Run
 

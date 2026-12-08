@@ -5,16 +5,15 @@ from unittest.mock import MagicMock
 
 import mem0
 import pytest
+from pydantic import SecretStr
 
 import src.service.memory_client as client_module
-from src.config.config import PROVIDER_CONFIGS
 from src.service.memory_client import (
     AscendMemoryClient,
     _hash_user_id,
     get_default_memory_client,
     get_memory_client,
     resolve_provider,
-    wipe_user_all_collections,
 )
 
 
@@ -105,7 +104,7 @@ def test_get_memory_client_returns_different_instances_per_provider(
     del mock_memory_service
     from src.config import config as cfg
 
-    monkeypatch.setattr(cfg.settings, "OPENAI_API_KEY", "sk-test-openai", raising=False)
+    monkeypatch.setattr(cfg.settings, "OPENAI_API_KEY", SecretStr("sk-test-openai"), raising=False)
 
     # when
     a = get_memory_client("lmstudio")
@@ -133,7 +132,7 @@ def test_init_raises_when_api_key_missing(monkeypatch: pytest.MonkeyPatch) -> No
     # given
     from src.config import config as cfg
 
-    monkeypatch.setattr(cfg.settings, "LMSTUDIO_API_KEY", "", raising=False)
+    monkeypatch.setattr(cfg.settings, "LMSTUDIO_API_KEY", SecretStr(""), raising=False)
 
     # when / then
     with pytest.raises(ValueError, match="LMSTUDIO_API_KEY"):
@@ -173,7 +172,7 @@ def test_init_routes_openai_through_openai_llm_backend(
     monkeypatch.setattr(mem0.Memory, "from_config", fake_from_config)
     from src.config import config as cfg
 
-    monkeypatch.setattr(cfg.settings, "OPENAI_API_KEY", "sk-test", raising=False)
+    monkeypatch.setattr(cfg.settings, "OPENAI_API_KEY", SecretStr("sk-test"), raising=False)
 
     # when
     AscendMemoryClient("openai")
@@ -181,6 +180,8 @@ def test_init_routes_openai_through_openai_llm_backend(
     # then
     assert captured["config"]["llm"]["provider"] == "openai"
     assert "openai_base_url" in captured["config"]["llm"]["config"]
+    assert captured["config"]["llm"]["config"]["api_key"] == "sk-test"
+    assert captured["config"]["embedder"]["config"]["api_key"] == "sk-test"
 
 
 def test_add_with_text_wraps_into_user_message(mock_memory_service: Any) -> None:
@@ -308,38 +309,6 @@ def test_wipe_user_re_raises_on_upstream_failure(mock_memory_service: Any) -> No
     # when / then
     with pytest.raises(RuntimeError):
         client.wipe_user(user_id="u1")
-
-
-def test_wipe_user_all_collections_wipes_each_distinct_collection_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # given
-    fake_client = MagicMock()
-    monkeypatch.setattr(client_module, "get_memory_client", lambda provider: fake_client)
-
-    # when
-    wipe_user_all_collections(user_id="u1")
-
-    # then
-    distinct_collections = {cfg["collection_name"] for cfg in PROVIDER_CONFIGS.values()}
-    assert fake_client.wipe_user.call_count == len(distinct_collections)
-    for call in fake_client.wipe_user.call_args_list:
-        assert call.args == ("u1",)
-
-
-def test_wipe_user_all_collections_continues_when_a_collection_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # given
-    fake_client = MagicMock()
-    fake_client.wipe_user.side_effect = RuntimeError("qdrant down")
-    monkeypatch.setattr(client_module, "get_memory_client", lambda provider: fake_client)
-
-    # when
-    wipe_user_all_collections(user_id="u1")
-
-    # then
-    assert fake_client.wipe_user.called
 
 
 def test_hash_user_id_is_stable_and_short() -> None:

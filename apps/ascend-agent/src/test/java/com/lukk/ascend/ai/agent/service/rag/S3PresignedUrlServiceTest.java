@@ -52,7 +52,7 @@ class S3PresignedUrlServiceTest {
         ragProperties.getSourceAttachments().setMaxFileSize(DataSize.ofMegabytes(25));
         ragProperties.getSourceAttachments().setPresignTtl(Duration.ofMinutes(15));
         service = new S3PresignedUrlService(presigner, s3Client, ragProperties, sameThreadExecutor,
-                "http://localhost:9070");
+                "http://localhost:4566");
         service.init();
     }
 
@@ -188,7 +188,7 @@ class S3PresignedUrlServiceTest {
         // given
         ragProperties.getSourceAttachments().setPresignTtl(Duration.ofHours(2));
         S3PresignedUrlService clamped = new S3PresignedUrlService(presigner, s3Client, ragProperties,
-                sameThreadExecutor, "http://localhost:9070");
+                sameThreadExecutor, "http://localhost:4566");
         clamped.init();
         SourceRef ref = new SourceRef("b", "a.pdf", "a.pdf", "application/pdf");
         when(s3Client.headObject(any(HeadObjectRequest.class)))
@@ -217,7 +217,7 @@ class S3PresignedUrlServiceTest {
         // given
         ragProperties.getSourceAttachments().setPresignTtl(Duration.ofSeconds(10));
         S3PresignedUrlService clamped = new S3PresignedUrlService(presigner, s3Client, ragProperties,
-                sameThreadExecutor, "http://localhost:9070");
+                sameThreadExecutor, "http://localhost:4566");
         clamped.init();
         SourceRef ref = new SourceRef("b", "a.pdf", "a.pdf", "application/pdf");
         when(s3Client.headObject(any(HeadObjectRequest.class)))

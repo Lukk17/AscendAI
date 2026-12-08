@@ -8,12 +8,9 @@ request stops consuming processor time, and the requests behind it are served in
 
 ### Requirement: A document's budget is derived per page
 
-The service SHALL derive each document's time budget from the per-page allowance of the engine that reads it, as
-the document's page count multiplied by that allowance. A document SHALL NOT be failed merely for having more pages
-than a single-page budget covers. No configured ceiling SHALL cap a document's total duration, because no caller
-holds a connection against the work, and the page ceiling on what the service accepts is what keeps the product
-bounded. How each engine's allowance is derived, and the configured input it follows, are owned by the
-`ocr-page-resolution` capability.
+The service SHALL derive each document's time budget from the per-page allowance of the engine that reads it, as the
+document's page count multiplied by that allowance. A document SHALL NOT be failed merely for having more pages than a
+single-page budget covers.
 
 #### Scenario: Multi-page document within the derived budget
 
@@ -21,18 +18,24 @@ bounded. How each engine's allowance is derived, and the configured input it fol
 - **THEN** the service produces the full result
 - **AND** the document is not failed for exceeding a single-page budget
 
+#### Scenario: A single page that runs long
+
+- **WHEN** one page of a document consumes more than the per-page allowance
+- **THEN** the service stops the document once the budget for the whole document is exhausted
+- **AND** the document finishes as failed rather than running unbounded
+
+### Requirement: No configured ceiling caps a document's total duration
+
+No configured ceiling SHALL cap a document's total duration, because no caller holds a connection against the work, and
+the page ceiling on what the service accepts is what keeps the product bounded. How each engine's allowance is derived,
+and the configured input it follows, are owned by the `ocr-page-resolution` capability.
+
 #### Scenario: No overall ceiling caps the budget
 
 - **WHEN** a document within the page ceiling is submitted whose page count multiplied by the per-page allowance is
   longer than any caller could hold a connection for
 - **THEN** its budget is the full product of its page count and its engine's allowance
 - **AND** it is not failed for its total duration
-
-#### Scenario: A single page that runs long
-
-- **WHEN** one page of a document consumes more than the per-page allowance
-- **THEN** the service stops the document once the budget for the whole document is exhausted
-- **AND** the document finishes as failed rather than running unbounded
 
 ### Requirement: An expired request stops computing
 

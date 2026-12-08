@@ -1,0 +1,39 @@
+info:
+  name: download-gate-blocked
+  type: http
+  seq: 22
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Ascend-Tenant
+      value: default
+  body:
+    type: json
+    data: |-
+      {
+        "url": "http://{{fake_site_allowed_url}}:7031/gate/canary.pdf",
+        "expected_type": "pdf"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 428 with the human help problem body", function () {
+            expect(res.getStatus()).to.equal(428);
+            expect(res.getHeader("content-type")).to.include("application/problem+json");
+            const b = res.getBody();
+            expect(b.code).to.equal("human_intervention_required");
+            expect(b.vnc_url).to.be.a("string").and.not.empty;
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

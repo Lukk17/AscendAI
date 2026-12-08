@@ -1,7 +1,8 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
+from pydantic import SecretStr
 
 from src.config.config import settings
 from src.model.ocr_models import OcrJsonResponse, OcrPageResult, OcrTextLine
@@ -14,6 +15,7 @@ from src.service.result_store import (
 )
 
 JOB_ID = "abcdefghijklmnopqrstuv"
+STORE_URL = "http://store.internal:4566/ocr-results"
 
 
 def _line(text: str) -> OcrTextLine:
@@ -51,21 +53,21 @@ def fake_client(store: ResultStore) -> MagicMock:
 
 
 class TestRenderMarkdown:
-    def test_each_page_is_a_heading_followed_by_its_lines_in_order(self):
+    def test_each_page_is_a_heading_followed_by_its_lines_in_order(self) -> None:
         # When
         markdown = render_markdown(_response(["first line", "second line"], ["third line"]))
 
         # Then
         assert markdown == "## Page 1\nfirst line\nsecond line\n\n## Page 2\nthird line\n"
 
-    def test_a_page_with_no_recognised_lines_keeps_its_heading(self):
+    def test_a_page_with_no_recognised_lines_keeps_its_heading(self) -> None:
         # When
         markdown = render_markdown(_response(["only page one"], []))
 
         # Then
         assert markdown.endswith("## Page 2\n")
 
-    def test_markdown_control_characters_in_the_text_are_carried_verbatim(self):
+    def test_markdown_control_characters_in_the_text_are_carried_verbatim(self) -> None:
         # Given — the document's own text, not something to escape: the agent indexes
         # whatever this returns, so altering the characters alters the document
 
@@ -77,7 +79,7 @@ class TestRenderMarkdown:
         assert "- not a list" in markdown
         assert "**bold** | pipe" in markdown
 
-    def test_the_rendering_carries_no_front_matter(self):
+    def test_the_rendering_carries_no_front_matter(self) -> None:
         # When
         markdown = render_markdown(_response(["text"]))
 
@@ -93,9 +95,9 @@ class TestClientConstruction:
         self, store: ResultStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Given
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://store.example:9070")
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_ACCESS_KEY", "configured-key")
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_SECRET_KEY", "configured-secret")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://store.example:4566")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_ACCESS_KEY", SecretStr("configured-key"))
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_SECRET_KEY", SecretStr("configured-secret"))
         monkeypatch.setenv("AWS_ACCESS_KEY_ID", "ambient-key")
         monkeypatch.setenv("AWS_ENDPOINT_URL", "http://ambient.example")
 
@@ -106,7 +108,7 @@ class TestClientConstruction:
         # Then
         kwargs = mock_client.call_args.kwargs
         assert mock_client.call_args.args == ("s3",)
-        assert kwargs["endpoint_url"] == "http://store.example:9070"
+        assert kwargs["endpoint_url"] == "http://store.example:4566"
         assert kwargs["aws_access_key_id"] == "configured-key"
         assert kwargs["aws_secret_access_key"] == "configured-secret"
         assert kwargs["config"].s3 == {"addressing_style": "path"}
@@ -125,8 +127,8 @@ class TestClientConstruction:
         self, store: ResultStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Given
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://internal.example:9070")
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://public.example:9070")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://internal.example:4566")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://public.example:4566")
 
         # When
         with patch("src.service.result_store.boto3.client") as mock_client:
@@ -134,7 +136,7 @@ class TestClientConstruction:
             store.public_client()
 
         # Then
-        assert mock_client.call_args.kwargs["endpoint_url"] == "http://public.example:9070"
+        assert mock_client.call_args.kwargs["endpoint_url"] == "http://public.example:4566"
         assert mock_client.call_count == 1
 
 
@@ -228,10 +230,12 @@ class TestUpload:
         fake_client.put_object.side_effect = OSError("connection refused")
 
         # When / Then
-        with pytest.raises(ResultStoreUnavailableError, match="after 3 attempts"):
+        with pytest.raises(ResultStoreUnavailableError, match="after 3 attempts") as refused:
             await store.upload(JOB_ID, "text")
 
         assert fake_client.put_object.call_count == UPLOAD_MAX_ATTEMPTS
+        assert refused.value.__cause__ is None
+        assert refused.value.__context__ is None
 
 
 class TestPresignedUrl:
@@ -239,11 +243,11 @@ class TestPresignedUrl:
         self, store: ResultStore, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Given
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://internal.example:9070")
-        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://public.example:9070")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_ENDPOINT", "http://internal.example:4566")
+        monkeypatch.setattr(settings, "OCR_RESULT_S3_PUBLIC_ENDPOINT", "http://public.example:4566")
         internal = MagicMock()
         public = MagicMock()
-        public.generate_presigned_url.return_value = "http://public.example:9070/signed"
+        public.generate_presigned_url.return_value = "http://public.example:4566/signed"
         store._client = internal
         store._public_client = public
 
@@ -251,23 +255,43 @@ class TestPresignedUrl:
         url = store.presigned_url(f"{JOB_ID}.md", 600.0)
 
         # Then
-        assert url == "http://public.example:9070/signed"
+        assert url == "http://public.example:4566/signed"
         internal.generate_presigned_url.assert_not_called()
         assert public.generate_presigned_url.call_args.kwargs["ExpiresIn"] == 600
 
-    def test_the_expiry_never_exceeds_the_remaining_retention(self, store: ResultStore, fake_client: MagicMock) -> None:
+    def test_the_expiry_never_exceeds_the_remaining_retention(
+        self, store: ResultStore, fake_client: MagicMock
+    ) -> None:
         # When
         store.presigned_url(f"{JOB_ID}.md", 42.7)
 
         # Then — floored, never rounded up past what the object has left
         assert fake_client.generate_presigned_url.call_args.kwargs["ExpiresIn"] == 42
 
-    def test_a_result_a_moment_from_expiry_still_signs(self, store: ResultStore, fake_client: MagicMock) -> None:
+    def test_a_result_a_moment_from_expiry_still_signs(
+        self, store: ResultStore, fake_client: MagicMock
+    ) -> None:
         # When
         store.presigned_url(f"{JOB_ID}.md", 0.2)
 
         # Then — one second rather than an error, because zero is not a valid expiry
         assert fake_client.generate_presigned_url.call_args.kwargs["ExpiresIn"] == 1
+
+    def test_a_link_that_cannot_be_signed_raises_the_result_store_failure_alone(
+        self, store: ResultStore, fake_client: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Given
+        fake_client.generate_presigned_url.side_effect = EndpointConnectionError(endpoint_url=STORE_URL)
+
+        # When
+        with caplog.at_level("WARNING"), pytest.raises(ResultStoreUnavailableError) as refused:
+            store.presigned_url(f"{JOB_ID}.md", 600.0)
+
+        # Then
+        assert refused.value.__cause__ is None
+        assert refused.value.__context__ is None
+        assert "EndpointConnectionError" in caplog.text
+        assert STORE_URL not in caplog.text
 
 
 class TestDelete:
@@ -276,7 +300,9 @@ class TestDelete:
         store.delete_result(f"{JOB_ID}.md")
 
         # Then
-        fake_client.delete_object.assert_called_once_with(Bucket=settings.OCR_RESULT_S3_BUCKET, Key=f"{JOB_ID}.md")
+        fake_client.delete_object.assert_called_once_with(
+            Bucket=settings.OCR_RESULT_S3_BUCKET, Key=f"{JOB_ID}.md"
+        )
 
     def test_deleting_twice_is_not_an_error(self, store: ResultStore, fake_client: MagicMock) -> None:
         # When
@@ -285,3 +311,19 @@ class TestDelete:
 
         # Then
         assert fake_client.delete_object.call_count == 2
+
+    def test_a_failed_delete_raises_the_result_store_failure_alone(
+        self, store: ResultStore, fake_client: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Given
+        fake_client.delete_object.side_effect = EndpointConnectionError(endpoint_url=STORE_URL)
+
+        # When
+        with caplog.at_level("WARNING"), pytest.raises(ResultStoreUnavailableError) as refused:
+            store.delete_result(f"{JOB_ID}.md")
+
+        # Then
+        assert refused.value.__cause__ is None
+        assert refused.value.__context__ is None
+        assert "EndpointConnectionError" in caplog.text
+        assert STORE_URL not in caplog.text

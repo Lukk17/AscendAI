@@ -1,0 +1,46 @@
+info:
+  name: 1-store-canary-pdf
+  type: http
+  seq: 41
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantA}}"
+  body:
+    type: json
+    data: |-
+      {
+        "url": "http://{{fake_site_allowed_url}}:7031/files/canary.pdf",
+        "expected_type": "pdf"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 201 with a Location header", function () {
+            expect(res.getStatus()).to.equal(201);
+            expect(res.getHeader("location")).to.equal("/api/v2/web/downloads/" + res.getBody().download_id);
+        });
+        test("the record matches the canary fixture", function () {
+            const b = res.getBody();
+            expect(b.family).to.equal("pdf");
+            expect(b.sha256).to.equal("2bc862e020ebc64fff60bafefa8361b8338520452966184963061cb427851241");
+            expect(b.download_id).to.equal(b.sha256);
+            expect(b.download_id).to.equal(bru.getEnvVar("dlDownloadId"));
+            expect(b.fetch_path).to.equal("direct");
+            expect(b.scan.status).to.equal("skipped");
+            expect(b.deduplicated).to.equal(false);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

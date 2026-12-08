@@ -4,7 +4,9 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic import SecretStr
 
+from src.config.config import settings
 from src.transcription import local_speech_to_text as mod
 
 
@@ -32,6 +34,27 @@ def test_load_model_caches_and_returns_same_instance(monkeypatch: pytest.MonkeyP
 
     # then
     assert first is second
+
+
+@pytest.mark.parametrize(
+    ("token", "handed_over"), [("hf-from-the-settings", "hf-from-the-settings"), ("", None)]
+)
+def test_load_model_downloads_with_the_token_of_the_settings(
+    monkeypatch: pytest.MonkeyPatch, token: str, handed_over: str | None
+) -> None:
+    # given
+    fake_torch = MagicMock()
+    fake_torch.cuda.is_available.return_value = False
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    fake_whisper = MagicMock()
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake_whisper)
+    monkeypatch.setattr(mod, "_model_instance", None)
+    monkeypatch.setattr(mod, "_model_path_loaded", None)
+    monkeypatch.setattr(settings, "HF_TOKEN", SecretStr(token))
+    # when
+    mod._load_model("path-token")
+    # then
+    assert fake_whisper.WhisperModel.call_args.kwargs["use_auth_token"] == handed_over
 
 
 def test_load_model_reloads_on_path_change(monkeypatch: pytest.MonkeyPatch) -> None:

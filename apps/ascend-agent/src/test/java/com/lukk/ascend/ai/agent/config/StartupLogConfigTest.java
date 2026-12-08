@@ -125,7 +125,7 @@ class StartupLogConfigTest {
         when(env.getProperty(org.mockito.ArgumentMatchers.eq("spring.ai.vectorstore.qdrant.host"), org.mockito.ArgumentMatchers.anyString())).thenReturn("localhost");
         when(env.getProperty(org.mockito.ArgumentMatchers.eq("spring.ai.vectorstore.qdrant.port"), org.mockito.ArgumentMatchers.anyString())).thenReturn("6334");
         when(env.getProperty(org.mockito.ArgumentMatchers.eq("app.s3.bucket"), org.mockito.ArgumentMatchers.anyString())).thenReturn("knowledge-base");
-        when(env.getProperty(org.mockito.ArgumentMatchers.eq("app.s3.endpoint"), org.mockito.ArgumentMatchers.anyString())).thenReturn("http://localhost:9070");
+        when(env.getProperty(org.mockito.ArgumentMatchers.eq("app.s3.endpoint"), org.mockito.ArgumentMatchers.anyString())).thenReturn("http://localhost:4566");
         when(env.getProperty(org.mockito.ArgumentMatchers.eq("spring.datasource.url"), org.mockito.ArgumentMatchers.anyString())).thenReturn("jdbc:postgresql://localhost/ascend_ai");
 
         startupLogger = (Logger) LoggerFactory.getLogger(StartupLogConfig.class);
@@ -248,7 +248,7 @@ class StartupLogConfigTest {
         config.onReadinessChange(readinessEvent());
 
         // then
-        assertThat(capturedBanner()).contains("      S3 (Floci):   http://localhost:9070/knowledge-base [FAILED]");
+        assertThat(capturedBanner()).contains("      S3 (Floci):   http://localhost:4566/knowledge-base [FAILED]");
     }
 
     @Test

@@ -39,6 +39,8 @@ GitHub Container Registry needs no configured secret. The `build-and-push` job a
 
 On every pull request, every push to `master`, and every manual dispatch, CI detects which service directories changed and runs build + unit tests only for those services. A docs-only PR (changes only to `README.md`, `docs/`, etc.) emits an empty matrix and completes in under a minute with no build jobs.
 
+Files outside a module that its tests read count as a change of that module too: `compose.yaml` runs `ascend-agent` and `ascend-python-common`, the two `secret-defaults` folders run `ascend-python-common`, and `compose.ascend-web-hunter.yaml` and `infra/web-hunter-seccomp/**` run `ascend-web-hunter`. Such a change asks for no changelog version bump, and a change of `ascend-python-common` made this way does not run the four Python services.
+
 When `.github/workflows/**` itself changes, every service runs regardless of whether its own directory changed. This ensures a workflow edit is always tested against the full matrix before merge.
 
 ### Changelog version bump gate
@@ -78,7 +80,7 @@ The `build` job runs more than the test command for each service:
 
 ### Integration test job
 
-The `integration-test` job runs only when `ascend-agent` changed. Like `build`, it needs `changes` and `verify-changelog` and is blocked only by a failed changelog check. It sets up Temurin 21 and Gradle, then runs `./gradlew --no-daemon integrationTest` in `apps/ascend-agent`. Those tests use Testcontainers to start Postgres, Redis and Qdrant on the runner's own Docker daemon. It is a separate job so the slow container start does not delay the unit test results for the other services. Its JUnit XML is uploaded as the `integration-test-results-ascend-agent` artifact on every run, including failures.
+The `integration-test` job runs only when `ascend-agent` or `compose.yaml` changed. Like `build`, it needs `changes` and `verify-changelog` and is blocked only by a failed changelog check. It sets up Temurin 21 and Gradle, then runs `./gradlew --no-daemon integrationTest` in `apps/ascend-agent`. Those tests use Testcontainers to start Postgres, Redis and Qdrant on the runner's own Docker daemon. It is a separate job so the slow container start does not delay the unit test results for the other services. Its JUnit XML is uploaded as the `integration-test-results-ascend-agent` artifact on every run, including failures.
 
 ### Contract tests
 
@@ -91,7 +93,7 @@ Two jobs check the Pact contract between `ascend-agent` (the consumer) and `asce
 
 **Order.** `contract-provider` runs only after `contract-consumer` succeeded. A stale pact fails the consumer job, and the provider job is then skipped, so it never verifies a file the consumer no longer produces.
 
-**Triggers.** Both jobs run when `apps/ascend-agent/**`, `apps/ascend-ocr/**`, `contracts/**` or `.github/workflows/**` changed (the `contract` output of `changes`). A docs-only change runs neither. Like `build`, the consumer job is blocked only by a failed `verify-changelog`, never by a skipped one.
+**Triggers.** Both jobs run when `apps/ascend-agent/**`, `compose.yaml`, `apps/ascend-ocr/**`, `contracts/**` or `.github/workflows/**` changed (the `contract` output of `changes`). A docs-only change runs neither. Like `build`, the consumer job is blocked only by a failed `verify-changelog`, never by a skipped one.
 
 **Fixing a drift failure.** The job log prints the diff and an error that the committed pact is out of date. Regenerate the file on your machine with the consumer test (the commands are in [contracts/README.md](../../contracts/README.md)), check that `git status --porcelain -- contracts/pacts` shows the change you expect, and commit the updated JSON on the same branch. Never edit the JSON by hand.
 
@@ -244,7 +246,7 @@ The jobs are independent and run in parallel. Each job installs the Bruno CLI wi
 |---|---|---|---|---|
 | `ascend-weather-mcp` | `ascend-weather-mcp` | polls `/actuator/health` on port 9998, because the service has no compose healthcheck | 7 of 7 | nothing. The container is restarted before spec 7, which needs a cold geocoding cache |
 | `ascend-ocr` | `ascend-ocr` (`--wait`) | polls `/ready` on port 7022 until the default engine is warm | 12 of 16 | the other 4 specs |
-| `ascend-web-hunter` | `searxng`, `flaresolverr`, `ascend-web-hunter` (`--wait`) | the compose healthchecks | 11 of 12 | spec 11, which needs a human to solve a CAPTCHA through NoVNC |
+| `ascend-web-hunter` | `searxng`, `ascend-web-hunter` (`--wait`) | the compose healthchecks | 11 of 12 | spec 11 and spec 24, which need the e2e fake site, a NoVNC window and the NoVNC click driver, none of which this job starts |
 | `ascend-memory` | `ascend-memory` (`--wait`) | the compose healthcheck | 2 of 6 (specs 1 and 4) | specs 2, 3, 5 and 6, which make paid OpenAI embedding calls |
 
 The external prerequisites are job-level service containers, not compose services: `redis:7-alpine` on port 6379 for `ascend-web-hunter` and `qdrant/qdrant:v1.13.0` on port 6333 for `ascend-memory`. The `ascend-web-hunter` job writes a random `SEARXNG_SECRET` (`openssl rand -hex 32`) to the job environment before compose starts, because compose refuses to start SearXNG without one.
@@ -254,6 +256,10 @@ Some `ascend-web-hunter` specs (tiered scraping, the real-world URL matrix, clea
 ### Permissions and concurrency
 
 The workflow has `contents: read` only. It uses `cancel-in-progress: false` with one group per ref, so a new push to `master` waits for the running e2e run instead of cancelling it.
+
+### Why `docs/E2E_RUN_SCENARIOS.md` names no CI or release run
+
+The `add-github-actions-pipeline` verification runs start on GitHub (a pull request from a `ci-verify/*` branch, or a `Release` workflow dispatch), not through an end-to-end runner on the host, so no run scenario in `docs/E2E_RUN_SCENARIOS.md` reaches them and that document gets no entry from this change.
 
 ---
 

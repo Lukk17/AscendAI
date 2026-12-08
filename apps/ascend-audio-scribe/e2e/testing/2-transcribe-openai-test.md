@@ -4,7 +4,7 @@
 
 - `POST /api/v1/transcribe/openai` with `meeting-clip.wav` (multipart-form `file`), `stream=false`, `language=en`
   returns HTTP 200.
-- The response `Content-Type` header is `text/markdown` (the endpoint serves a `FileResponse` with the `.md`
+- The response `Content-Type` header is `text/markdown` (the endpoint answers with the `.md`
   transcript on the `stream=false` happy path).
 - The response body (the `.md` transcript content) contains at least one of the canary substrings `Q3`, `Acme`, `Adam`, `Friday`, or `migration` (case-insensitive). The asserted phrase is the invented sentence recorded into
   `meeting-clip.wav`; at least one distinctive word being present proves the audio bytes were actually transcribed
@@ -33,10 +33,10 @@ Expect HTTP 200 with `{"status":"ok","service":"ascend-audio-scribe"}`.
 Check the ascend-audio-scribe container has `OPENAI_API_KEY` configured.
 
 ```bash
-docker exec ascend-audio-scribe sh -c '[ -n "$OPENAI_API_KEY" ] && echo present || echo missing'
+docker exec ascend-audio-scribe sh -c '[ -s /run/secrets/openai_api_key ] && echo present || echo missing'
 ```
 
-Expect `present`. Never `printenv` the raw value. This check proves the variable is set without printing it. If
+Expect `present`. Never print the raw value. This check proves the secret file holds a key without printing it. If
 `missing`, set `OPENAI_API_KEY` in the host environment / `.env` and recreate the container.
 
 Check outbound HTTPS to OpenAI works from the ascend-audio-scribe container.

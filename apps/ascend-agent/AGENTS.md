@@ -94,6 +94,8 @@ See [`e2e/README.md`](e2e/README.md) for the full contract, capability matrix, a
 
 **Configuration**: `src/main/resources/application.yaml` - all provider URLs, model names, Qdrant settings, object-storage credentials, Redis, PostgreSQL.
 
+**Secrets in the container**: `compose.yaml` hands the provider keys over as compose secret files under `/run/secrets/` and never as variables. The `docker` profile imports that folder (`optional:configtree:/run/secrets/` in `application-docker.yaml`). Each file is named exactly like the variable its `${...}` placeholder reads, such as `/run/secrets/OPENAI_API_KEY`. A name with a dot would override the Spring property of that name, so a new secret never has one. A variable of the same name wins over the file.
+
 **Database migrations**: Liquibase changelogs in `src/main/resources/db/changelog/`.
 
 **Architecture docs**: `docs/architecture/` contains full arc42 documentation, ADRs, and C4 diagrams.
@@ -113,7 +115,7 @@ Defaults match `application.yaml`. Any other model the provider accepts works at
 - PostgreSQL (port 5432, database `ascend_ai`) - external prerequisite
 - Redis (port 6379) for chat history cache - external prerequisite
 - Qdrant (port 6333) for vector embeddings - external prerequisite
-- Object storage (locally: Floci, port 9070) for document storage - external prerequisite
+- Object storage (locally: Floci, port 4566) for document storage - external prerequisite
 - AscendMemory (port 7020) for semantic memory REST API
 - MCP servers: ascend-audio-scribe (7017), ascend-weather-mcp (9998), ascend-web-hunter (7021)
 
@@ -126,6 +128,7 @@ Defaults match `application.yaml`. Any other model the provider accepts works at
 - Liquibase for all database schema changes
 - ADRs in `docs/architecture/decisions/` for significant architectural choices
 - `ChatResponseContentResolver` handles multi-block responses from thinking models (see ADR-005)
+- When instrumenting new code (metrics, logs, or spans), follow [../../docs/OBSERVABILITY.md](../../docs/OBSERVABILITY.md)
 
 ## Relevant Skills
 

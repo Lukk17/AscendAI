@@ -4,6 +4,47 @@
 
 Accepted, 2026-09-10
 
+## Amendment, 2026-10-20 (remove-flaresolverr-tier)
+
+The FlareSolverr branch of the producer-aware replay is removed: a stored
+session of any producer starts the read at the browser tiers, and records
+the FlareSolverr tier stored get no special handling and no migration. Only
+the browser rule of this record survives. The rest of this record is
+unchanged. See [ADR-018](ADR-018-flaresolverr-tier-removed.md).
+
+## Amendment, 2026-11-09 (automatic browser tiers save the clearance they earn)
+
+D1's sentence that `PlaywrightStrategy` saves no session no longer holds. `render_and_judge` in
+`src/reader/strategies/browser_read.py` saves through `CookieManager.save_storage_state` when a read of
+`4-playwright_stealth`, `4a-patchright` or `4b-camoufox` was judged a wall, ends on an accepted verdict and holds a
+`cf_clearance` cookie of the site. Each tier writes its own value, `PRODUCED_BY_PLAYWRIGHT`, `PRODUCED_BY_PATCHRIGHT`
+or `PRODUCED_BY_CAMOUFOX`, with the user agent read from the page. Only the WAF cookies are saved, so nothing is written
+as login state: a site cookie in the auth entry would make `has_auth_state` true and turn a later expiry into a
+`session_expired` answer for a site nobody logged in to. A stored login stays, by the rule in `CookieManager`.
+
+D3 stays as amended on 2026-10-20. No branch per producer was added, because the risk this record names did not
+happen. Measured in the container on `https://www.scrapingcourse.com/cloudflare-challenge`, three rounds with no
+stored session and no remembered tier: the cold read answered from `4a-patchright` in 21.2 to 24.0 s and saved the
+clearance, and each of the two reads after it answered from `4-playwright_stealth`, the first browser tier, in 4.3 to
+4.7 s without solving the challenge.
+
+## Amendment, 2026-11-17 (the flat cookie reader is gone)
+
+The context below names `cookie_manager.get_flat_cookies`. That method no longer exists. The in-process fetches read
+the stored session through `cookie_manager.get_stored_cookies`, matched per request by RFC 6265, see the 2026-11-16
+amendment of [ADR-012](ADR-012-connect-time-address-pinning.md). `CookieManager.get_session_data` and its flat cookie
+helper were removed on the same day, because nothing called them.
+
+## Amendment, 2026-11-18 (the producer lookup is gone)
+
+D1's second paragraph, D2, D3, the Negative consequence and the Related list below name
+`CookieManager.get_stored_session_producer` and `PRODUCED_BY_UNKNOWN`. Both no longer exist. Since the 2026-10-20
+amendment the read routes on whether a stored session exists at all and never on who produced it, and the 2026-11-09
+amendment added no branch per producer, so nothing called the lookup and they were removed. The rest of D1 holds:
+every write still records `produced_by`, and `has_valid_login` still reads it for the `import` and `login-seed`
+producers. The `waf` entry's `produced_by` is still written but is now diagnostic data only. Nothing reads it, and
+only the `auth` entry's producer decides a login.
+
 ## Context
 
 `WebReader._prefer_browser` treated "a stored session exists for this URL" as a single boolean, regardless of

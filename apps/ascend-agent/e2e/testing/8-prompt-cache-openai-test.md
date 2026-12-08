@@ -12,13 +12,13 @@ Hermetic: owns the `frostyPromptCacheOpenaiTest` chat-history rows (and Redis ke
 
 Check Bruno CLI, ascend-ai-agent `/actuator/health`, Postgres + Redis healthy.
 
-Check the `OPENAI_API_KEY` env var is configured for the running ascend-ai-agent (from `.env` / docker-compose). Without it, OpenAI calls return an auth error and this test fails before it can assert anything about cache.
+Check the `OPENAI_API_KEY` secret is configured for the running ascend-ai-agent (from `.env` / docker-compose). Without it, OpenAI calls return an auth error and this test fails before it can assert anything about cache.
 
 ```bash
-docker exec ascend-agent sh -c '[ -n "$OPENAI_API_KEY" ] && echo present || echo missing'
+docker exec ascend-agent sh -c '[ -s /run/secrets/OPENAI_API_KEY ] && echo present || echo missing'
 ```
 
-Should print `present`. Never `printenv` the raw value, even truncated. This check proves the variable is set
+Should print `present`. Never print the raw value, even truncated. This check proves the secret file holds a key
 without printing any of it.
 
 ## Reset state

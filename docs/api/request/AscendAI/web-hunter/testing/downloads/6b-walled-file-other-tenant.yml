@@ -1,0 +1,49 @@
+info:
+  name: 6b-walled-file-other-tenant
+  type: http
+  seq: 49
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantA}}"
+  body:
+    type: json
+    data: |-
+      {
+        "url": "http://{{fake_site_allowed_url}}:7031/walled-file.pdf",
+        "expected_type": "pdf"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        function problem(code, status) {
+            expect(res.getHeader("content-type")).to.contain("application/problem+json");
+            const b = res.getBody();
+            expect(b.code).to.equal(code);
+            expect(b.status).to.equal(status);
+            expect(b.type).to.equal("https://ascend.ai/errors/" + code.replace(/_/g, "-"));
+            expect(b.detail).to.be.a("string").and.not.empty;
+            expect(b.instance).to.be.a("string").and.not.empty;
+            expect(b.traceId).to.match(/^[0-9a-f]{32}$/);
+        }
+
+        test("Status code is 502 download_failed without human help", function () {
+            expect(res.getStatus()).to.equal(502);
+            problem("download_failed", 502);
+            expect(res.getBody().detail).to.equal("The download failed: no automated step got past the site's wall, and human help serves only the tenant default.");
+            expect(res.getBody().vnc_url).to.equal(undefined);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

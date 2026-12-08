@@ -3,12 +3,12 @@
 ## What this verifies
 
 - The MCP `initialize` handshake against `POST /mcp` returns HTTP 200 with an `Mcp-Session-Id` header.
-- A subsequent `tools/call` for `transcribe_openai` with `audio_uri="http://host.docker.internal:9070/e2e-fixtures/meeting-clip.wav"`,
+- A subsequent `tools/call` for `transcribe_openai` with `audio_uri="http://host.docker.internal:4566/e2e-fixtures/meeting-clip.wav"`,
   `model="whisper-1"`, `language="en"` returns HTTP 200.
 - The JSON-RPC `result.content` array contains one entry of `type="text"`; the entry's `text` parses as JSON.
 - The parsed JSON payload has `source="openai"`, `model="whisper-1"`, `language="en"`, and a `transcription` string
   containing at least one of the canary substrings `Q3`, `Acme`, `Adam`, `Friday`, or `migration` (case-insensitive).
-- The MCP tool reaches the ascend-audio-scribe container, follows the `http://host.docker.internal:9070/...` URL back out to
+- The MCP tool reaches the ascend-audio-scribe container, follows the `http://host.docker.internal:4566/...` URL back out to
   the host-published object store to pull the audio bytes via its `download_service`, then forwards them to the
   OpenAI Whisper API. Proves the full MCP to download_service to OpenAI path works end-to-end without any host-side
   file mount.
@@ -35,10 +35,10 @@ Expect HTTP 200 with `{"status":"ok","service":"ascend-audio-scribe"}`.
 Check the ascend-audio-scribe container has `OPENAI_API_KEY` configured.
 
 ```bash
-docker exec ascend-audio-scribe sh -c '[ -n "$OPENAI_API_KEY" ] && echo present || echo missing'
+docker exec ascend-audio-scribe sh -c '[ -s /run/secrets/openai_api_key ] && echo present || echo missing'
 ```
 
-Expect `present`. Never `printenv` the raw value. This check proves the variable is set without printing it.
+Expect `present`. Never print the raw value. This check proves the secret file holds a key without printing it.
 
 Check the fixture exists on the host.
 
@@ -56,11 +56,11 @@ ls apps/ascend-audio-scribe/e2e/fixtures/meeting-clip.wav
 
 Expect `True`.
 
-Check the object store is reachable on the host. It serves the S3 API on port 9070 without authentication, so
+Check the object store is reachable on the host. It serves the S3 API on port 4566 without authentication, so
 this spec needs no client, no credentials, and no container name.
 
 ```bash
-curl -fsS http://localhost:9070/_floci/health
+curl -fsS http://localhost:4566/_floci/health
 ```
 
 Expect HTTP 200 with `"s3":"running"` in the JSON body.
@@ -75,7 +75,7 @@ Create the dedicated `e2e-fixtures` bucket. The call is idempotent: an existing 
 freshly created one.
 
 ```bash
-curl -sS -o /dev/null -w "%{http_code}\n" -X PUT "http://localhost:9070/e2e-fixtures"
+curl -sS -o /dev/null -w "%{http_code}\n" -X PUT "http://localhost:4566/e2e-fixtures"
 ```
 
 Expect `200`.
@@ -84,14 +84,14 @@ Drop only this test's fixture so the re-upload is clean. A key that is already g
 is safe to re-run.
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/e2e-fixtures/meeting-clip.wav"
+curl -fsS -X DELETE "http://localhost:4566/e2e-fixtures/meeting-clip.wav"
 ```
 
 Upload the fixture straight from the host. No client and no intermediate container copy: the S3 endpoint takes the
 bytes on a plain `PUT`.
 
 ```bash
-curl -sS -o /dev/null -w "%{http_code}\n" -X PUT -H "Content-Type: audio/mpeg" --data-binary "@apps/ascend-audio-scribe/e2e/fixtures/meeting-clip.wav" "http://localhost:9070/e2e-fixtures/meeting-clip.wav"
+curl -sS -o /dev/null -w "%{http_code}\n" -X PUT -H "Content-Type: audio/mpeg" --data-binary "@apps/ascend-audio-scribe/e2e/fixtures/meeting-clip.wav" "http://localhost:4566/e2e-fixtures/meeting-clip.wav"
 ```
 
 Expect `200`.
@@ -99,7 +99,7 @@ Expect `200`.
 Verify the object lands in the bucket.
 
 ```bash
-curl -fsS "http://localhost:9070/e2e-fixtures?list-type=2&prefix=meeting-clip"
+curl -fsS "http://localhost:4566/e2e-fixtures?list-type=2&prefix=meeting-clip"
 ```
 
 Expect a `ListBucketResult` carrying `<Key>meeting-clip.wav</Key>` with a `<Size>` of `56880`.
@@ -146,7 +146,7 @@ the Run step passed or failed. The command names the `e2e-fixtures` bucket liter
 already gone also returns HTTP 204, so the step is safe to re-run.
 
 ```bash
-curl -fsS -X DELETE "http://localhost:9070/e2e-fixtures/meeting-clip.wav"
+curl -fsS -X DELETE "http://localhost:4566/e2e-fixtures/meeting-clip.wav"
 ```
 
 Leave the bucket itself in place. This spec creates it only if absent, and other specs seed their own fixtures into
@@ -176,7 +176,7 @@ the error path).
 ## Fixtures
 
 - `apps/ascend-audio-scribe/e2e/fixtures/meeting-clip.wav` - same fixture used by spec `2-transcribe-openai-test.md`. The MCP
-  test references it via `http://host.docker.internal:9070/e2e-fixtures/meeting-clip.wav`, which ascend-audio-scribe's
+  test references it via `http://host.docker.internal:4566/e2e-fixtures/meeting-clip.wav`, which ascend-audio-scribe's
   `download_service` resolves back out to the host-published object store.
 
 ## Concurrency

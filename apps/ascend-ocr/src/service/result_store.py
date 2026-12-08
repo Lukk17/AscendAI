@@ -3,11 +3,11 @@ import math
 from typing import TYPE_CHECKING, Final
 
 import boto3
+from ascend_python_common.log_config import get_logger
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from src.config.config import settings
-from src.config.logging_config import get_logger
 from src.model.ocr_models import JobResultLocation, OcrJsonResponse
 from src.observability.metrics import RESULT_UPLOAD_ATTEMPTS_TOTAL, RESULT_UPLOAD_FAILURES_TOTAL
 
@@ -51,7 +51,7 @@ _MISSING_BUCKET_CODES: Final[frozenset[str]] = frozenset({"404", "NoSuchBucket",
 
 
 class ResultStoreUnavailableError(Exception):
-    """The finished Markdown could not be written, after every attempt this module allows."""
+    """The store could not write, sign or delete a result. It carries no error of the store client."""
 
 
 def render_markdown(result: OcrJsonResponse) -> str:
@@ -61,7 +61,10 @@ def render_markdown(result: OcrJsonResponse) -> str:
     by the ingestion pipeline downstream, so anything that is not the document's own
     text would be indexed as if it were.
     """
-    pages = ["\n".join([f"## Page {page.page_number}", *(line.text for line in page.lines)]) for page in result.pages]
+    pages = [
+        "\n".join([f"## Page {page.page_number}", *(line.text for line in page.lines)])
+        for page in result.pages
+    ]
 
     return "\n\n".join(pages) + "\n"
 
@@ -130,14 +133,12 @@ class ResultStore:
         """
         key = f"{job_id}{RESULT_KEY_SUFFIX}"
         body = markdown.encode("utf-8")
-        last_error: Exception | None = None
 
         for attempt in range(1, UPLOAD_MAX_ATTEMPTS + 1):
             RESULT_UPLOAD_ATTEMPTS_TOTAL.inc()
             try:
                 await asyncio.to_thread(self._put_object, key, body)
             except Exception as exc:
-                last_error = exc
                 RESULT_UPLOAD_FAILURES_TOTAL.inc()
                 logger.warning("Result upload attempt %d of %d failed: %s", attempt, UPLOAD_MAX_ATTEMPTS, exc)
                 if attempt < UPLOAD_MAX_ATTEMPTS:
@@ -149,21 +150,41 @@ class ResultStore:
 
         raise ResultStoreUnavailableError(
             f"Could not write the result for job {job_id} after {UPLOAD_MAX_ATTEMPTS} attempts"
-        ) from last_error
-
-    def presigned_url(self, key: str, expires_in_seconds: float) -> str:
-        """Sign a GET URL against the public endpoint, never outliving the object it points at."""
-        expires_in = max(_MIN_PRESIGN_SECONDS, math.floor(expires_in_seconds))
-
-        return self.public_client().generate_presigned_url(
-            "get_object",
-            Params={"Bucket": self.bucket, "Key": key},
-            ExpiresIn=expires_in,
         )
 
+    def presigned_url(self, key: str, expires_in_seconds: float) -> str:
+        """Sign a GET URL against the public endpoint, never outliving the object it points at.
+
+        Raises:
+            ResultStoreUnavailableError: when the URL could not be signed.
+        """
+        expires_in = max(_MIN_PRESIGN_SECONDS, math.floor(expires_in_seconds))
+
+        try:
+            return self.public_client().generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self.bucket, "Key": key},
+                ExpiresIn=expires_in,
+            )
+        except Exception as exc:
+            logger.warning("Signing the link of result %s failed: %s", key, type(exc).__name__)
+
+        raise ResultStoreUnavailableError(f"Could not sign the link of result {key}")
+
     def delete_result(self, key: str) -> None:
-        """Remove one result object. Deleting a key that is already gone is not an error."""
-        self.client().delete_object(Bucket=self.bucket, Key=key)
+        """Remove one result object. Deleting a key that is already gone is not an error.
+
+        Raises:
+            ResultStoreUnavailableError: when the store did not delete the object.
+        """
+        try:
+            self.client().delete_object(Bucket=self.bucket, Key=key)
+
+            return
+        except Exception as exc:
+            logger.warning("Deleting result %s failed: %s", key, type(exc).__name__)
+
+        raise ResultStoreUnavailableError(f"Could not delete result {key}")
 
     def _put_object(self, key: str, body: bytes) -> None:
         self.client().put_object(Bucket=self.bucket, Key=key, Body=body, ContentType=MARKDOWN_CONTENT_TYPE)
@@ -176,8 +197,8 @@ class ResultStore:
             "s3",
             endpoint_url=endpoint,
             region_name=_REGION,
-            aws_access_key_id=settings.OCR_RESULT_S3_ACCESS_KEY,
-            aws_secret_access_key=settings.OCR_RESULT_S3_SECRET_KEY,
+            aws_access_key_id=settings.OCR_RESULT_S3_ACCESS_KEY.get_secret_value(),
+            aws_secret_access_key=settings.OCR_RESULT_S3_SECRET_KEY.get_secret_value(),
             config=Config(
                 s3={"addressing_style": "path"},
                 signature_version="s3v4",

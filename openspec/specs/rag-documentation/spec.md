@@ -7,9 +7,7 @@ The RAG pipeline carries documentation obligations, and this capability states t
 ## Requirements
 ### Requirement: README documents the RAG ingestion lifecycle
 
-`apps/ascend-agent/README.md` SHALL include a section titled "RAG ingestion lifecycle" that explains, in order: (1) how to put files into the `knowledge-base` bucket on the S3-compatible object store (folders `obsidian/` for `.md`, `documents/` for PDFs/DOCX), naming Floci as the local implementation and the Floci UI on port `9071` as the way to browse it; (2) that `app.ingestion.auto.enabled` defaults to `false` and the user must call `POST /api/ingestion/run` to index files dropped into the bucket; (3) how to switch on the auto-poller (`app.ingestion.auto.enabled: true`) and the trade-offs; (4) the embedding-dimension/collection coupling (`ascendai-{dims}`) and what to do when changing embedding providers (re-index required); (5) the distinction between RAG corpus, semantic memory, and short-term chat history.
-
-The section SHALL NOT instruct the reader to install or use the `mc` client, and SHALL NOT reference a container named `minio`.
+`apps/ascend-agent/README.md` SHALL include a section titled "RAG ingestion lifecycle" that explains five points in order. The first point the section explains SHALL be how to put files into the `knowledge-base` bucket on the S3-compatible object store (folders `obsidian/` for `.md`, `documents/` for PDFs/DOCX), naming Floci as the local implementation and the web UI of the separate `floci-ui` container of the local development stack on port `4500` as the way to browse it.
 
 #### Scenario: Section present and discoverable
 
@@ -17,16 +15,32 @@ The section SHALL NOT instruct the reader to install or use the `mc` client, and
 - **THEN** they find a section heading equal to or containing `RAG ingestion lifecycle`
 - **AND** that section addresses each of the five points above
 
+#### Scenario: Upload instructions work on the current stack
+
+- **WHEN** a developer follows the upload instructions verbatim against a running Floci on port 4566
+- **THEN** the file lands in the `knowledge-base` bucket under the documented prefix
+- **AND** a subsequent `POST /api/ingestion/run` indexes it
+
+### Requirement: The section explains manual and automatic ingestion
+
+The second point the section explains SHALL be that `app.ingestion.auto.enabled` defaults to `false` and the user must call `POST /api/ingestion/run` to index files dropped into the bucket. The third point the section explains SHALL be how to switch on the auto-poller (`app.ingestion.auto.enabled: true`) and the trade-offs.
+
 #### Scenario: Manual-vs-auto trigger explained
 
 - **WHEN** a user wants to know "why doesn't my freshly-uploaded `.md` show up in answers?"
 - **THEN** the README explicitly states that `POST /api/ingestion/run` is required unless auto-ingestion is enabled
 
-#### Scenario: Upload instructions work on the current stack
+### Requirement: The section covers re-indexing, the three memories and no MinIO tooling
 
-- **WHEN** a developer follows the upload instructions verbatim against a running Floci on port 9070
-- **THEN** the file lands in the `knowledge-base` bucket under the documented prefix
-- **AND** a subsequent `POST /api/ingestion/run` indexes it
+The fourth point the section explains SHALL be the embedding-dimension/collection coupling (`ascendai-{dims}`) and what to do when changing embedding providers (re-index required). The fifth point the section explains SHALL be the distinction between RAG corpus, semantic memory, and short-term chat history.
+
+The section SHALL NOT instruct the reader to install or use the `mc` client, and SHALL NOT reference a container named `minio`.
+
+#### Scenario: The section names no MinIO tooling
+
+- **WHEN** a developer reads the "RAG ingestion lifecycle" section
+- **THEN** it does not tell them to install or use the `mc` client
+- **AND** it names no container called `minio`
 ### Requirement: ADR documents the auto-ingestion default
 
 `apps/ascend-agent/docs/architecture/decisions/` SHALL contain an ADR explaining why `app.ingestion.auto.enabled` defaults to `false`, listing the considered alternatives and the trade-offs (cost, accidental indexing, predictable startup).

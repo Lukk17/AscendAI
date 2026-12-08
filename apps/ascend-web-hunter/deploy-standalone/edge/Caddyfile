@@ -1,0 +1,57 @@
+{
+	admin off
+	auto_https off
+	servers {
+		timeouts {
+			read_header {$WEB_HUNTER_EDGE_READ_HEADER_TIMEOUT_SECONDS:10}s
+		}
+	}
+}
+
+(novnc) {
+	handle /novnc/* {
+		@novnc {
+			path_regexp novnc ^/novnc/(ascend-web-hunter|[0-9a-f]{12})/
+			not header X-Web-Hunter-Edge-Hop *
+			not path */
+		}
+		handle @novnc {
+			uri path_regexp ^/novnc/[^/]+ ""
+			reverse_proxy {re.novnc.1}:7900 {
+				header_up X-Web-Hunter-Edge-Hop 1
+				stream_timeout {$WEB_HUNTER_EDGE_STREAM_TIMEOUT_SECONDS:900}s
+			}
+		}
+		handle {
+			respond 404
+		}
+	}
+}
+
+(copies) {
+	handle {
+		reverse_proxy {
+			dynamic a ascend-web-hunter {args[0]} {
+				refresh {$WEB_HUNTER_EDGE_DNS_REFRESH_SECONDS:5}s
+			}
+			lb_policy round_robin
+			lb_try_duration {$WEB_HUNTER_EDGE_TRY_DURATION_SECONDS:5}s
+			stream_timeout {args[1]}
+		}
+	}
+}
+
+:{$WEB_HUNTER_API_PORT:7021} {
+	import novnc
+	import copies {$WEB_HUNTER_API_PORT:7021} 0
+}
+
+:7900 {
+	log
+	@listing path */
+	handle @listing {
+		respond 404
+	}
+	import novnc
+	import copies 7900 {$WEB_HUNTER_EDGE_STREAM_TIMEOUT_SECONDS:900}s
+}

@@ -1,0 +1,30 @@
+info:
+  name: 7b-keep-again
+  type: http
+  seq: 51
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads/{{dlDownloadId}}/keep"
+  headers:
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantA}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("dlDownloadId was passed with --env-var", function () {
+            expect(bru.getEnvVar("dlDownloadId")).to.match(/^[0-9a-f]{64}$/);
+        });
+        test("Status code is 200 with the same kept record", function () {
+            expect(res.getStatus()).to.equal(200);
+            expect(res.getBody().download_id).to.equal(bru.getEnvVar("dlDownloadId"));
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

@@ -1,0 +1,12 @@
+session.configVersion: 13
+session.menuFile: /etc/ascend-web-hunter/fluxbox/menu
+session.keyFile: /etc/ascend-web-hunter/fluxbox/keys
+session.appsFile: /etc/ascend-web-hunter/fluxbox/apps
+session.styleFile: /usr/share/fluxbox/styles/ubuntu-light
+session.styleOverlay: /etc/ascend-web-hunter/fluxbox/overlay
+session.screen0.windowMenu: /etc/ascend-web-hunter/fluxbox/window-menu
+session.screen0.allowRemoteActions: false
+session.screen0.workspaces: 1
+session.screen0.toolbar.tools: iconbar, clock
+session.screen0.toolbar.widthPercent: 100
+session.screen0.strftimeFormat: %d %b, %a %02k:%M:%S

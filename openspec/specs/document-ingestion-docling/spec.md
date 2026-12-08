@@ -12,8 +12,20 @@ The Docling client SHALL POST multipart files to the `/v1/convert/file` endpoint
 #### Scenario: Default configuration round-trips
 
 - **WHEN** ascend-ai-agent boots with no overrides for `app.docling.base-url` or `app.docling.api-path` and `docling-serve` is running on `http://localhost:5001`
-- **THEN** the resolved Docling URL is `http://localhost:5001/v1/convert/file?to_formats=json`
+- **THEN** the resolved Docling URL is `http://localhost:5001/v1/convert/file`, with no query string
 - **AND** a multipart POST to that URL succeeds (HTTP 200) for a valid PDF
+
+#### Scenario: Conversion options travel as multipart form fields
+
+- **WHEN** the client posts a document to the Docling URL
+- **THEN** the multipart body carries the file in the field `files`, `to_formats=md` and `image_export_mode=placeholder` as form fields
+- **AND** the URL carries no query string, because `docling-serve` reads its options only from form fields
+- **AND** the ingested text is the `document.md_content` field of the answer, with every picture as a placeholder and no base64 image data
+
+#### Scenario: Answer without Markdown
+
+- **WHEN** the `docling-serve` answer has no text in `document.md_content`
+- **THEN** the client returns no document text and reads no other field of the answer
 
 #### Scenario: PDF summarization end-to-end
 

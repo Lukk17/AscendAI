@@ -29,7 +29,7 @@ the resolved VNC URL. It does not return content. The `human_intervention_except
 {
   "status": "human_intervention_required",
   "intervention_type": "captcha|login",
-  "vnc_url": "https://abc123.ngrok.io/vnc.html?autoconnect=true",
+  "vnc_url": "https://abc123.ngrok.io/vnc.html?autoconnect=true&v=0.0.16",
   "message": "Manual Captcha resolution required. Please visit: ..."
 }
 ```
@@ -112,7 +112,8 @@ so the next reviewer sees them without re-running the analysis.
 - **Chromium is launched with `--no-sandbox` and `--remote-debugging-port=9222`.** The CDP port is bound to all
   interfaces inside the container, meaning any sibling container on the same Docker network could drive
   Chromium. The operator runs the stack on a single host with no untrusted sibling containers and accepts the
-  exposure.
+  exposure. Since 2026-12-03 every Chromium runs with its sandbox, see the thirty-sixth amendment of
+  [ADR-022](ADR-022-save-indexeddb-login-state.md).
 - **The Ngrok tunnel itself has no OAuth or IP allowlist.** Tunnel URLs are randomised per restart but are
   guessable; the same trade-off as the `vnc_url` token applies.
 
@@ -128,3 +129,79 @@ need revisiting. See `code-reviewer` and `security-auditor` reports from 2026-05
 - `src/config/config.py` - `PUBLIC_VNC_URL`, `SELENIUM_BROWSER_VNC_URL`, `SELENIUM_BROWSER_CDP_URL`,
   `NOVNC_TIMEOUT_SECONDS`.
 - [ADR-002](ADR-002-cloudflare-cookie-persistence-redis.md) - cookie persistence that makes human solves durable.
+
+---
+
+## Amendment 2026-10-03: the 428 and 409 REST answers are problem bodies (add-ascend-python-common, owner answer 60.2)
+
+The `status`-keyed 428 and 409 body shape this record describes is superseded on REST. Both answers are
+`application/problem+json` bodies built by the shared problem builder: the old `status` word moved to `code`
+(`human_intervention_required`, `novnc_busy`), `message` became `detail`, and `status` is the HTTP status number.
+The 428 keeps `intervention_type` and `vnc_url` as extension members; the 409 keeps `holder_url` and
+`holder_profile` as extension members plus its `Retry-After` header. The MCP status objects
+(`human_intervention_required`, `novnc_busy`, `session_expired`) keep their `status`-keyed shape; they are
+successful tool results, not errors. The status line above and the rest of this record are unchanged.
+
+---
+
+## Amendment 2026-10-19: concurrent intervention windows (open-several-novnc-windows-at-once, ADR-013)
+
+The paragraph above describing the single background monitor task, its one Chromium window and the
+`_active_monitor_tasks` strong reference is superseded by ADR-013: each flow now launches its own browser
+process with its own monitor task, tracked on the flow record in `NoVNCFlowRegistry`, and several windows
+share the display at once. The `--remote-debugging-port=9222` security bullet is superseded the same way:
+launches use `--remote-debugging-port=0` with `--remote-debugging-address=127.0.0.1`, so the all-interfaces
+CDP exposure it records no longer exists. The risk recorded above ("No cap on concurrent tasks exists today")
+is answered by the `NOVNC_MAX_CONCURRENT_FLOWS` setting. The status line above, the 2026-10-03 amendment and
+the rest of this record are unchanged.
+
+---
+
+## Amendment 2026-11-18: the VNC password stays off every command line and out of every other process (separate-automatic-browsers-from-novnc-display)
+
+`docker-entrypoint.sh` used to run `x11vnc -storepasswd "${VNC_PASSWORD}" /run/vnc/passwd`, which put the password
+on a process command line that any process of the container can read in `/proc/<pid>/cmdline`, and `exec "$@"`
+then passed `VNC_PASSWORD` on to supervisord, uvicorn and every browser in their environment. Now:
+
+- The entrypoint writes the password with the shell builtin `printf` under `umask 077` into `/run/vnc/passwd`, a
+  plain text file in the folder only `webhunter` can open, and x11vnc reads it through `-passwdfile`. No program is
+  started with the password as an argument. The `-rfbauth` file it replaces was only obscured with a fixed key, not
+  encrypted, so the file protection is the same as before.
+- The x11vnc password file reads one password per line, skips a line that starts with `#` or holds `__SKIP__`, cuts
+  a line at `__COMM__`, reads `__EMPTY__` as an empty password and `__BEGIN_VIEWONLY__` as a marker, treats a line of
+  spaces as blank, and reads at most 1024 bytes of a line. A value that starts with `#`, holds a line break or holds
+  one of those words would become a weaker or a different password, so the entrypoint refuses it and the container
+  does not start. It also refuses a value of only spaces, a value that starts or ends with a space or a tab, which a
+  copy from a password manager adds by mistake and a human never types back, and a value of more than 1000 bytes,
+  which that line length would cut. Every refusal prints one fixed message that shows no part of the value, and it
+  happens before anything is written and before any other program starts. A file with no valid line stops x11vnc,
+  so no mistake there leaves the desktop open.
+- The entrypoint runs `unset VNC_PASSWORD VNC_PASSWORD_FILE` once the file is written, before the settings check and
+  before supervisord starts, so no later process holds them in their environment.
+- Both compose files hand the password over as the compose secret `vnc_password_from_env`, whose source is
+  `environment: VNC_PASSWORD` (Docker Compose 2.6.0 or newer), mounted at `/run/secrets/vnc_password`, and set
+  `VNC_PASSWORD_FILE` to that path. `VNC_PASSWORD` is no longer in the configured environment of the container, so
+  `docker inspect` does not show it and a `docker compose exec` session does not start with it. The operator still
+  sets `VNC_PASSWORD` in `.env`. Compose stops the start of a container when the variable of an environment secret is
+  unset, and creates no file at all when it is empty, so the service names its secret as
+  `vnc_password${VNC_PASSWORD:+_from_env}`: while `VNC_PASSWORD` is unset or empty it mounts the secret
+  `vnc_password` instead, the empty file `infra/web-hunter-vnc/no-password` (`vnc/no-password` in the bundle), and
+  the entrypoint reads an empty file as no password. Measured in the Docker Compose 5.7.1 source,
+  `pkg/compose/secrets.go`: `resolveFileContent` fails the start when the variable is unset, and
+  `injectFileReferences` skips an empty value without creating the file.
+- The entrypoint reads the password from `VNC_PASSWORD_FILE` when that is set and from `VNC_PASSWORD` otherwise, so
+  a plain `docker run` with `VNC_PASSWORD` keeps working. Both run the same refusals. From a file the entrypoint
+  drops exactly one final line feed, which editors add, and still refuses any other line break. A missing file, a
+  file with content the service user cannot read, a file holding a byte the shell cannot keep (a null byte), and
+  both variables set at once are refused too.
+- `/run/vnc` is a memory-only file system (tmpfs) owned by `webhunter` (uid and gid 10001) with mode 0700 in both
+  compose files, so `/run/vnc/passwd` never reaches the host disk. x11vnc's `rm:` prefix, which deletes the file once
+  read, is not used, because supervisord restarts x11vnc after a crash (`autorestart=true`) and the new x11vnc must
+  read the file again.
+- What stays: compose copies an environment secret into the writable layer of the container before it starts, and a
+  memory-only file system mounted later cannot hold it, so the copy at `/run/secrets/vnc_password` lives on the host
+  disk under the Docker data folder, readable by the service user, until the container is removed. Before this
+  amendment the value sat in the configuration of the container on the same disk. Anyone who can read the Docker data
+  folder already controls every container on the host.
+- With `VNC_PASSWORD` unset or empty, x11vnc still runs with `-nopw` and the entrypoint still logs the warning. The
+  posture recorded above is otherwise unchanged.

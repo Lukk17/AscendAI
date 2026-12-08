@@ -113,19 +113,9 @@ for its size.
 
 ### Requirement: Only absurd input is refused for its pixels, on its own setting
 
-The service SHALL refuse a raster image that declares, in any of its frames, more pixels than a configured source
-pixel ceiling, and SHALL refuse nothing else on pixel grounds. The ceiling SHALL be its own setting, separate from
-every quality mode, and SHALL default to 89,478,485, Pillow's own decompression-bomb threshold. The check SHALL run at
-submission, from the header, before any pixel buffer is allocated. The image library's process-wide
-decompression-bomb limit SHALL be set from this setting and from no other. A refusal SHALL use the existing
-oversized-input error code and status, and its detail SHALL name the pixel count and the ceiling.
-
-#### Scenario: A decompression bomb
-
-- **WHEN** a small file declaring more pixels than the ceiling is submitted
-- **THEN** it is refused with `FILE_TOO_LARGE` during the header read
-- **AND** no full-size pixel buffer is allocated
-- **AND** nothing is queued
+The service SHALL refuse a raster image that declares, in any of its frames, more pixels than a configured source pixel
+ceiling, and SHALL refuse nothing else on pixel grounds. The ceiling SHALL be its own setting, separate from every
+quality mode, and SHALL default to 89,478,485, Pillow's own decompression-bomb threshold.
 
 #### Scenario: A later frame above the ceiling
 
@@ -137,6 +127,19 @@ oversized-input error code and status, and its detail SHALL name the pixel count
 - **WHEN** a PDF whose page would exceed the source pixel ceiling if rendered at the mode's resolution is submitted
 - **THEN** it is accepted and read at the mode's largest supported size
 
+### Requirement: The pixel check reads the header and sets the image library's limit
+
+The check SHALL run at submission, from the header, before any pixel buffer is allocated. The image library's
+process-wide decompression-bomb limit SHALL be set from this setting and from no other. A refusal SHALL use the existing
+oversized-input error code and status, and its detail SHALL name the pixel count and the ceiling.
+
+#### Scenario: A decompression bomb
+
+- **WHEN** a small file declaring more pixels than the ceiling is submitted
+- **THEN** it is refused with `FILE_TOO_LARGE` during the header read
+- **AND** no full-size pixel buffer is allocated
+- **AND** nothing is queued
+
 #### Scenario: The image library's guard follows the setting
 
 - **WHEN** the source pixel ceiling is changed and the service restarted
@@ -144,18 +147,26 @@ oversized-input error code and status, and its detail SHALL name the pixel count
 
 ### Requirement: A page is allowed the time its own engine needs
 
-A page SHALL be allowed a configured headroom multiple of the worst page measured on the detection model that reads
-it, and the headroom SHALL be the service's only configured time input. A detection model with no measurement SHALL
-be allowed the slowest measured figure. A document's reading budget and the grace before a worker that overran it is
-replaced SHALL use the document's own engine's allowance. The reading ceiling and the maximum lifetime SHALL use the
-slowest engine any accepted language can load. The poll hint and the queue-full retry hint SHALL count every page
-ahead at its own engine's allowance.
+A page SHALL be allowed a configured headroom multiple of the worst page measured on the detection model that reads it,
+and the headroom SHALL be the service's only configured time input. A detection model with no measurement SHALL be
+allowed the slowest measured figure.
 
 #### Scenario: An English page in high mode
 
 - **WHEN** an English document is read in `high` mode
 - **THEN** each page is allowed 4.5 x 25.1 s at the default headroom
 - **AND** a dense page taking the measured 25.1 s does not fail the document
+
+#### Scenario: The headroom moves every duration
+
+- **WHEN** the headroom is changed and the service is restarted
+- **THEN** every allowance, budget, grace, ceiling, lifetime and hint changes with it
+
+### Requirement: Each duration uses the allowance of the engines it covers
+
+A document's reading budget and the grace before a worker that overran it is replaced SHALL use the document's own
+engine's allowance. The reading ceiling and the maximum lifetime SHALL use the slowest engine any accepted language can
+load. The poll hint and the queue-full retry hint SHALL count every page ahead at its own engine's allowance.
 
 #### Scenario: An English page is not charged a slower engine's allowance
 
@@ -167,11 +178,6 @@ ahead at its own engine's allowance.
 
 - **WHEN** every supported language reads with the `PP-OCRv6_small` pair
 - **THEN** the reading ceiling and the maximum lifetime are computed from the small pair's allowance
-
-#### Scenario: The headroom moves every duration
-
-- **WHEN** the headroom is changed and the service is restarted
-- **THEN** every allowance, budget, grace, ceiling, lifetime and hint changes with it
 
 ### Requirement: The detector bound is applied per request without a second engine
 
@@ -190,9 +196,7 @@ bound.
 The service SHALL build every OCR engine with page orientation, unwarping and text line orientation named explicitly,
 and SHALL pass all three on every call to the engine, so no preprocessing step is decided by a library default. For
 every request page orientation SHALL run, text line orientation SHALL run with one text line per classifier call, and
-unwarping SHALL NOT run unless the request asks for it. Every engine SHALL be built identically, and the engine cache
-key SHALL remain the model pair. The container image SHALL carry every model an accepted language can load, the
-preprocessing models included, so that no model is downloaded while a request is read.
+unwarping SHALL NOT run unless the request asks for it.
 
 #### Scenario: A clean page is read without unwarping
 
@@ -210,6 +214,12 @@ preprocessing models included, so that no model is downloaded while a request is
 - **WHEN** a page carries upright lines and upside-down lines in any order
 - **THEN** each line's orientation is decided on that line alone
 
+### Requirement: Every engine is built the same and the image carries every model
+
+Every engine SHALL be built identically, and the engine cache key SHALL remain the model pair. The container image SHALL
+carry every model an accepted language can load, the preprocessing models included, so that no model is downloaded while
+a request is read.
+
 #### Scenario: The shipped image carries only what a supported language loads
 
 - **WHEN** the image is built with the shipped `SUPPORTED_LANGUAGES`
@@ -220,11 +230,8 @@ preprocessing models included, so that no model is downloaded while a request is
 
 Job submission SHALL accept an optional boolean `straighten` parameter on both surfaces, a form field on REST and an
 argument on the MCP tool. When `straighten` is omitted it SHALL be `false`. When it is `true` unwarping SHALL run on
-every page of that document in addition to the steps every request gets. A value that is not a boolean SHALL be
-refused before any work is queued. The choice SHALL be recorded with the job and reported with its result beside the
-quality mode. A straightened request SHALL be read by the same cached engine as a plain request in the same language.
-The documentation of both surfaces SHALL say that `straighten` is meant for phone photos of bent, curled or crumpled
-paper, is recommended with `quality=high`, and is harmful on clean scans and PDFs.
+every page of that document in addition to the steps every request gets. A value that is not a boolean SHALL be refused
+before any work is queued.
 
 #### Scenario: A crumpled photo
 
@@ -244,6 +251,13 @@ paper, is recommended with `quality=high`, and is harmful on clean scans and PDF
 - **THEN** the submission is refused
 - **AND** nothing is queued
 
+### Requirement: The straighten choice is recorded, shares the engine and is documented
+
+The choice SHALL be recorded with the job and reported with its result beside the quality mode. A straightened request
+SHALL be read by the same cached engine as a plain request in the same language. The documentation of both surfaces
+SHALL say that `straighten` is meant for phone photos of bent, curled or crumpled paper, is recommended with
+`quality=high`, and is harmful on clean scans and PDFs.
+
 #### Scenario: One engine for both
 
 - **WHEN** one document is read with `straighten=true` and another without it, in the same language
@@ -259,13 +273,14 @@ paper, is recommended with `quality=high`, and is harmful on clean scans and PDF
 
 The service SHALL refuse a submission whose language is outside `SUPPORTED_LANGUAGES` on both surfaces before anything
 is fetched, stored or queued, and SHALL issue no job identifier for it. The refusal SHALL carry the code
-`UNSUPPORTED_LANGUAGE`, SHALL answer HTTP 400 on the REST surface, and SHALL name every supported language without
-echoing the language the caller sent. `ru` and `korean` SHALL NOT be supported languages by default.
+`UNSUPPORTED_LANGUAGE`, SHALL answer HTTP 400 on the REST surface with the problem body of `python-service-platform`,
+and SHALL name every supported language without echoing the language the caller sent. `ru` and `korean` SHALL NOT be
+supported languages by default.
 
 #### Scenario: A Korean submission over REST
 
 - **WHEN** `POST /v1/ocr/jobs` carries `lang=korean` at the shipped defaults
-- **THEN** the answer is HTTP 400 with `{"code": "UNSUPPORTED_LANGUAGE", "detail": "Language is not supported. Supported languages: en, pl, de, fr, es, it, pt, nl, ch, japan"}`
+- **THEN** the answer is HTTP 400 with `Content-Type: application/problem+json`, `type` `https://ascend.ai/errors/unsupported-language`, `title` `Bad Request`, `status` 400, `code` `UNSUPPORTED_LANGUAGE`, `detail` `Language is not supported. Supported languages: en, pl, de, fr, es, it, pt, nl, ch, japan`, `instance` `/v1/ocr/jobs` and a `traceId`
 - **AND** it carries no `job_id` and no `Location` header
 - **AND** nothing is queued
 

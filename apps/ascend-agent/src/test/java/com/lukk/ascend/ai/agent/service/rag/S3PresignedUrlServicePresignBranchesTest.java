@@ -52,7 +52,7 @@ class S3PresignedUrlServicePresignBranchesTest {
         when(ragProperties.getSourceAttachments()).thenReturn(sa);
 
         service = new S3PresignedUrlService(presigner, s3Client, ragProperties,
-                Executors.newVirtualThreadPerTaskExecutor(), "http://localhost:9070");
+                Executors.newVirtualThreadPerTaskExecutor(), "http://localhost:4566");
         service.init();
     }
 

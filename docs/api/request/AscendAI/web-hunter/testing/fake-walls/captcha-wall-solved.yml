@@ -1,0 +1,47 @@
+info:
+  name: captcha-wall-solved
+  type: http
+  seq: 115
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/read"
+  body:
+    type: json
+    # Spec 11 read after the solve, the kind travels in --env-var captcha_kind, the profile in --env-var profile.
+    data: |-
+      {
+        "url": "http://{{fake_site_allowed_url}}:7031/captcha/{{captcha_kind}}/",
+        "include_links": false,
+        "heavy_mode": false,
+        "profile": "{{profile}}"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        const canaries = {
+            hcaptcha: "OSPREY-LANTERN",
+            turnstile: "TERN-COMPASS",
+            recaptcha: "GANNET-ANVIL",
+            slider: "PETREL-SPINDLE"
+        };
+        test("captcha_kind was passed with --env-var as a fake site wall kind", function () {
+            expect(canaries).to.have.property(bru.getEnvVar("captcha_kind"));
+        });
+        test("Status code is 200", function () {
+            expect(res.getStatus()).to.equal(200);
+        });
+        test("the content page of the kind is read with its canary word", function () {
+            const b = res.getBody();
+            expect(b.status).to.equal("success");
+            expect(b.content).to.include(canaries[bru.getEnvVar("captcha_kind")]);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

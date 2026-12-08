@@ -117,6 +117,55 @@ the reconnect, SHALL be recorded `FAILED` in the `McpClientStatusRegistry`.
 - **THEN** `initialize()` is called on that client exactly once
 - **AND** both requests receive the client's tools
 
+### Requirement: A failed client is retried in the background
+
+A client recorded `FAILED` in the `McpClientStatusRegistry`, at startup or after a stale session, SHALL be retried in
+the background every `app.mcp.reconnect.interval` (default 60 seconds) on Spring Boot's auto-configured
+`TaskScheduler`. Each attempt SHALL call `initialize()` under the same per-client gate as the stale-session
+reconnect, bounded by `app.mcp.startup.init-timeout`. A retry SHALL never block a chat request and SHALL never
+propagate an exception.
+
+#### Scenario: Server comes back after startup
+
+- **GIVEN** `ascend-weather-mcp` is down when the agent starts, so its client is recorded `FAILED`
+- **WHEN** the server comes up and one retry interval passes
+- **THEN** the client is recorded `CONNECTED` with its URL kept, and one INFO line names it
+- **AND** the cached tool listing is invalidated, so the next chat request is offered its `weather_` tools without a restart
+
+#### Scenario: Server stays down
+
+- **GIVEN** a `FAILED` client whose server stays down
+- **WHEN** several retry intervals pass
+- **THEN** the client stays `FAILED` and each attempt writes at most one DEBUG line and no WARN or ERROR line
+- **AND** each attempt ends within `app.mcp.startup.init-timeout`, also against a server that accepts the connection and never answers
+- **AND** chat requests in the meantime are answered without waiting for the retry
+
+#### Scenario: Only failed clients are contacted
+
+- **GIVEN** one client recorded `CONNECTED` and one client with no entry in the registry
+- **WHEN** a retry runs
+- **THEN** `initialize()` is called on neither of them
+
+#### Scenario: A broken client does not stop the others
+
+- **GIVEN** a client whose `getClientInfo()` call throws and a second client recorded `FAILED` whose server now answers
+- **WHEN** a retry runs
+- **THEN** no exception leaves the retry
+- **AND** the second client is recorded `CONNECTED`
+
+#### Scenario: Retry and stale-session reconnect of one client
+
+- **GIVEN** a background retry and a stale-session reconnect of the same client start at the same time
+- **WHEN** both run
+- **THEN** `initialize()` runs on that client at most once at a time
+- **AND** the stale-session reconnect skips its own handshake when the retry has already reconnected the client
+
+#### Scenario: Interval is a fixed delay on the one scheduler
+
+- **WHEN** the operator sets `app.mcp.reconnect.interval=7s` (environment variable `APP_MCP_RECONNECT_INTERVAL`)
+- **THEN** the retry is one fixed-delay task with an interval and an initial delay of 7 seconds, so two runs never overlap
+- **AND** the application context holds no `TaskScheduler` bean other than Spring Boot's auto-configured `taskScheduler`
+
 ### Requirement: Readiness banner renders per-server MCP status
 
 The readiness-log banner emitted by `StartupLogConfig` on

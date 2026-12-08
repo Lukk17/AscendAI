@@ -2,6 +2,7 @@ package com.lukk.ascend.ai.agent.service.provider;
 
 import com.lukk.ascend.ai.agent.config.properties.AiProviderProperties;
 import com.lukk.ascend.ai.agent.config.properties.AiProviderProperties.ProviderConfig;
+import io.micrometer.observation.ObservationRegistry;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +37,7 @@ public class ChatModelResolver {
 
     private final AiProviderProperties aiProviderProperties;
     private final ToolCallTracker toolCallTracker;
+    private final ObservationRegistry observationRegistry;
     private final Map<String, ChatModel> chatModels = new LinkedHashMap<>();
 
     @PostConstruct
@@ -91,11 +93,15 @@ public class ChatModelResolver {
                 .temperature(config.getTemperature())
                 .build();
 
-        return OpenAiChatModel.builder()
+        OpenAiChatModel chatModel = OpenAiChatModel.builder()
                 .openAiApi(openAiApi)
                 .defaultOptions(options)
                 .toolCallingManager(new TrackingToolCallingManager(ToolCallingManager.builder().build(), toolCallTracker))
+                .observationRegistry(observationRegistry)
                 .build();
+        chatModel.setObservationConvention(new ProviderChatModelObservationConvention(name));
+
+        return chatModel;
     }
 
     private AnthropicChatModel buildAnthropicChatModel(String name, ProviderConfig config) {
@@ -111,11 +117,15 @@ public class ChatModelResolver {
                 .maxTokens(config.getMaxTokens() != null ? config.getMaxTokens() : 4096)
                 .build();
 
-        return AnthropicChatModel.builder()
+        AnthropicChatModel chatModel = AnthropicChatModel.builder()
                 .anthropicApi(anthropicApi)
                 .defaultOptions(options)
                 .toolCallingManager(new TrackingToolCallingManager(ToolCallingManager.builder().build(), toolCallTracker))
+                .observationRegistry(observationRegistry)
                 .build();
+        chatModel.setObservationConvention(new ProviderChatModelObservationConvention(name));
+
+        return chatModel;
     }
 
     private ClientHttpRequestFactory buildRequestFactory(Long timeoutSeconds, boolean isHttp1Required) {

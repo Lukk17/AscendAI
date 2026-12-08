@@ -30,7 +30,7 @@ jobs:
       # compose.yaml), so wait on the actuator endpoint directly.
       - name: Wait for ascend-weather-mcp health
         run: |
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -fsS http://localhost:9998/actuator/health | grep -q '"status":"UP"'; then
               exit 0
             fi
@@ -87,7 +87,7 @@ jobs:
           # state requires a cold geocoding cache, so restart the container
           # between the previous specs and this one.
           docker restart ascend-weather-mcp
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -fsS http://localhost:9998/actuator/health | grep -q '"status":"UP"' && break
             sleep 5
           done
@@ -102,8 +102,33 @@ jobs:
   ascend-ocr:
     name: e2e / ascend-ocr (12 of 16 free specs)
     runs-on: ubuntu-latest
+    services:
+      # The object store is an external prerequisite in every AscendAI environment,
+      # not a docker-compose service. Provide it as a job-level service container
+      # instead; ascend-ocr already reaches host-bound services via
+      # host.docker.internal (extra_hosts: host-gateway is already set in the
+      # compose file), so no compose edit is needed to wire it up.
+      object-store:
+        image: floci/floci:2.4.0@sha256:5ee85db604c4aa74ac76e07ea5cc83086f37bb472bf3dbb97e34019e48efae9c
+        ports:
+          - 4566:4566
     steps:
       - uses: actions/checkout@v4
+
+      - name: Wait for the object store and seed the e2e fixture
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:4566/_floci/health; then
+              break
+            fi
+            if [ "$i" = "30" ]; then
+              echo "::error::object store did not answer in time"
+              exit 1
+            fi
+            sleep 2
+          done
+          curl -fsS -X PUT "http://localhost:4566/e2e-fixtures"
+          curl -fsS -X PUT -H "Content-Type: image/png" --data-binary "@apps/ascend-ocr/e2e/fixtures/argent-saga-chronicles-page1.png" "http://localhost:4566/e2e-fixtures/argent-saga-chronicles-page1.png"
 
       # First build is 5-15 minutes: the PaddlePaddle wheels are heavy and
       # the model cache is prefetched in the builder stage (see ascend-ocr
@@ -116,7 +141,7 @@ jobs:
       # The OCR specs need the default-language engine warm, which is /ready.
       - name: Wait for OCR engine warm-up
         run: |
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             if curl -fsS http://localhost:7022/ready | grep -q '"status":"ready"'; then
               exit 0
             fi
@@ -213,16 +238,16 @@ jobs:
       - name: Generate ephemeral SEARXNG_SECRET
         run: echo "SEARXNG_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
-      - name: Build and start searxng, flaresolverr, ascend-web-hunter
-        run: docker compose up -d --build --wait searxng flaresolverr ascend-web-hunter
+      - name: Build and start searxng, ascend-web-hunter, ascend-web-hunter-edge
+        run: docker compose up -d --build --wait searxng ascend-web-hunter ascend-web-hunter-edge
 
       - name: Install Bruno CLI
         run: npm install -g @usebruno/cli
 
-      # Spec 11 (captcha-solve-and-capture) is excluded: it requires a human to
-      # tick the hCaptcha widget on the democaptcha demo form through NoVNC
-      # (the captured hmt_id cookie is the proof), and cannot run unattended
-      # on a hosted runner.
+      # Specs 11 (captcha-solve-and-capture) and 24 (fake-login-capture) are
+      # excluded: they need the e2e fake site, a NoVNC window and the NoVNC
+      # click driver in the web-hunter virtual environment, which this job
+      # does not start.
       - name: Run free e2e specs
         working-directory: docs/api/request/AscendAI
         run: |
@@ -269,8 +294,8 @@ jobs:
 
           # Seed the saucedemo session. The harness is not in the image, so
           # copy it in, then run it inside the container.
-          docker cp ../../../../apps/ascend-web-hunter/e2e/harness/seed_authenticated_session.py ascend-web-hunter:/tmp/seed.py
-          docker exec -e PYTHONPATH=/app -w /app ascend-web-hunter python /tmp/seed.py
+          docker compose cp ../../../../apps/ascend-web-hunter/e2e/harness/seed_authenticated_session.py ascend-web-hunter:/tmp/seed.py
+          docker compose exec -T -e PYTHONPATH=/app -w /app ascend-web-hunter python /tmp/seed.py
 
           # Call 2 reads the same page again after the seeded login.
           bru run "web-hunter/testing/auth-read-secure.yml" --env ascend-local
@@ -283,8 +308,9 @@ jobs:
           # Spec 12: clearance-reuse. Same Cloudflare-protected site as spec 6,
           # so it runs after it. The spec's own Reset state drops the stored
           # session and the reader's in-process read cache for the domain, so
-          # Call 1 goes through FlareSolverr and stores a fresh clearance
-          # instead of being answered from the cache spec 6 just filled. Redis
+          # Call 1 escalates past the blocked curl tiers to a browser tier,
+          # which solves the challenge and stores a fresh clearance, instead
+          # of being answered from the cache spec 6 just filled. Redis
           # is a job service here with no fixed container name, so the session
           # clear endpoint, which drops both, stands in for the spec's
           # docker exec delete. Call 2 reads the same page under a different
@@ -299,7 +325,7 @@ jobs:
 
       - name: Dump ascend-web-hunter logs on failure
         if: failure()
-        run: docker logs ascend-web-hunter
+        run: docker compose logs ascend-web-hunter ascend-web-hunter-edge
 
   ascend-memory:
     name: e2e / ascend-memory (2 of 6 free specs)

@@ -1,0 +1,48 @@
+info:
+  name: 6-walled-file
+  type: http
+  seq: 48
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Ascend-Tenant
+      value: default
+  body:
+    type: json
+    data: |-
+      {
+        "url": "http://{{fake_site_allowed_url}}:7031/walled-file.pdf",
+        "expected_type": "pdf"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        function problem(code, status) {
+            expect(res.getHeader("content-type")).to.contain("application/problem+json");
+            const b = res.getBody();
+            expect(b.code).to.equal(code);
+            expect(b.status).to.equal(status);
+            expect(b.type).to.equal("https://ascend.ai/errors/" + code.replace(/_/g, "-"));
+            expect(b.detail).to.be.a("string").and.not.empty;
+            expect(b.instance).to.be.a("string").and.not.empty;
+            expect(b.traceId).to.match(/^[0-9a-f]{32}$/);
+        }
+
+        test("Status code is 428 with a NoVNC link", function () {
+            expect(res.getStatus()).to.equal(428);
+            problem("human_intervention_required", 428);
+            expect(res.getBody().vnc_url).to.be.a("string").and.not.empty;
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

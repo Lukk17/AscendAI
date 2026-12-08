@@ -73,12 +73,16 @@ When `SemanticMemoryExtractor` extracts N facts and inserts them into AscendMemo
 
 ### Requirement: SemanticMemoryItem deserializes mem0 response fields
 
-`SemanticMemoryItem` SHALL map the JSON fields returned by AscendMemory's mem0-backed `/api/v1/memory/search` response onto its record components, even though they use different names. Specifically: JSON `memory` → record `text`, JSON `user_id` → record `userId`, JSON `created_at` → record `createdAt`. Without this mapping, retrieved items deserialize with `null` `text`, the assembler drops every item, and the model never sees the user's stored facts even though `Received N semantic memory items` was logged with N>=1.
+`SemanticMemoryItem` SHALL map the JSON fields returned by AscendMemory's mem0-backed `/api/v1/memory/search` response onto its record components, even though they use different names.
 
 #### Scenario: Mem0 search payload deserializes into a non-empty SemanticMemoryItem
 
 - **WHEN** AscendMemory returns `[{"id":"abc","memory":"User's name is Luke","score":0.91,"user_id":"frosty","created_at":"2026-05-08T09:15:41Z","metadata":{}}]`
 - **THEN** `SemanticMemoryClient.search(...)` returns a list of one `SemanticMemoryItem` with `text() = "User's name is Luke"`, `userId() = "frosty"`, and a non-null `createdAt`
+
+### Requirement: The mem0 field names map to the record components
+
+Specifically: `SemanticMemoryItem` SHALL map JSON `memory` → record `text`, JSON `user_id` → record `userId`, JSON `created_at` → record `createdAt`. Without this mapping, retrieved items deserialize with `null` `text`, the assembler drops every item, and the model never sees the user's stored facts even though `Received N semantic memory items` was logged with N>=1.
 
 #### Scenario: ChatContextAssembler injects retrieved facts into the SystemMessage
 

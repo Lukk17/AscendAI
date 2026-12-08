@@ -11,12 +11,9 @@ document is.
 
 ### Requirement: Every document is submitted for later collection
 
-The service SHALL accept a document for processing and answer immediately with an identifier for the work, instead
-of holding the caller until the document has been read. This SHALL be the only way a document is read: there SHALL
-be no length, parameter or surface at which the service answers a submission with the document's content. The answer
-SHALL state that the work was accepted rather than completed, SHALL carry the identifier, and SHALL tell the caller
-where the work's state can be read. The identifier SHALL be unguessable, so that possession of it is what grants
-access to the result.
+The service SHALL accept a document for processing and answer immediately with an identifier for the work, instead of
+holding the caller until the document has been read. This SHALL be the only way a document is read: there SHALL be no
+length, parameter or surface at which the service answers a submission with the document's content.
 
 #### Scenario: Submission answers before the work is done
 
@@ -36,6 +33,12 @@ access to the result.
 - **WHEN** the operations each surface offers are enumerated
 - **THEN** neither surface offers any operation that answers with a document's content in the same call that
   supplied the document
+
+### Requirement: The submission answer carries an unguessable identifier
+
+The answer SHALL state that the work was accepted rather than completed, SHALL carry the identifier, and SHALL tell the
+caller where the work's state can be read. The identifier SHALL be unguessable, so that possession of it is what grants
+access to the result.
 
 #### Scenario: The identifier is the credential
 
@@ -90,11 +93,9 @@ SHALL be terminal, so a caller that reads one never has to read again.
 ### Requirement: The result is a Markdown document in object storage and the state carries its address
 
 The recognised text of a successful reading SHALL be written to the platform's object storage as a single Markdown
-document, one object per piece of work, and SHALL NOT be carried in the state a caller polls. The state of
-successful work SHALL carry enough to fetch that object both by a caller that can address the storage directly and
-by a caller that cannot, and the address SHALL NOT outlive the object it points at. The object SHALL be written
-before the work is recorded as successful, so that success always has a result behind it. The size of a state
-answer SHALL NOT grow with the document's page count in any state.
+document, one object per piece of work, and SHALL NOT be carried in the state a caller polls. The state of successful
+work SHALL carry enough to fetch that object both by a caller that can address the storage directly and by a caller that
+cannot, and the address SHALL NOT outlive the object it points at.
 
 #### Scenario: The result is fetchable
 
@@ -111,6 +112,16 @@ answer SHALL NOT grow with the document's page count in any state.
 - **AND** each page is separated by a heading naming its page number
 - **AND** it carries nothing else, so a caller can index it as the document's text without stripping anything first
 
+#### Scenario: The link cannot outlive the result
+
+- **WHEN** the state of successful work is read shortly before its retention window ends
+- **THEN** the link it carries expires no later than the stored object does
+
+### Requirement: The result is stored before success is recorded, and a state stays small
+
+The object SHALL be written before the work is recorded as successful, so that success always has a result behind it.
+The size of a state answer SHALL NOT grow with the document's page count in any state.
+
 #### Scenario: A polled state stays small
 
 - **WHEN** the state of a document at the page ceiling is read, both while running and after it succeeded
@@ -121,11 +132,6 @@ answer SHALL NOT grow with the document's page count in any state.
 - **WHEN** the result object cannot be stored
 - **THEN** the work is never reported as successful
 - **AND** it finishes unsuccessfully with a reason that says the result store was at fault rather than the document
-
-#### Scenario: The link cannot outlive the result
-
-- **WHEN** the state of successful work is read shortly before its retention window ends
-- **THEN** the link it carries expires no later than the stored object does
 
 ### Requirement: Work in flight can be listed
 
@@ -161,10 +167,8 @@ queue's own document bound plus the one running document, so it needs no paging.
 
 Every state that is not terminal SHALL carry a hint saying how long the caller should wait before reading the state
 again. The hint SHALL be derived from the work still ahead of the document, each page at its own engine's per-page
-allowance, SHALL
-never ask a caller to read more than once a second, and SHALL never ask a caller to leave a finished result
-uncollected for longer than a short bounded interval. A terminal state SHALL NOT carry the hint, so that its absence
-is itself the signal that there is nothing left to ask.
+allowance, SHALL never ask a caller to read more than once a second, and SHALL never ask a caller to leave a finished
+result uncollected for longer than a short bounded interval.
 
 #### Scenario: A hint while the work is waiting or running
 
@@ -176,6 +180,10 @@ is itself the signal that there is nothing left to ask.
 
 - **WHEN** the state is read early in a long document and again near its end
 - **THEN** the later hint is no longer than the earlier one
+
+### Requirement: A terminal state carries no poll hint
+
+A terminal state SHALL NOT carry the hint, so that its absence is itself the signal that there is nothing left to ask.
 
 #### Scenario: No hint on a terminal state
 
@@ -323,11 +331,10 @@ the same listing content. Neither surface SHALL offer an operation, a state or a
 
 ### Requirement: The synchronous request is removed
 
-The service SHALL NOT offer an operation that answers a submission with the document's content. The REST endpoint
-that did so SHALL answer with a gone status and a distinct code naming the submission operation that replaces it,
-for one documented release window, so that a caller compiled against the old URL learns what happened rather than
-reading a not-found. The MCP tool that did so SHALL NOT be advertised at all, because a tool catalogue is discovered
-on every connection and an advertised tool costs every caller context on every request.
+The service SHALL NOT offer an operation that answers a submission with the document's content. The REST endpoint that
+did so SHALL answer with a gone status and a distinct code naming the submission operation that replaces it, for one
+documented release window, so that a caller compiled against the old URL learns what happened rather than reading a
+not-found.
 
 #### Scenario: A caller written before this capability existed
 
@@ -335,13 +342,18 @@ on every connection and an advertised tool costs every caller context on every r
 - **THEN** the service answers with the gone status and the removal code
 - **AND** the message names the submission operation that replaces it
 
+#### Scenario: No submission answers with page content
+
+- **WHEN** a document is submitted on either surface
+- **THEN** the answer carries an identifier and no page content
+
+### Requirement: The removed MCP tool is not advertised
+
+The MCP tool that did so SHALL NOT be advertised at all, because a tool catalogue is discovered on every connection and
+an advertised tool costs every caller context on every request.
+
 #### Scenario: The removed tool is not advertised
 
 - **WHEN** the MCP tool catalogue is listed
 - **THEN** it offers the submit, status, list and cancel tools
 - **AND** it does not offer the removed synchronous tool under any name
-
-#### Scenario: No submission answers with page content
-
-- **WHEN** a document is submitted on either surface
-- **THEN** the answer carries an identifier and no page content

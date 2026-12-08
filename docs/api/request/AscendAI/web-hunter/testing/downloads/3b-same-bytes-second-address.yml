@@ -1,0 +1,38 @@
+info:
+  name: 3b-same-bytes-second-address
+  type: http
+  seq: 44
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantA}}"
+  body:
+    type: json
+    data: |-
+      {
+        "url": "http://{{fake_site_allowed_url}}:7031/files/canary.pdf?mirror=2",
+        "expected_type": "pdf"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 200, deduplicated under the same id", function () {
+            expect(res.getStatus()).to.equal(200);
+            const b = res.getBody();
+            expect(b.download_id).to.equal(bru.getEnvVar("dlDownloadId"));
+            expect(b.deduplicated).to.equal(true);
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

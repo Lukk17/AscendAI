@@ -55,6 +55,12 @@ provider reconnects it once and retries discovery, serialised per client so two 
 `initialize()` on the same client at the same time. A client that still fails after that is demoted to `FAILED` in
 the registry, so it drops out of the connected set instead of costing every later request a failed discovery.
 
+`McpReconnectScheduler` retries every `FAILED` client, whether it failed at boot or was demoted later, once every
+`app.mcp.reconnect.interval` (default `60s`) on Spring Boot's task scheduler. It uses the same timed handshake and the
+same per-client gate as the stale-session reconnect (`McpClientHandshake`), so the two never initialise one client at
+the same time. A success records the client `CONNECTED`, which changes the connected set, so the next prompt is offered
+its tools. A failure leaves it `FAILED` and logs at `DEBUG` only. See the 2026-12-07 amendment of ADR-008.
+
 The readiness banner shows one line per configured MCP server under `MCP servers:`, with `[Connected]` or `[FAILED]`
 status markers and an `Aggregate: N/M connected` summary line. This replaces the previous `MCP tools:` single-line
 summary.

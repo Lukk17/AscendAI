@@ -8,18 +8,18 @@
 graph TB
     subgraph "Developer Machine (Host)"
         LMStudio["LM Studio :1234"]
-        Agent["ascend-agent :9917<br/>(java -jar)"]
-        Weather["ascend-weather-mcp :9998<br/>(java -jar)"]
     end
 
     subgraph "External Prerequisites"
         Postgres["PostgreSQL :5432"]
         Redis["Redis :6379"]
         Qdrant["Qdrant :6333/6334"]
-        S3["S3-compatible storage :9070/9071"]
+        S3["S3-compatible storage :4566"]
     end
 
     subgraph "Compose project: ascend-ai (compose.yaml)"
+        Agent["ascend-agent :9917<br/>(container)"]
+        Weather["ascend-weather-mcp :9998<br/>(container)"]
         AudioScribe["ascend-audio-scribe :7017"]
         Memory["AscendMemory :7020"]
         PaddleOCR["ascend-ocr :7022"]
@@ -28,9 +28,9 @@ graph TB
     end
 
     subgraph "Compose project: ascend-scrapper (compose.ascend-web-hunter.yaml)"
-        WebHunter["ascend-web-hunter :7021"]
+        Edge["ascend-web-hunter-edge<br/>127.0.0.1:7021 published, :7900"]
+        WebHunter["ascend-web-hunter copies<br/>:7021 inside the stack only"]
         SearXNG["SearXNG :9020"]
-        Flare["FlareSolverr :8191"]
         Ngrok["ngrok-ascend-web-hunter"]
     end
 
@@ -57,10 +57,18 @@ graph TB
     Agent -.-> Gemini
     Agent -.-> Anthropic
     Agent -.-> MiniMax
+    Edge --> WebHunter
+    Ngrok --> Edge
     WebHunter --> SearXNG
-    WebHunter --> Flare
     Memory --> Qdrant
 ```
+
+ascend-agent runs as the container `ascend-agent` of [compose.yaml](../../../compose.yaml), published on host port
+`AGENT_HOST_PORT` (default 9917), and reaches the ascend-web-hunter copies directly by the compose service name, not
+through the edge proxy. To run it on the host instead, for IDE debugging with breakpoints, first stop that one
+container with `docker compose stop ascend-agent`, because both use port 9917, then start it from `apps/ascend-agent`
+with `./gradlew bootRun`. ascend-weather-mcp runs as the container `ascend-weather-mcp` of the same file, published
+on host port `WEATHER_MCP_HOST_PORT` (default 9998).
 
 ---
 
@@ -68,21 +76,21 @@ graph TB
 
 | Service           | Port(s)         | Type                  | Runs in                |
 | :---------------- | :-------------- | :-------------------- | :--------------------- |
-| ascend-agent       | 9917            | Main API gateway      | Host JVM               |
-| ascend-weather-mcp | 9998            | MCP server            | Host JVM               |
+| ascend-agent       | 9917            | Main API gateway      | Docker                 |
+| ascend-weather-mcp | 9998            | MCP server            | Docker                 |
 | LM Studio         | 1234            | Local LLM             | Host                   |
 | ascend-audio-scribe       | 7017            | MCP server            | Docker                 |
-| ascend-web-hunter   | 7021            | MCP server            | Docker                 |
+| ascend-web-hunter-edge | 7021 (published on 127.0.0.1) | Edge proxy and NoVNC router | Docker |
+| ascend-web-hunter   | 7021 (inside the stack only) | MCP server   | Docker                 |
 | AscendMemory      | 7020            | REST + MCP            | Docker                 |
 | ascend-ocr        | 7022            | MCP server            | Docker                 |
 | Docling Serve     | 5001            | Document conversion   | Docker                 |
 | Unstructured API  | 9080            | Document parsing      | Docker                 |
 | SearXNG           | 9020            | Meta search           | Docker                 |
-| FlareSolverr      | 8191            | Cloudflare bypass     | Docker                 |
 | PostgreSQL        | 5432            | Database              | External prerequisite  |
 | Redis             | 6379            | Cache                 | External prerequisite  |
 | Qdrant            | 6333 / 6334     | Vector DB             | External prerequisite  |
-| S3-compatible storage | 9070 / 9071 | Object storage        | External prerequisite  |
+| S3-compatible storage | 4566        | Object storage        | External prerequisite  |
 
 ---
 

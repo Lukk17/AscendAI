@@ -71,7 +71,7 @@ class ChatExecutorBranchCoverageTest {
 
     @BeforeEach
     void setUpDefaults() {
-        PromptCacheStrategy noop = new NoopPromptCacheStrategy(PROVIDER, new SimpleMeterRegistry());
+        PromptCacheStrategy noop = new NoopPromptCacheStrategy(PROVIDER);
         when(cacheStrategyResolver.resolve(any())).thenReturn(noop);
         when(chatModelResolver.resolve(PROVIDER)).thenReturn(chatModel);
         when(toolCallbackProvider.getToolCallbacks()).thenReturn(new FunctionToolCallback[0]);

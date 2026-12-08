@@ -1,5 +1,8 @@
 """Tests for per-domain metric label with cardinality cap (task 7.2)."""
 
+import time
+from collections.abc import Iterator
+
 import pytest
 
 import src.observability.domain_label as dl_module
@@ -7,7 +10,7 @@ from src.observability.domain_label import domain_label
 
 
 @pytest.fixture(autouse=True)
-def reset_seen_domains() -> None:
+def reset_seen_domains() -> Iterator[None]:
     """Clear the module-level seen-domains set between tests."""
     dl_module._seen_domains.clear()
     yield
@@ -74,7 +77,7 @@ def test_domain_label_bare_hostname_without_scheme() -> None:
 
 def test_domain_label_ip_address_fallback() -> None:
     """When tldextract cannot extract a registrable domain (e.g. bare IP), the
-    fallback extracts the host from the URL string via split('/')."""
+    fallback is the host of the URL, without its user, password or port."""
     # when
     result = domain_label("http://192.168.1.1/path")
 
@@ -95,3 +98,47 @@ def test_strategy_counter_includes_domain_label() -> None:
 
     # then
     assert 'domain="example.com"' in payload
+
+
+def test_a_host_under_a_private_suffix_is_labelled_by_its_site_as_a_stored_session_is() -> None:
+    # when
+    labels = [domain_label("https://alice.github.io/"), domain_label("https://bob.github.io/")]
+
+    # then
+    assert labels == ["alice.github.io", "bob.github.io"]
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        pytest.param("xn--a-" + "a" * 200_000 + ".com", id="a-punycode-label-of-200000-characters"),
+        pytest.param("a" * 64 + ".com", id="a-label-of-64-characters"),
+        pytest.param(".".join(["a"] * 130) + ".com", id="a-host-of-263-characters"),
+    ],
+)
+def test_a_host_no_site_can_have_is_labelled_other_within_one_second(host: str) -> None:
+    # given
+    started = time.perf_counter()
+
+    # when
+    label = domain_label(f"https://{host}/")
+
+    # then
+    assert time.perf_counter() - started < 1.0
+    assert label == "other"
+
+
+@pytest.mark.parametrize(
+    ("url", "label"),
+    [
+        pytest.param("http://user:secret@1.2.3.4/a", "1.2.3.4", id="an-address-with-user-and-password"),
+        pytest.param("http://secret@[2001:db8::1]:8080/", "2001:db8::1", id="an-ipv6-address-with-a-user"),
+    ],
+)
+def test_the_label_of_an_address_carries_no_user_or_password(url: str, label: str) -> None:
+    # when
+    found = domain_label(url)
+
+    # then
+    assert found == label
+    assert "secret" not in found

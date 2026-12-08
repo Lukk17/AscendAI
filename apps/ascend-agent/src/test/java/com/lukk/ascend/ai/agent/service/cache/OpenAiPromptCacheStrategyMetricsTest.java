@@ -43,31 +43,6 @@ class OpenAiPromptCacheStrategyMetricsTest {
     }
 
     @Test
-    @DisplayName("recordOutcome registers prompt_cache.tokens.total counter with provider=openai tag")
-    void recordOutcome_RegistersTokensTotalCounter() {
-        // given
-        MeterRegistry registry = new SimpleMeterRegistry();
-        OpenAiPromptCacheStrategy strategy = new OpenAiPromptCacheStrategy("openai", registry);
-
-        OpenAiApi.Usage.PromptTokensDetails details = new OpenAiApi.Usage.PromptTokensDetails(0, 128);
-        OpenAiApi.Usage native_ = new OpenAiApi.Usage(100, 1024, 1124, details, null);
-        Usage usage = new DefaultUsage(1024, 100, 1124, native_);
-        ChatResponseMetadata md = ChatResponseMetadata.builder().usage(usage).build();
-        ChatResponse response = mock(ChatResponse.class);
-        when(response.getMetadata()).thenReturn(md);
-
-        // when
-        strategy.recordOutcome("user", response);
-
-        // then
-        Counter counter = registry.find("prompt_cache.tokens.total")
-                .tag("provider", "openai")
-                .counter();
-        assertThat(counter).isNotNull();
-        assertThat(counter.count()).isGreaterThan(0.0);
-    }
-
-    @Test
     @DisplayName("recordOutcome registers prompt_cache.tokens.read for gemini provider with expected tag")
     void recordOutcome_GeminiProvider_TagsCorrectly() {
         // given

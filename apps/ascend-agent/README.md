@@ -144,7 +144,10 @@ Before running the application, ensure the support services are reachable.
 The monorepo's [compose.yaml](../../compose.yaml) brings up the in-stack services. External prerequisites
 (PostgreSQL, Redis, Qdrant, object storage) are run on the host or in cloud.
 
-- **Object storage** (locally: Floci). S3-compatible storage for file ingestion. Ports `9070` (API), `9071` (web UI).
+- **Object storage** (locally: Floci). S3-compatible storage for file ingestion. Port `4566` by
+  default. When the store listens elsewhere, set `OBJECT_STORE_S3_ENDPOINT` (the address a container reaches) and
+  `OBJECT_STORE_S3_PUBLIC_ENDPOINT` (the address the host reaches) in the root `.env`, see
+  [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 - **Qdrant.** Vector database for embeddings.
 - **Unstructured API.** Document parsing for PDFs / PPTX / etc.
 - **PostgreSQL.** Metadata store (schema `ascend_ai`).
@@ -168,9 +171,9 @@ The agent includes an ingestion pipeline for processing S3 bucket files on deman
 #### 1. S3 Storage
 
 - **Bucket name.** `knowledge-base`. Created automatically on startup if missing.
-- **UI.** [http://localhost:9071](http://localhost:9071).
+- **UI.** [http://localhost:4500](http://localhost:4500), served by the separate `floci-ui` container of the local development stack.
 - **User / password.** `admin` / `password`. The object store does not validate credentials, so any value works; these match `application.yaml`.
-- **Uploads.** Via the object-store web UI, or a plain `curl -X PUT --data-binary "@file" http://localhost:9070/knowledge-base/<path>`. The object store needs no signing and no client.
+- **Uploads.** Via the object-store web UI, or a plain `curl -X PUT --data-binary "@file" http://localhost:4566/knowledge-base/<path>`. The object store needs no signing and no client.
 
 #### 2. File routing and supported types
 
@@ -208,7 +211,7 @@ docker compose up -d --build
 
 External prerequisites (PostgreSQL, Redis, Qdrant, object storage) must already be running on the host. They aren't part of
 compose. Compose itself brings up the application services (ascend-memory, ascend-web-hunter, ascend-audio-scribe, etc.)
-plus the support stack (SearXNG, FlareSolverr, Docling, Unstructured).
+plus the support stack (SearXNG, Docling, Unstructured).
 
 #### 2. Run the ascend-ai-agent
 
@@ -354,8 +357,9 @@ in [docs/DEFECT_REGISTER.md](../../docs/DEFECT_REGISTER.md) records the run.
 The capture reads one page on the OCR engine, so it runs alone, with no end-to-end runner of any suite active. It needs:
 
 - ascend-ocr on port 7022, answering `ready` on `/ready`.
-- The object store on port 9070. The compose stack signs result links for `http://localhost:9070`
-  (`OCR_RESULT_S3_PUBLIC_ENDPOINT`), so the link works from the host.
+- The object store on port 4566. The compose stack signs result links for `http://localhost:4566`
+  (`OCR_RESULT_S3_PUBLIC_ENDPOINT`, set from `OBJECT_STORE_S3_PUBLIC_ENDPOINT` in the root `.env`), so the link
+  works from the host.
 - `curl`. In PowerShell, call it as `curl.exe`, because `curl` in Windows PowerShell 5.1 is an alias for
   `Invoke-WebRequest`. On Unix, `jq` reads the answers.
 
@@ -615,6 +619,11 @@ app:
 The readiness banner lists each configured MCP server with a `[Connected]` or `[FAILED]` status marker under
 `MCP servers:`, followed by an `Aggregate: N/M connected` counter. FAILED clients' tools are not advertised to the
 LLM; the agent still serves requests using the remaining providers and MCP servers.
+
+A `FAILED` server is retried in the background every `app.mcp.reconnect.interval` (default `60s`, environment variable
+`APP_MCP_RECONNECT_INTERVAL`), so a server that starts after the agent is connected within one interval with no agent
+restart. A successful retry writes one INFO line naming the server, and its tools are offered from the next prompt on.
+See [ADR-008](docs/architecture/decisions/ADR-008-mcp-startup-tolerance.md).
 
 `spring.ai.mcp.client.toolcallback.enabled` is set to `false` so Spring AI's own unfiltered tool-callback provider
 never enters the context. `FilteredToolCallbackProvider` is then the only `ToolCallbackProvider` bean, and a FAILED

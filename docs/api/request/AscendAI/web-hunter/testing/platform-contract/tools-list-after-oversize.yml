@@ -1,0 +1,56 @@
+info:
+  name: tools-list-after-oversize
+  type: http
+  seq: 110
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/mcp"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: Accept
+      value: application/json, text/event-stream
+  body:
+    type: json
+    data: |-
+      {
+        "jsonrpc": "2.0",
+        "id": 110,
+        "method": "tools/list"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 200", function () {
+            expect(res.getStatus()).to.equal(200);
+        });
+        test("lists the eleven core tools plus all eight download tools or none of them", function () {
+            const sseBody = res.getBody();
+            const dataLine = String(sseBody).split("\n").find(function (line) { return line.indexOf("data:") === 0; });
+            const envelope = JSON.parse(dataLine.replace(/^data:\s*/, ""));
+            const names = envelope.result.tools.map(function (tool) { return tool.name; });
+            const core = ["web_search", "web_read", "session_establish", "session_interventions", "session_cancel_intervention", "session_status", "session_clear", "crawl_submit", "crawl_job_status", "crawl_list_jobs", "crawl_cancel_job"];
+            const download = ["web_download_file", "web_download_get", "web_download_list", "web_download_delete", "web_download_keep", "web_download_kept_get", "web_download_kept_list", "web_download_kept_delete"];
+            core.forEach(function (toolName) {
+                expect(names, "core tool " + toolName).to.include(toolName);
+            });
+            names.filter(function (name) { return core.indexOf(name) === -1; }).forEach(function (name) {
+                expect(download, "tool " + name + " is neither a core tool nor a download tool").to.include(name);
+            });
+            expect([core.length, core.length + download.length], "tool count").to.include(names.length);
+            if (names.length === core.length + download.length) {
+                download.forEach(function (toolName) {
+                    expect(names, "download tool " + toolName).to.include(toolName);
+                });
+            }
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

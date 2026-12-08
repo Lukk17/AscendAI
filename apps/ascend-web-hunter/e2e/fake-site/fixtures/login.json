@@ -1,0 +1,5 @@
+{
+  "purpose": "TEST VALUES ONLY. The account of the e2e fake login site under /app/. Not a real account and not a secret.",
+  "username": "e2e-user",
+  "password": "e2e-test-password-1"
+}

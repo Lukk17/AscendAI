@@ -1,0 +1,39 @@
+info:
+  name: download-keep
+  type: http
+  seq: 14
+
+http:
+  method: POST
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads/{{downloadId}}/keep"
+  headers:
+    - name: X-Ascend-Tenant
+      value: default
+  body:
+    type: json
+    data: |-
+      {
+        "file_name": "lm317-kept.pdf"
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("Status code is 201 for a new kept file or 200 for one that exists", function () {
+            expect([200, 201]).to.include(res.getStatus());
+        });
+        test("the kept record carries kept_at and a link", function () {
+            const b = res.getBody();
+            expect(b.download_id).to.equal(bru.getVar("downloadId"));
+            expect(b.kept_at).to.be.a("string").and.not.empty;
+            expect(b.download_url).to.be.a("string").and.not.empty;
+            expect(b).to.not.have.property("deduplicated");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

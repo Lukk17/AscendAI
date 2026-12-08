@@ -1,0 +1,38 @@
+info:
+  name: 2-read-the-link
+  type: http
+  seq: 42
+
+http:
+  method: GET
+  url: "{{protocol}}://{{baseUrl}}:7021/api/v2/web/downloads/{{dlDownloadId}}"
+  headers:
+    - name: X-Ascend-Tenant
+      value: "{{dlTenantA}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("dlDownloadId was passed with --env-var", function () {
+            expect(bru.getEnvVar("dlDownloadId")).to.match(/^[0-9a-f]{64}$/);
+        });
+        test("Status code is 200 for the requested id", function () {
+            expect(res.getStatus()).to.equal(200);
+            expect(res.getBody().download_id).to.equal(bru.getEnvVar("dlDownloadId"));
+        });
+        test("the link is signed for at most 24 hours", function () {
+            const b = res.getBody();
+            const expires = /[?&]X-Amz-Expires=(\d+)(?:&|$)/.exec(b.download_url);
+            expect(expires).to.not.equal(null);
+            expect(Number(expires[1])).to.be.at.most(86400);
+            expect(Date.parse(b.link_expires_at) - Date.now()).to.be.at.most(86400 * 1000);
+            expect(b.storage.key).to.equal("tenant/e2e-dl-a/downloads/" + b.download_id + "/content");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

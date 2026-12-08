@@ -12,13 +12,13 @@ Hermetic: owns the `frostyPromptCacheAnthropicTest` chat-history rows.
 
 Check Bruno CLI, ascend-ai-agent `/actuator/health`, Postgres + Redis healthy.
 
-Check the `ASCEND_ANTHROPIC_API_KEY` env var is configured for the running ascend-ai-agent.
+Check the `ASCEND_ANTHROPIC_API_KEY` secret is configured for the running ascend-ai-agent.
 
 ```bash
-docker exec ascend-agent sh -c '[ -n "$ASCEND_ANTHROPIC_API_KEY" ] && echo present || echo missing'
+docker exec ascend-agent sh -c '[ -s /run/secrets/ASCEND_ANTHROPIC_API_KEY ] && echo present || echo missing'
 ```
 
-Should print `present`. Never `printenv` the raw value, even truncated. This check proves the variable is set
+Should print `present`. Never print the raw value, even truncated. This check proves the secret file holds a key
 without printing any of it.
 
 ## Reset state

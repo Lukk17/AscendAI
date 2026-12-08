@@ -55,7 +55,7 @@ Expect nothing printed, which means the code default of 100, or a value of at le
 Check the object store is reachable.
 
 ```bash
-curl -fsS http://localhost:9070/_floci/health
+curl -fsS http://localhost:4566/_floci/health
 ```
 
 Expect HTTP 200 with `"s3":"running"` in the JSON body.
@@ -73,7 +73,7 @@ Never issue a command that sweeps buckets instead of naming one, because the sam
 projects on this machine.
 
 ```bash
-curl -fsS "http://localhost:9070/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:9070/ocr-results/{}"
+curl -fsS "http://localhost:4566/ocr-results?list-type=2" | grep -o "<Key>[^<]*</Key>" | sed -e "s/<Key>//" -e "s|</Key>||" | xargs -I {} curl -fsS -X DELETE "http://localhost:4566/ocr-results/{}"
 ```
 
 Confirm the service is idle before starting.
@@ -82,7 +82,7 @@ Confirm the service is idle before starting.
 curl -fsS http://localhost:7022/ready
 ```
 
-Expect `"status":"ready"`, `"jobs_queued":0` and `"jobs_running":0`.
+Expect `"status":"ready"` with `checks.jobs` reporting zero `queued` and zero `running`.
 
 ## Run
 
@@ -188,8 +188,8 @@ Step 6:
 
 Step 7:
 
-- Within 60 seconds of the cancel, `status` reads `ready` with `jobs_queued` 0 and `jobs_running` 0. The cancelled
-  document is not running any more.
+- Within 60 seconds of the cancel, `status` reads `ready` with `checks.jobs` reporting zero `queued` and zero
+  `running`. The cancelled document is not running any more.
 
 Step 8:
 

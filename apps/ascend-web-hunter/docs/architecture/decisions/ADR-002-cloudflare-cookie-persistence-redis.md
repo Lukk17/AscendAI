@@ -4,6 +4,29 @@
 
 Accepted - 2026-05-31
 
+## Amendment, 2026-10-20 (remove-flaresolverr-tier)
+
+FlareSolverr is no longer a session writer: the strategy that saved its
+clearances is deleted with the `PRODUCED_BY_FLARESOLVERR` constant, and
+records it stored get no special handling and no migration. Cookie
+persistence itself is unchanged. The rest of this record is unchanged.
+See [ADR-018](ADR-018-flaresolverr-tier-removed.md).
+
+## Amendment, 2026-11-16 (owner decision 97)
+
+The key domain counts the private part of the Public Suffix List (`include_psl_private_domains=True`, in
+`registrable_site` of `src/session/site.py`), so two owners of one private suffix get two keys:
+`alice.github.io` and `bob.github.io` no longer share `github.io`. A session stored before this amendment under such
+an owner is no longer found and must be stored once more. The stored cookies are replayed per request with their
+domain, path and Secure flag, as ADR-012 records. The rest of this record is unchanged.
+
+## Amendment, 2026-11-17 (the flat session reader is removed)
+
+`CookieManager.get_session_data` and its flat cookie helper `_extract_flat_cookies` are removed, because nothing
+called them. The Decision and Related sections below name `get_session_data` as the reader of the curl tiers. Those
+tiers read the stored session through `cookie_manager.get_stored_cookies`, matched per request as ADR-012 records.
+The rest of this record is unchanged.
+
 ## Context
 
 Cloudflare clearance cookies (`cf_clearance`) are short-lived session tokens that prove a client has passed a
@@ -38,9 +61,10 @@ The payload stored per domain is:
 {"cookies": {"cf_clearance": "...", ...}, "user_agent": "Mozilla/5.0 ..."}
 ```
 
-If Redis is unavailable (connection failure at init or per-call), `CookieManager` falls back to an in-process
-`_memory_store` dict. This means a single-instance deployment continues to function without Redis, at the cost
-of losing cookie state across restarts and across instances.
+Until the twenty-eighth amendment of ADR-022 (2026-12-02), `CookieManager` fell back to an in-process
+`_memory_store` dict when it had no Redis client. It now has none: the service needs Redis and refuses to start
+without a `REDIS_URL`, a Redis failure during a read answers that no session is stored, and a Redis failure during a
+write writes nothing and logs one error line. See ADR-022 D10.
 
 Strategies that acquire cookies (`FlareSolverrStrategy`, `NoVNCStrategy`) call `cookie_manager.save_session_data`.
 Strategies that consume cookies (`BeautifulSoupStrategy`, `TrafilaturaStrategy`) call `get_session_data` at the

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 from huggingface_hub.errors import HfHubHTTPError
+from pydantic import SecretStr
 
 from src.api.exception_handlers import UpstreamProviderError
 from src.config.config import settings
@@ -21,7 +22,7 @@ def _make_hf_http_error(message: str) -> HfHubHTTPError:
 
 @pytest.fixture
 def hf_token(monkeypatch: pytest.MonkeyPatch) -> str:
-    monkeypatch.setattr(settings, "HF_TOKEN", "test-token")
+    monkeypatch.setattr(settings, "HF_TOKEN", SecretStr("test-token"))
     return "test-token"
 
 
@@ -59,7 +60,7 @@ def test_transcribe_single_chunk_http_error() -> None:
 
 def test_hf_transcript_missing_token(monkeypatch: pytest.MonkeyPatch) -> None:
     # given
-    monkeypatch.setattr(settings, "HF_TOKEN", None)
+    monkeypatch.setattr(settings, "HF_TOKEN", SecretStr(""))
 
     # when / then
     with pytest.raises(ValueError, match="HF_TOKEN is not configured"):

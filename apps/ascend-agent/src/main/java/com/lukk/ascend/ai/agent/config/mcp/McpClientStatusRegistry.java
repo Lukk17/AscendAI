@@ -29,13 +29,28 @@ public class McpClientStatusRegistry {
                 McpClientStatus.FAILED));
     }
 
+    /**
+     * Promotes an already-recorded client to {@code CONNECTED}, keeping its URL. An unknown name records nothing.
+     */
+    public void markConnected(String name) {
+        entries.computeIfPresent(name, (key, existing) -> new McpClientEntry(key, existing.url(), McpClientStatus.CONNECTED));
+    }
+
     public Collection<McpClientEntry> entries() {
         return List.copyOf(entries.values());
     }
 
     public Set<String> connectedNames() {
+        return namesWithStatus(McpClientStatus.CONNECTED);
+    }
+
+    public Set<String> failedNames() {
+        return namesWithStatus(McpClientStatus.FAILED);
+    }
+
+    private Set<String> namesWithStatus(McpClientStatus status) {
         return entries.values().stream()
-                .filter(e -> e.status() == McpClientStatus.CONNECTED)
+                .filter(e -> e.status() == status)
                 .map(McpClientEntry::name)
                 .collect(Collectors.toSet());
     }
