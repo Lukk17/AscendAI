@@ -8,7 +8,7 @@ against re-publishing an already-released version, so keep it at the top and bum
 before every release. The `version` in `pyproject.toml` is a cosmetic label the release
 workflow does not read; if the two ever disagree, this file wins for release purposes.
 
-## [0.9.5] - <release date>
+## [0.9.5] - 2026-12-10
 
 ### Added
 - `POST /api/v1/transcribe/tracks` and the MCP tool `transcribe_tracks` transcribe one meeting recorded as one audio
@@ -113,7 +113,7 @@ workflow does not read; if the two ever disagree, this file wins for release pur
   `rate_limited` refusal answers the real seconds until the window resets as `Retry-After`, no longer a fixed
   `60`, together with `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
-## [0.9.4] - <release date>
+## [0.9.4] - 2026-12-10
 
 ### Changed
 - The service is built on `ascend-python-common==1.0.0` via `create_service_app`: shared problem bodies, settings

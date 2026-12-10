@@ -153,7 +153,7 @@ One consequence to be aware of. The per-registry guard (see "The bump guard" bel
 ### The three jobs
 
 - **`prepare`**: validates inputs, checks the stack tag does not already exist when one is being cut, and reads each selected app's current version from its `CHANGELOG.md`. If anything fails, no login or push occurs.
-- **`build-and-push`**: for each selected app, logs in to Docker Hub and to GitHub Container Registry, runs the per-registry bump guard (see below), builds a multi-arch image (`linux/amd64,linux/arm64`) once, and pushes it to four tags: `v<version>` and `latest` on each registry. Jobs are `fail-fast: false` so a single app failure does not abort the others.
+- **`build-and-push`**: for each selected app, logs in to Docker Hub and to GitHub Container Registry, runs the per-registry bump guard (see below), builds a multi-arch image (`linux/amd64,linux/arm64`) once, except ascend-audio-scribe, which is built for `linux/amd64` only because its CUDA PyTorch build exists only for amd64, and pushes it to four tags: `v<version>` and `latest` on each registry. Jobs are `fail-fast: false` so a single app failure does not abort the others.
 - **`release`**: skipped entirely when `create_github_release` is unticked. Otherwise, after all pushes succeed, it reads the current version of all six apps from their changelogs, composes a release body listing every app and marking which were shipped, and creates the Git tag `ascend-ai_<stack_version>` plus a GitHub Release via `softprops/action-gh-release@v2`. `generate_release_notes: true` appends the PR-title changelog since the previous tag automatically.
 
 ### Developer convention
@@ -228,7 +228,7 @@ This is a one-time step per service. Until it is done, `docker pull ghcr.io/lukk
 
 ### GHA cache budget
 
-Each service has its own Buildx cache scope (`scope=<service>`). Six services × two architectures. The `mode=max` setting caches all intermediate layers, maximising hit rates on subsequent releases. GitHub Actions cache has a 10 GB limit per repository; entries are evicted LRU. If the cache grows large, reduce to `mode=min` for the large Python services.
+Each service has its own Buildx cache scope (`scope=<service>`). Six services × two architectures, except ascend-audio-scribe, which is amd64 only because its CUDA PyTorch build exists only for amd64. The `mode=max` setting caches all intermediate layers, maximising hit rates on subsequent releases. GitHub Actions cache has a 10 GB limit per repository; entries are evicted LRU. If the cache grows large, reduce to `mode=min` for the large Python services.
 
 ---
 

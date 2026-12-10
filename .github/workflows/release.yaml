@@ -126,12 +126,15 @@ jobs:
           MATRIX_INCLUDE="[]"
 
           add_to_matrix() {
-            local service="$1" path="$2" version="$3" image_name="$4"
-            MATRIX_INCLUDE=$(echo "$MATRIX_INCLUDE" | python3 -c "import sys,json; a=json.load(sys.stdin); a.append({'service':'${service}','path':'${path}','version':'${version}','image_name':'${image_name}'}); print(json.dumps(a))")
+            local service="$1" path="$2" version="$3" image_name="$4" platforms="$5"
+            MATRIX_INCLUDE=$(echo "$MATRIX_INCLUDE" | python3 -c "import sys,json; a=json.load(sys.stdin); a.append({'service':'${service}','path':'${path}','version':'${version}','image_name':'${image_name}','platforms':'${platforms}'}); print(json.dumps(a))")
           }
 
+          ALL_PLATFORMS="linux/amd64,linux/arm64"
+          AMD64_ONLY="linux/amd64"
+
           check_and_add() {
-            local selected="$1" service="$2" path="$3" changelog="$4"
+            local selected="$1" service="$2" path="$3" changelog="$4" platforms="$5"
 
             if [ "$selected" != "true" ]; then
               return
@@ -144,16 +147,16 @@ jobs:
             fi
 
             local image_name="ascend-ai-${service}"
-            echo "${service}: ${CUR_VERSION}"
-            add_to_matrix "$service" "$path" "$CUR_VERSION" "$image_name"
+            echo "${service}: ${CUR_VERSION} (${platforms})"
+            add_to_matrix "$service" "$path" "$CUR_VERSION" "$image_name" "$platforms"
           }
 
-          check_and_add "$SEL_ASCEND_AGENT"     "ascend-agent"     "apps/ascend-agent"     "apps/ascend-agent/CHANGELOG.md"
-          check_and_add "$SEL_ASCEND_WEATHER_MCP"  "ascend-weather-mcp"  "apps/ascend-weather-mcp"  "apps/ascend-weather-mcp/CHANGELOG.md"
-          check_and_add "$SEL_ASCEND_AUDIO_SCRIBE" "ascend-audio-scribe" "apps/ascend-audio-scribe" "apps/ascend-audio-scribe/CHANGELOG.md"
-          check_and_add "$SEL_ASCEND_WEB_HUNTER"   "ascend-web-hunter"   "apps/ascend-web-hunter"   "apps/ascend-web-hunter/CHANGELOG.md"
-          check_and_add "$SEL_ASCEND_MEMORY"       "ascend-memory"       "apps/ascend-memory"       "apps/ascend-memory/CHANGELOG.md"
-          check_and_add "$SEL_ASCEND_OCR"          "ascend-ocr"          "apps/ascend-ocr"          "apps/ascend-ocr/CHANGELOG.md"
+          check_and_add "$SEL_ASCEND_AGENT"     "ascend-agent"     "apps/ascend-agent"     "apps/ascend-agent/CHANGELOG.md"     "$ALL_PLATFORMS"
+          check_and_add "$SEL_ASCEND_WEATHER_MCP"  "ascend-weather-mcp"  "apps/ascend-weather-mcp"  "apps/ascend-weather-mcp/CHANGELOG.md"  "$ALL_PLATFORMS"
+          check_and_add "$SEL_ASCEND_AUDIO_SCRIBE" "ascend-audio-scribe" "apps/ascend-audio-scribe" "apps/ascend-audio-scribe/CHANGELOG.md" "$AMD64_ONLY"
+          check_and_add "$SEL_ASCEND_WEB_HUNTER"   "ascend-web-hunter"   "apps/ascend-web-hunter"   "apps/ascend-web-hunter/CHANGELOG.md"   "$ALL_PLATFORMS"
+          check_and_add "$SEL_ASCEND_MEMORY"       "ascend-memory"       "apps/ascend-memory"       "apps/ascend-memory/CHANGELOG.md"       "$ALL_PLATFORMS"
+          check_and_add "$SEL_ASCEND_OCR"          "ascend-ocr"          "apps/ascend-ocr"          "apps/ascend-ocr/CHANGELOG.md"          "$ALL_PLATFORMS"
 
           MATRIX="{\"include\":${MATRIX_INCLUDE}}"
           echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
@@ -252,7 +255,7 @@ jobs:
         with:
           context: ${{ matrix.path }}
           build-contexts: ascend-python-common=libs/ascend-python-common
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platforms }}
           push: true
           tags: |
             lukk17/${{ matrix.image_name }}:v${{ matrix.version }}

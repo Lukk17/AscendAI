@@ -128,7 +128,8 @@ Put the printed number into `DOCKER_SOCKET_GID` (default `0`, the socket's group
 ### Publishing Docker images
 
 Images are published by the [Release workflow](../.github/workflows/README.md), not by hand. It is dispatched manually
-from Actions → Release → Run workflow, builds the selected services multi-arch (`linux/amd64,linux/arm64`), and pushes
+from Actions → Release → Run workflow, builds the selected services multi-arch (`linux/amd64,linux/arm64`), except
+ascend-audio-scribe, which is amd64 only because its CUDA PyTorch build exists only for amd64, and pushes
 each to four tags: `v<version>` and `latest` on Docker Hub and on GitHub Container Registry.
 
 | Registry | Image | Login needed to pull |

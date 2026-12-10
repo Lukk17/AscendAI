@@ -110,8 +110,8 @@ Each selected app's image SHALL be built once and pushed to `lukk17/ascend-ai-<s
 
 #### Scenario: A released image starts and reports its version
 
-- **WHEN** the `v<version>` image of a released app is pulled from either registry and started for `linux/amd64` and for `linux/arm64` with the environment its compose service gives it
-- **THEN** its health endpoint answers healthy on both platforms
+- **WHEN** the `v<version>` image of a released app is pulled from either registry and started for `linux/amd64` and for `linux/arm64` (for `linux/amd64` only for ascend-audio-scribe, whose CUDA PyTorch build exists only for amd64) with the environment its compose service gives it
+- **THEN** its health endpoint answers healthy on every platform it was built for
 - **AND** a service that reports its version in its health answer reports the version of the top entry of its `CHANGELOG.md`
 
 ### Requirement: Registry authentication and least privilege
@@ -145,7 +145,7 @@ The `prepare` job SHALL reject a `stack_version` whose `ascend-ai_<stack_version
 
 ### Requirement: Multi-arch builds use QEMU and Buildx with per-service GHA cache
 
-Each selected app SHALL build with `docker/setup-qemu-action@v3`, `docker/setup-buildx-action@v3`, and `docker/build-push-action@v6` configured `platforms: linux/amd64,linux/arm64` with GHA build cache scoped per service (`cache-from: type=gha,scope=<service>` and `cache-to: type=gha,scope=<service>,mode=max`), and `strategy.fail-fast: false`.
+Each selected app SHALL build with `docker/setup-qemu-action@v3`, `docker/setup-buildx-action@v3`, and `docker/build-push-action@v6` configured `platforms: linux/amd64,linux/arm64` (`linux/amd64` only for ascend-audio-scribe, because its CUDA PyTorch build exists only for amd64, set per matrix entry and passed as `platforms: ${{ matrix.platforms }}`) with GHA build cache scoped per service (`cache-from: type=gha,scope=<service>` and `cache-to: type=gha,scope=<service>,mode=max`), and `strategy.fail-fast: false`.
 
 #### Scenario: One app failing does not abort the others
 
