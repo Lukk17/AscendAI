@@ -8,7 +8,7 @@ window run. Chromium writes its process titles over its command line and the mem
 shows, so for a Chromium process the read shows what is left there, and
 `tests/integration/test_novnc_window_address_block.py` proves the renderer environment itself. The tests run
 only inside the image, where supervisord starts the service with the configured environment of the container,
-and task 6.2 of `openspec/changes/save-indexeddb-login-state/tasks.md` runs them there.
+and task 6.2 of `openspec/changes/archive/2026-12-11-save-indexeddb-login-state/tasks.md` runs them there.
 
 Not part of the unit gate: excluded through `--ignore=tests/integration` in
 `pyproject.toml`, run alone as `python -m pytest tests/integration -q --no-cov`.

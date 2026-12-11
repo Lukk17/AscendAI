@@ -347,7 +347,7 @@ Store offered its Add to Chrome button in the window, so a human could install a
   passed in 398.01s.
 - `tests/integration/test_process_environment.py` and the extension and policy tests of
   `tests/integration/test_novnc_window_address_block.py` prove this inside the image, and task 6.2 of
-  `openspec/changes/save-indexeddb-login-state/tasks.md` runs them. `tests/runtime/test_compose_secrets.py` proves both
+  `openspec/changes/archive/2026-12-11-save-indexeddb-login-state/tasks.md` runs them. `tests/runtime/test_compose_secrets.py` proves both
   compose files give the service no secret as a variable.
 
 ## Amendment, 2026-12-03 (security review of commit `a09b55e`): x11vnc takes no command and the window opens no untrusted page
@@ -390,7 +390,7 @@ reached the container as variables.
 - The proof is `tests/integration/test_novnc_desktop.py`, whose two x11vnc tests failed in a throwaway container with the
   `supervisord.conf` of `a09b55e` and passed with the new one, and `tests/integration/test_novnc_window_address_block.py`,
   whose policy test and `chrome-untrusted://lens/` test failed under the policy of `a09b55e` and passed under the new one.
-  Task 6.2 of `openspec/changes/save-indexeddb-login-state/tasks.md` runs both inside the rebuilt image.
+  Task 6.2 of `openspec/changes/archive/2026-12-11-save-indexeddb-login-state/tasks.md` runs both inside the rebuilt image.
 
 ## Amendment, 2026-12-03 (security review of commit `6ea6ae4`): the window opens no extension page and the edge proxy lists no folder
 

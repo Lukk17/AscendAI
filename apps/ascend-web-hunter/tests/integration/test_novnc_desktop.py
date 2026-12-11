@@ -4,7 +4,7 @@ screen.
 
 The tests press keys and click on the live desktop at NOVNC_DISPLAY through XTEST, so they run only inside the
 image, where supervisord starts that desktop with the fluxbox configuration at `FLUXBOX_INIT`. Task 6.2 of
-`openspec/changes/save-indexeddb-login-state/tasks.md` runs them there.
+`openspec/changes/archive/2026-12-11-save-indexeddb-login-state/tasks.md` runs them there.
 
 Not part of the unit gate: excluded through `--ignore=tests/integration` in
 `pyproject.toml`, run alone as `python -m pytest tests/integration -q --no-cov`.
